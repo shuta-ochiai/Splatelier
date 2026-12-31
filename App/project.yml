@@ -191,6 +191,13 @@ targets:
     postBuildScripts:
       - name: Stamp the build
         basedOnDependencyAnalysis: false
+        # Naming the Info.plist makes Xcode write it before this runs; without that, some builds
+        # were stamped first and then overwritten with the placeholder.
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+        # A file in the bundle that this writes makes Xcode sign the app again after a new stamp.
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/build.txt
         script: |
           cd "$SRCROOT"
           COUNT=$(git rev-list --count HEAD 2>/dev/null) || exit 0
@@ -200,6 +207,7 @@ targets:
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $COUNT" "$PLIST"
           /usr/libexec/PlistBuddy -c "Delete :SplatelierCommit" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :SplatelierCommit string $COMMIT" "$PLIST"
+          echo "$COUNT $COMMIT" > "$SCRIPT_OUTPUT_FILE_0"
     dependencies:
       - package: splatelier
         product: Trainer

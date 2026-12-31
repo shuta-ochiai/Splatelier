@@ -392,15 +392,17 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
 			);
 			name = "Stamp the build";
 			outputFileListPaths = (
 			);
 			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/build.txt",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "cd \"$SRCROOT\"\nCOUNT=$(git rev-list --count HEAD 2>/dev/null) || exit 0\nCOMMIT=$(git rev-parse --short=12 HEAD)\ngit diff --quiet HEAD -- || COMMIT=\"$COMMIT+dirty\"\nPLIST=\"$TARGET_BUILD_DIR/$INFOPLIST_PATH\"\n/usr/libexec/PlistBuddy -c \"Set :CFBundleVersion $COUNT\" \"$PLIST\"\n/usr/libexec/PlistBuddy -c \"Delete :SplatelierCommit\" \"$PLIST\" 2>/dev/null || true\n/usr/libexec/PlistBuddy -c \"Add :SplatelierCommit string $COMMIT\" \"$PLIST\"\n";
+			shellScript = "cd \"$SRCROOT\"\nCOUNT=$(git rev-list --count HEAD 2>/dev/null) || exit 0\nCOMMIT=$(git rev-parse --short=12 HEAD)\ngit diff --quiet HEAD -- || COMMIT=\"$COMMIT+dirty\"\nPLIST=\"$TARGET_BUILD_DIR/$INFOPLIST_PATH\"\n/usr/libexec/PlistBuddy -c \"Set :CFBundleVersion $COUNT\" \"$PLIST\"\n/usr/libexec/PlistBuddy -c \"Delete :SplatelierCommit\" \"$PLIST\" 2>/dev/null || true\n/usr/libexec/PlistBuddy -c \"Add :SplatelierCommit string $COMMIT\" \"$PLIST\"\necho \"$COUNT $COMMIT\" > \"$SCRIPT_OUTPUT_FILE_0\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
