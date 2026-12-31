@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Splatelier contributors
 //
-// The switches (environment variables) of the InstantGS app variant, as `train-capture` with TRAINER=instantgs-app and
-// `train-posed` with --trainer app read them. They are applied to `InstantGSVariant.app` in this order. A value that is not a number, or
-// is outside the range given, leaves the setting as it is unless noted.
+// The switches (environment variables) of the InstantGS app variant, as `train-capture` reads them with
+// TRAINER=instantgs-app, its default. They are applied to `InstantGSVariant.app` in this order. A value that is not a
+// number, or is outside the range given, leaves the setting as it is unless noted.
 //
 //   IGS_VARIANT_GEO=0              no geometric regularization (0, off, no or false)
 //   IGS_VARIANT_NEAR=<m>           the near plane (e.g. upstream's 0.2)
