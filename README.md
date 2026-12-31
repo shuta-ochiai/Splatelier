@@ -227,7 +227,9 @@ run the tests, because most of them need a Metal GPU: run `make test` locally.
   consistency, so flat surfaces stay flat in the mesh; from 60 % of the iterations on, patches of the
   surface are compared between neighbouring photos; Gaussians floating in front of the measured
   surface are thinned out; per-frame exposure and white balance gains; a near plane of 1 cm; a cap on
-  the number of Gaussians; thermal throttling. The background is black. See
+  the number of Gaussians; thermal throttling. The background is black. The finished model gets black and white levels and a
+  gentle S curve from the capture's own photos, and is saved without its haze: soft Gaussians in the open that
+  no depth map confirms and that hardly show in the photos, but veil the views between them. See
   [PARITY.md](Sources/Trainer/InstantGS/PARITY.md).
 - **Output**: a standard 3DGS PLY in the usual 3DGS axes (SH degree 3), and a TSDF mesh with
   voxels of one depth pixel (two where memory is short), generated automatically after training. Models from before the app trained with InstantGS still
