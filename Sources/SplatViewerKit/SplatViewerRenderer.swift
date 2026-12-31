@@ -307,7 +307,7 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
                 let previewCamera = url.flatMap {
                     SplatViewerPreviewCamera.load(
                         siblingOf: $0, center: center, defaultDistance: distance,
-                        sceneFromWorld: scene.fileUpright.inverse)
+                        sceneFromWorld: scene.fileUpright.inverse, pivotDistance: scene.openingPivotDistance)
                 }
                 self.model.frame(center: center, distance: distance, previewCamera: previewCamera)
                 // A CAD model starts at the middle of the scene, to be moved into place by hand.
@@ -409,6 +409,9 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
         let cropRegion: SplatViewerCropRegion?
         /// Framing of the splats; nil when there are none (the mesh frames the view then).
         let splatFrame: (center: SIMD3<Float>, distance: Float)?
+        /// How far along the opening view's axis the orbit turns (`SplatViewerSubject`); nil when
+        /// neither the capture's cameras nor the surface in the middle of that view say.
+        let openingPivotDistance: Float?
         let mesh: LoadedMesh?
         let meshError: Error?
         let cad: LoadedMesh?
@@ -474,14 +477,40 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
         // Camera markers are normally only on the seed side, but allow both.
         let cameraPoints = main.camera + seed.camera
         let framePoints = !gsPoints.isEmpty ? gsPoints : (seed.scene + cameraPoints)
+        let gs = try PreparedSplats(gsPoints, device: device)
+        // What the capture looked at, from its cameras and the surface of the splats, and with it
+        // where the orbit turns on the opening view. Nothing else reads the chunk yet.
+        var subject: SplatViewerSubject?
+        var openingPivotDistance: Float?
+        if let url, let chunk = gs.chunk {
+            let caster = SplatViewerRayCaster(splatChunks: [chunk], mesh: nil)
+            let sceneFromWorld = fileUpright.inverse
+            let view = SplatViewerPreviewCamera.sourceView(siblingOf: url, sceneFromWorld: sceneFromWorld)
+            let pixelAngle = view.map { 2 * tanf($0.fovyRadians * 0.5) / Float($0.height) } ?? subjectPixelAngle
+            let surfaceDepth: SplatViewerSubject.SurfaceDepth = {
+                caster.cast(origin: $0, direction: $1, pixelAngle: pixelAngle)
+            }
+            if let cameras = SplatViewerCaptureCameras.load(siblingOf: url, sceneFromWorld: sceneFromWorld) {
+                subject = SplatViewerSubject.estimate(cameras: cameras.cameras, surfaceDepth: surfaceDepth)
+            }
+            if let view {
+                openingPivotDistance = SplatViewerSubject.openingPivotDistance(
+                    eye: view.eye, forward: view.forward, subject: subject, surfaceDepth: surfaceDepth)
+            }
+        }
         return PreparedScene(
-            gs: try PreparedSplats(gsPoints, device: device),
+            gs: gs,
             background: try PreparedSplats(backgroundPoints, device: device),
             seed: try PreparedSplats(seed.scene, device: device),
             camera: try PreparedSplats(cameraPoints, device: device),
             cropRegion: gsPoints.isEmpty
-                ? nil : SplatViewerCropRegion.initial(shape: cropShape, positions: gsPoints.map(\.position)),
-            splatFrame: framePoints.isEmpty ? nil : boundingFrame(framePoints),
+                ? nil : SplatViewerCropRegion.initial(
+                    shape: cropShape, positions: gsPoints.map(\.position), subject: subject),
+            // The subject when the capture's cameras tell it: the splats' box also holds whatever
+            // far surroundings the model kept.
+            splatFrame: subject.map { ($0.center, framingDistance(radius: $0.reach * SplatViewerSubject.frameReach)) }
+                ?? (framePoints.isEmpty ? nil : boundingFrame(framePoints)),
+            openingPivotDistance: openingPivotDistance,
             mesh: mesh,
             meshError: meshError,
             cad: cad,
@@ -1566,6 +1595,10 @@ private func boundingFrame(_ points: [SplatPoint]) -> (center: SIMD3<Float>, dis
     let radius = max(simd_length(hi - lo) * 0.5, 0.01)
     return (center, framingDistance(radius: radius))
 }
+
+/// Angle of one pixel for the rays that find the subject when the opening view doesn't give its
+/// own: a 60° view 900 pixels tall.
+private let subjectPixelAngle: Float = 2 * tanf((60 * .pi / 180) * 0.5) / 900
 
 /// Camera distance at which a sphere of radius `radius` fits within a 60° vertical FOV with margin.
 private func framingDistance(radius: Float) -> Float {
