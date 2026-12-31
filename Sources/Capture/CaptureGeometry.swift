@@ -163,9 +163,23 @@ extension CaptureTraining {
         // Estimate radial lens distortion (k1, k2) in BA; if significant, run MVS and training on
         // undistorted images.
         lensDistortion: LensDistortionEstimation.Parameters = .init(),
-        // Experimental wide-angle loop closure with FlexGlue (CaptureBA+FlexGlueLoop): the folder
+        // Wide-angle loop closure with FlexGlue (CaptureBA+FlexGlueLoop): the folder
         // holding its models (FlexGlueMatcher), nil = off.
         wideLoopModels: URL? = nil,
+        // Tracks across wide view angles, measured where a first BA says they are, and a second BA with them
+        // (CaptureBA+GuidedTracks). nil = with the wide-angle loop closure only: on their own they cost some captures
+        // accuracy, together with its matches none.
+        guidedTracks: Bool? = nil,
+        // A last BA also solves each frame's principal point, with a Gaussian prior around ARKit's
+        // of this σ (fraction of the longer side); nil = ARKit's. Not with revertToARKitPoses (a
+        // principal point fits only the pose solved with it).
+        principalPointSigma: Float? = CaptureBA.defaultPrincipalPointSigma,
+        // That BA also solves one scale of ARKit's focal lengths, with a Gaussian prior of this σ around 1, and the
+        // radial distortion together with the poses; nil = ARKit's focal lengths.
+        focalSigma: Float? = CaptureBA.defaultFocalSigma,
+        // Another way through the pose stage for captures whose photos hold few corners
+        // (CaptureBA+SparseFeatures); the others do not change. nil = off.
+        sparseFeatures: CaptureBA.SparseFeatureParameters? = .init(),
         frameQualityFilter: CaptureFrameQualityFilter.Parameters = .init(),
         opticalFlowDiagnostics: CaptureOpticalFlow.Parameters = .init(),
         flowSoftWeight: CaptureOpticalFlow.WeightParameters = .init(),
@@ -186,7 +200,7 @@ extension CaptureTraining {
         // frame set and lens undistortion stay as BA left them, so only the poses differ.
         revertToARKitPoses: Bool = false,
         log: (String) -> Void = { print($0) }
-    ) -> CaptureGeometry {
+    ) throws -> CaptureGeometry {
         precondition(!scene.frames.isEmpty, "CapturedScene has no frames")
         logIntake(scene: scene, log: log)
 
@@ -199,17 +213,24 @@ extension CaptureTraining {
             tMark = now
         }
 
-        let intake = filterFrames(
-            scene: scene, frameQualityFilter: frameQualityFilter,
-            opticalFlowDiagnostics: opticalFlowDiagnostics, flowSoftWeight: flowSoftWeight, log: log)
+        let intake = try GPUStage.run("intake", log: log) {
+            try filterFrames(
+                scene: scene, frameQualityFilter: frameQualityFilter,
+                opticalFlowDiagnostics: opticalFlowDiagnostics, flowSoftWeight: flowSoftWeight, log: log)
+        }
         phaseMs("intake(outlier+quality+flow)")
 
-        var workingScene = refinePoses(
-            intake.scene, preBaScale: intake.preBaScale,
-            orbFastThreshold: orbFastThreshold, orbMaxKeypointsPerFrame: orbMaxKeypointsPerFrame,
-            // Add multi-view tracks from ARKit feature-point IDs to the BA observations
-            // (CaptureBA.buildARKitTracks).
-            useARKitTracks: true, lensDistortion: lensDistortion, wideLoopModels: wideLoopModels, log: log)
+        var workingScene = try GPUStage.run("poses", log: log) {
+            try refinePoses(
+                intake.scene, preBaScale: intake.preBaScale,
+                orbFastThreshold: orbFastThreshold, orbMaxKeypointsPerFrame: orbMaxKeypointsPerFrame,
+                // Add multi-view tracks from ARKit feature-point IDs to the BA observations
+                // (CaptureBA.buildARKitTracks).
+                useARKitTracks: true, lensDistortion: lensDistortion, wideLoopModels: wideLoopModels,
+                guidedTracks: guidedTracks ?? (wideLoopModels != nil),
+                principalPointSigma: revertToARKitPoses ? nil : principalPointSigma, focalSigma: focalSigma,
+                sparseFeatures: sparseFeatures, log: log)
+        }
         phaseMs("BA+geomrefine(ORB/match/loop/triangulate/BA/undistort)")
         if let poseDumpURL {
             writePoseDump(before: intake.scene, after: workingScene, to: poseDumpURL, log: log)

@@ -10,22 +10,12 @@ import simd
 import Testing
 @testable import Capture
 
-/// w2c viewmat of a camera at angleDeg on a circle of `radius`, looking at the origin.
-private func orbitViewmat(angleDeg: Float, radius: Float) -> [Float] {
-    let a = angleDeg * .pi / 180
-    let c = SIMD3<Float>(radius * cos(a), 0, radius * sin(a))
-    let z = simd_normalize(-c)
-    let x = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), z))
-    let y = simd_cross(z, x)
-    return [x.x, x.y, x.z, -simd_dot(x, c), y.x, y.y, y.z, -simd_dot(y, c), z.x, z.y, z.z, -simd_dot(z, c), 0, 0, 0, 1]
-}
-
 /// Two passes around a post (points on a small cylinder at the origin): the first from 0° to 39°,
 /// the second from 120° to 159°. Only pairs across the passes are 45° or more apart.
 @Test
 func flexGlueCandidatesPairWideAngleViewsOfTheSamePoints() {
     let angles = (0..<40).map { Float($0) } + (0..<40).map { 120 + Float($0) }
-    let vms = angles.map { orbitViewmat(angleDeg: $0, radius: 1.5) }
+    let vms = angles.map { orbitViewmat(degrees: $0, radius: 1.5) }
     var points: [SIMD3<Float>] = []
     for k in 0..<400 {
         let a = Float(k) * 0.37, h = Float(k % 20) / 20 - 0.5
@@ -58,7 +48,7 @@ func flexGlueCandidatesPairWideAngleViewsOfTheSamePoints() {
 /// Views that see different points are not paired, however far apart their directions are.
 @Test
 func flexGlueCandidatesSkipViewsWithoutSharedPoints() {
-    let vms = (0..<80).map { orbitViewmat(angleDeg: $0 < 40 ? 0 : 180, radius: 1.5) }
+    let vms = (0..<80).map { orbitViewmat(degrees: $0 < 40 ? 0 : 180, radius: 1.5) }
     // A point on each side of a wall at x = 0, each seen only by the cameras on its side
     let points = (0..<200).map { k in SIMD3<Float>(k % 2 == 0 ? 1.0 : -1.0, Float(k / 2) / 200 - 0.25, 0) }
     var p = CaptureBA.FlexGlueLoopParameters(directory: URL(fileURLWithPath: "/nonexistent"))

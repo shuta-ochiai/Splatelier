@@ -131,19 +131,10 @@ public enum ORBPipeline {
         return FrameFeatures(coords: coords, descriptors: desc)
     }
 
-    /// Brute-force Hamming matching + Lowe ratio + mutual cross-check. Returned in a's keypoint
-    /// order.
-    public static func match(
-        a: FrameFeatures, b: FrameFeatures, loweRatio: Float = 0.8,
-        epipolar: EpipolarGuide? = nil
-    ) -> [Match] {
-        matchBatch([(a: a, b: b, epipolar: epipolar)], loweRatio: loweRatio)[0]
-    }
-
-    /// Runs `match` on several pairs together. Waiting for the GPU after each pair makes the round
-    /// trips of small kernels (one thread per keypoint) the bottleneck (about 1000 pairs and 2000
-    /// waits for a 300-frame capture), so `pairsPerEval` pairs of kernels are enqueued before
-    /// waiting once. Results are in pair order, each the same as `match`.
+    /// Brute-force Hamming matching + Lowe ratio + mutual cross-check of several pairs, in pair order
+    /// and each in a's keypoint order. Waiting for the GPU after each pair makes the round trips of
+    /// small kernels (one thread per keypoint) the bottleneck (about 1000 pairs and 2000 waits for a
+    /// 300-frame capture), so `pairsPerEval` pairs of kernels are enqueued before waiting once.
     public static func matchBatch(
         _ pairs: [(a: FrameFeatures, b: FrameFeatures, epipolar: EpipolarGuide?)],
         loweRatio: Float = 0.8, pairsPerEval: Int = 128
@@ -158,16 +149,16 @@ public enum ORBPipeline {
             eval(pending.flatMap { p in p.map { [$0.idxAB, $0.distAB, $0.idxBA] } ?? [] })
             for p in pending {
                 guard let p else { results.append([]); continue }
-                let idxAB = p.idxAB.asArray(Int32.self)
-                let distAB = p.distAB.asArray(Int32.self)
-                let idxBA = p.idxBA.asArray(Int32.self)
+                let idxAB = p.idxAB.hostValues(Int32.self)
+                let distAB = p.distAB.hostValues(Int32.self)
+                let idxBA = p.idxBA.hostValues(Int32.self)
                 // Accept only when a → b gives best=k and b → a gives best=i
                 var matches: [Match] = []
                 matches.reserveCapacity(min(idxAB.count, idxBA.count))
                 for i in 0..<idxAB.count {
                     let k = Int(idxAB[i])
-                    if k < 0 { continue }
-                    if Int(idxBA[k]) != i { continue }
+                    // k may be anything after a failed command buffer (`GPUStage`).
+                    guard idxBA.indices.contains(k), Int(idxBA[k]) == i else { continue }
                     matches.append(Match(queryIdx: i, trainIdx: k, distance: Int(distAB[i])))
                 }
                 results.append(matches)

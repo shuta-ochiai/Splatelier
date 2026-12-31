@@ -39,6 +39,15 @@ public struct Camera {
         self.background = background
     }
 
+    /// A camera from host values: the row-major 4×4 world→camera matrix and the pinhole at `width` × `height`.
+    public init(
+        viewmat: [Float], intrinsics k: Intrinsics, width: Int, height: Int, tileSize: Int = 16,
+        background: MLXArray = MLXArray.zeros([3])
+    ) {
+        self.init(viewmat: MLXArray(viewmat, [16]), intrinsics: MLXArray([k.fx, k.fy, k.cx, k.cy], [4]),
+                  width: width, height: height, tileSize: tileSize, background: background)
+    }
+
     public var numTilesX: Int { (width + tileSize - 1) / tileSize }
     public var numTilesY: Int { (height + tileSize - 1) / tileSize }
 }

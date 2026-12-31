@@ -449,7 +449,7 @@ final class TrainingViewModel: ObservableObject {
                 // and MVS depth loss (weight 0.05, no truncation).
                 let legacyMVS = AppFeatures.developerEnvironment["SPLATELIER_MVS_LEGACY"] == "1"
                 if legacyMVS { logHandler("[MVS mode] legacy: one pass at 1/4, MVS depth weight 0.05") }
-                let geometry = legacyMVS
+                let geometry = try legacyMVS
                     ? CaptureTraining.prepareGeometry(
                         scene: captured, wideLoopModels: wideLoopModels,
                         mvsParameters: CaptureTraining.MVSMode.liveParameters, mvsDownscale: 4, log: logHandler)

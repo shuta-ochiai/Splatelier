@@ -36,7 +36,10 @@ func runLiveMVSReplay(valsetURL: URL, outDir: URL) throws {
 
     let loaded = try CaptureDatasetStore.load(from: valsetURL)
     let useBA = env["REPLAY_POSES"]?.lowercased() == "ba"
-    let scene = useBA ? CaptureBA.refine(scene: loaded, log: { _ in }) : loaded
+    let scene = useBA
+        ? try CaptureBA.refine(
+            scene: loaded, guidedTracks: guidedTracksSetting() == true ? .init() : nil,
+            principalPointSigma: principalPointSigmaSetting(), log: { _ in }) : loaded
     let frames = scene.frames
     let allSparse: [SIMD3<Float>] = (useBA && scene.baRefinedPoints?.isEmpty == false)
         ? scene.baRefinedPoints! : scene.sparsePoints

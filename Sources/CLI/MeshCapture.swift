@@ -241,7 +241,7 @@ func runGaussianMeshCommand(valsetURL: URL, plyURL: URL, log: (String) -> Void) 
     }
     log("gs-mesh: \(model.count) Gaussians (\(model.environmentCount) background) from \(plyURL.lastPathComponent)")
     let scene = try CaptureDatasetStore.load(from: valsetURL)
-    let geometry = CaptureTraining.prepareGeometry(scene: scene, log: log)
+    let geometry = try prepareTrainingGeometry(scene: scene, log: log)
     // With EVAL_SPLIT (or EVAL_HOLDOUT), the training views of that run (so the held-out views stay
     // unseen, as in train-capture's meshes); otherwise the app's number of views, evenly spaced.
     let excluded: Set<[Float]>

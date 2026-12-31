@@ -32,7 +32,7 @@ func runMeshEvaluation(valsetURL: URL, meshURLs: [URL], log: (String) -> Void) t
     if let imagesDir { try FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true) }
 
     let scene = try CaptureDatasetStore.load(from: valsetURL)
-    let geometry = CaptureTraining.prepareGeometry(scene: scene, log: { _ in })
+    let geometry = try prepareTrainingGeometry(scene: scene, log: { _ in })
     let frames = try EvaluationSplit.frames(geometry: geometry, defaultEvery: holdoutEvery)?.heldOut ?? []
     var mvsByPose: [[Float]: CostVolumeMVS.DepthView] = [:]
     for map in try geometry.depthViews() { mvsByPose[map.viewmat] = map }
@@ -224,6 +224,16 @@ struct EvaluationSplit: Codable {
         try JSONEncoder().encode(split).write(to: url)
     }
 
+    /// EVAL_SPLIT=<path>: makes that split the one the view selection takes and whose held-out frames BA does not
+    /// fit the principal points of (`CaptureTraining.fixedEvaluationSplit`). Before the geometry is prepared.
+    static func fixFromEnvironment() {
+        if let path = ProcessInfo.processInfo.environment["EVAL_SPLIT"],
+           let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+           let split = try? JSONDecoder().decode(EvaluationSplit.self, from: data) {
+            CaptureTraining.fixedEvaluationSplit = (Set(split.training), Set(split.heldOut))
+        }
+    }
+
     /// The split from EVAL_SPLIT=<path> if set, else recomputed with EVAL_HOLDOUT (default
     /// `defaultEvery`; VIEW_CAP / EVAL_HOLDOUT_ALL as in training). nil without either.
     static func frames(geometry: CaptureGeometry, defaultEvery: Int) throws
@@ -241,6 +251,22 @@ struct EvaluationSplit: Codable {
             geometry: geometry, holdoutEvery: every, trainingViewCap: env["VIEW_CAP"].flatMap { Int($0) },
             holdoutBeforeSelection: ["1", "on", "yes", "true"].contains(env["EVAL_HOLDOUT_ALL"]?.lowercased() ?? ""))
     }
+}
+
+/// The geometry of a capture as `train-capture` prepares it by default, for the commands that redo it for a trained
+/// model or another trainer: with its UNDISTORT_MIN_TRACK, WIDE_LOOP_MODELS, BA_GUIDED_TRACKS,
+/// BA_PRINCIPAL_POINT, BA_FOCAL, BA_SPARSE and EVAL_SPLIT.
+func prepareTrainingGeometry(scene: CapturedScene, log: (String) -> Void) throws -> CaptureGeometry {
+    EvaluationSplit.fixFromEnvironment()
+    return try CaptureTraining.prepareGeometry(
+        scene: scene,
+        lensDistortion: .init(
+            minTrackLength: ProcessInfo.processInfo.environment["UNDISTORT_MIN_TRACK"].flatMap { Int($0) } ?? 3),
+        wideLoopModels: ProcessInfo.processInfo.environment["WIDE_LOOP_MODELS"].map { URL(fileURLWithPath: $0) },
+        guidedTracks: guidedTracksSetting(), principalPointSigma: principalPointSigmaSetting(),
+        focalSigma: focalSigmaSetting(),
+        sparseFeatures: sparseFeaturesSetting(),
+        log: log)
 }
 
 /// A triangle mesh as `MeshOBJWriter` writes it (`v x y z r g b`, `f a//a b//b c//c`).

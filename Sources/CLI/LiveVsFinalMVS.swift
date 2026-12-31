@@ -29,7 +29,7 @@ struct FinalMVSPoints {
 
 func prepareFinalMVS(scene: CapturedScene, log: (String) -> Void) throws -> FinalMVSPoints {
     let t0 = Date()
-    let geometry = CaptureTraining.prepareGeometry(scene: scene, log: { _ in })
+    let geometry = try prepareTrainingGeometry(scene: scene, log: { _ in })
     let indexByTimestamp = Dictionary(
         scene.frames.enumerated().map { ($1.timestamp, $0) }, uniquingKeysWith: { a, _ in a })
     var framesByIndex: [Int: CapturedFrame] = [:]
