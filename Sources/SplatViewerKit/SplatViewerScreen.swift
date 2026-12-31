@@ -326,7 +326,7 @@ public struct SplatViewerScreen: View {
         return false
     }
 
-    /// Opens a popover that lists the camera controls.
+    /// Opens a popover that lists the controls of the open tool and the camera.
     private var hintButton: some View {
         Button {
             showHint = true
@@ -339,38 +339,41 @@ public struct SplatViewerScreen: View {
         }
     }
 
+    /// The open tool's own line, then the camera controls. The other tools are left out: their lines
+    /// say nothing about what a drag or a tap does now.
     private var hintContent: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if model.isColoring { hintRow("paintpalette", "Color", Self.colorHelp) }
+            if model.isCropping { hintRow("crop", "Crop", Self.cropHelp) }
+            if model.isRemovingFloaters { hintRow("aqi.medium", "Floaters", Self.floaterHelp) }
+            if model.isOrienting { hintRow("rotate.3d", "Orient", "Turn the model until it stands upright") }
             #if os(iOS)
-            hintRow("hand.point.up.left", "Rotate", "Drag with 1 finger")
+            if model.isMeasuring { hintRow("ruler", "Measure", "Tap 2 points") }
+            if model.hasCAD {
+                hintRow("cube.transparent", "CAD model", "Drag to move it, twist with 2 fingers or drag a ring to turn it")
+            }
+            // While Lasso draws, a one-finger drag makes the loop instead.
+            if !(model.isCropping && model.cropShape == .lasso && model.lassoDraws) {
+                hintRow("hand.point.up.left", "Rotate", "Drag with 1 finger")
+            }
             hintRow("hand.draw", "Pan", "Drag with 2 fingers")
             hintRow("arrow.up.left.and.arrow.down.right", "Zoom", "Pinch")
-            hintRow("scope", "Focus", "Double-tap a point to zoom in and orbit around it")
-            hintRow("ruler", "Measure", "Turn on Measure, then tap 2 points")
-            hintRow("crop", "Crop", "Edit, then Crop, then drag a handle of the box or sphere, or pick Lasso and draw a loop around what to crop")
-            hintRow("aqi.medium", "Floaters", "Edit, then Floaters, then tap a floater or Auto Detect")
-            hintRow("rotate.3d", "Orient", "Display, then Orient, then turn the model until it stands upright")
-            if model.hasCAD {
-                hintRow("cube.transparent", "CAD model", "Drag it to move it; it settles on floors and tables. Twist with 2 fingers or drag a ring to turn it; the buttons below turn it by quarter turns")
-            }
+            hintRow("scope", "Focus", "Double-tap a point")
             #else
+            if model.isMeasuring { hintRow("ruler", "Measure", "Click 2 points") }
+            if model.hasCAD {
+                hintRow("cube.transparent", "CAD model", "Drag to move it, drag a ring to turn it")
+            }
             hintRow("cursorarrow.motionlines", "Rotate", "Drag")
             hintRow("arrow.up.left.and.arrow.down.right", "Zoom", "Pinch or scroll")
-            hintRow("scope", "Focus", "Double-click a point to zoom in and orbit around it")
-            hintRow("ruler", "Measure", "Turn on Measure, then click 2 points")
-            hintRow("crop", "Crop", "Edit, then Crop, then drag a handle of the box or sphere, or pick Lasso and draw a loop around what to crop")
-            hintRow("aqi.medium", "Floaters", "Edit, then Floaters, then click a floater or Auto Detect")
-            hintRow("rotate.3d", "Orient", "Display, then Orient, then turn the model until it stands upright")
-            if model.hasCAD {
-                hintRow("cube.transparent", "CAD model", "Drag it to move it; it settles on floors and tables. Drag a ring or rotate on the trackpad to turn it; the buttons below turn it by quarter turns")
-            }
+            hintRow("scope", "Focus", "Double-click a point")
             #endif
         }
         .padding(16)
         // A set width, with the details wrapping below it: sized to its text alone, the popover
         // grows to the longest line (a Japanese sentence has no spaces to break at), then cuts
         // the lines off at the screen's edge.
-        .frame(width: 320, alignment: .leading)
+        .frame(width: 280, alignment: .leading)
     }
 
     private func hintRow(_ symbol: String, _ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
@@ -628,25 +631,27 @@ public struct SplatViewerScreen: View {
                 toggleCapsule("Color", systemImage: "paintpalette", isOn: model.isColoring) {
                     model.isColoring.toggle()
                 }
-                helpButton(isPresented: $showColorHelp,
-                           text: "Change the tint, temperature, saturation, brightness, levels and opacity. The splats update as you move a slider. Reset returns to the original colours.")
+                helpButton(isPresented: $showColorHelp, text: Self.colorHelp)
             }
             HStack(spacing: 2) {
                 toggleCapsule("Crop", systemImage: "crop", isOn: model.isCropping) {
                     model.isCropping.toggle()
                 }
-                helpButton(isPresented: $showCropHelp,
-                           text: "Drag a handle to resize or move the box or sphere, or a ring to turn the box about one axis. Drag anywhere else to rotate the view. Keep inside or remove inside decides which splats are kept.")
+                helpButton(isPresented: $showCropHelp, text: Self.cropHelp)
             }
             HStack(spacing: 2) {
                 toggleCapsule("Floaters", systemImage: "aqi.medium", isOn: model.isRemovingFloaters) {
                     model.isRemovingFloaters.toggle()
                 }
-                helpButton(isPresented: $showFloaterHelp,
-                           text: "Tap a floater to select the splats around it (orange); Selection size sets how far. Tap orange to unselect, or ⊗ to clear. Auto Detect selects the small floaters apart from the scene for you. Delete removes the orange splats. Undo takes back the last step, a selection or a delete; Reset brings back every splat.")
+                helpButton(isPresented: $showFloaterHelp, text: Self.floaterHelp)
             }
         }
     }
+
+    /// One line for each tool, shown by its ? and in Hint while it is open.
+    private static let colorHelp: LocalizedStringKey = "Move a slider to change the colours"
+    private static let cropHelp: LocalizedStringKey = "Set the region with the handles or Lasso, then Apply"
+    private static let floaterHelp: LocalizedStringKey = "Select with a tap or Auto Detect, then Delete"
 
     /// A ? that shows a short explanation in a popover.
     private func helpButton(isPresented: Binding<Bool>, text: LocalizedStringKey) -> some View {
@@ -1003,8 +1008,8 @@ public struct SplatViewerScreen: View {
     private var lassoHint: some View {
         HStack(spacing: 6) {
             Text(model.lassoDraws
-                 ? "Draw a loop around what to crop. Then a drag turns the view, so you can check it from the side."
-                 : "Drag to turn the view and check the selection. To draw another loop, tap Draw again.")
+                 ? "Draw a loop around what to crop"
+                 : "Drag to turn the view")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

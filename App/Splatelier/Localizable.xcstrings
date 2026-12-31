@@ -365,16 +365,6 @@
         }
       }
     },
-    "Change the tint, temperature, saturation, brightness, levels and opacity. The splats update as you move a slider. Reset returns to the original colours." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "色味、色温度、彩度、明るさ、レベル、不透明度を変更します。スライダーを動かすとスプラットに反映されます。「リセット」で元の色に戻ります。"
-          }
-        }
-      }
-    },
     "Checking…" : {
       "localizations" : {
         "ja" : {
@@ -695,16 +685,6 @@
         }
       }
     },
-    "Display, then Orient, then turn the model until it stands upright" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「表示」→「向き」の順に選び、モデルがまっすぐ立つまで回します"
-          }
-        }
-      }
-    },
     "Done" : {
       "localizations" : {
         "ja" : {
@@ -715,12 +695,12 @@
         }
       }
     },
-    "Double-tap a point to zoom in and orbit around it" : {
+    "Double-tap a point" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "点をダブルタップするとズームしてその点を中心に回ります"
+            "value" : "見たい点をダブルタップ"
           }
         }
       }
@@ -735,32 +715,22 @@
         }
       }
     },
-    "Drag a handle to resize or move the box or sphere, or a ring to turn the box about one axis. Drag anywhere else to rotate the view. Keep inside or remove inside decides which splats are kept." : {
+    "Drag to move it, twist with 2 fingers or drag a ring to turn it" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ハンドルをドラッグするとボックスや球の大きさ・位置を変え、リングをドラッグするとボックスを1軸まわりに回します。それ以外の場所をドラッグすると視点が回ります。「内側を残す」「内側を削除」でどちらのスプラットを残すかを決めます。"
+            "value" : "ドラッグで移動、2本指でひねるかリングで回転"
           }
         }
       }
     },
-    "Drag it to move it; it settles on floors and tables. Twist with 2 fingers or drag a ring to turn it; the buttons below turn it by quarter turns" : {
+    "Drag to turn the view" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ドラッグで移動し、床や机の上に置かれます。2本指でひねるかリングをドラッグすると回転し、下のボタンで90°ずつ回せます"
-          }
-        }
-      }
-    },
-    "Drag to turn the view and check the selection. To draw another loop, tap Draw again." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ドラッグで視点を回して、選択範囲を確認できます。もう一度囲むときは「囲み直す」を押してください。"
+            "value" : "ドラッグで視点を回せます"
           }
         }
       }
@@ -795,16 +765,6 @@
         }
       }
     },
-    "Draw a loop around what to crop. Then a drag turns the view, so you can check it from the side." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "切り抜く範囲を指でなぞって囲んでください。囲んだあとはドラッグで視点を回して確認できます。"
-          }
-        }
-      }
-    },
     "Draw again" : {
       "localizations" : {
         "ja" : {
@@ -821,26 +781,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "編集"
-          }
-        }
-      }
-    },
-    "Edit, then Crop, then drag a handle of the box or sphere, or pick Lasso and draw a loop around what to crop" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「編集」→「切り抜き」の順に選び、ボックスか球のハンドルをドラッグするか、「なげなわ」で切り抜く範囲を囲みます"
-          }
-        }
-      }
-    },
-    "Edit, then Floaters, then tap a floater or Auto Detect" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「編集」→「浮遊ノイズ」の順に選び、浮遊ノイズをタップするか「自動検出」を押します"
           }
         }
       }
@@ -1351,6 +1291,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "モーションブラー"
+          }
+        }
+      }
+    },
+    "Move a slider to change the colours" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スライダーで色を変えます"
           }
         }
       }
@@ -1965,6 +1915,16 @@
         }
       }
     },
+    "Select with a tap or Auto Detect, then Delete" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タップか「自動検出」で選んで「削除」"
+          }
+        }
+      }
+    },
     "Selection size" : {
       "localizations" : {
         "ja" : {
@@ -1981,6 +1941,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "名前を設定"
+          }
+        }
+      }
+    },
+    "Set the region with the handles or Lasso, then Apply" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ハンドルか「なげなわ」で範囲を決めて「適用」"
           }
         }
       }
@@ -2128,22 +2098,22 @@
         }
       }
     },
+    "Tap 2 points" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2点をタップ"
+          }
+        }
+      }
+    },
     "Tap a floater to select it" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "浮遊ノイズをタップして選択"
-          }
-        }
-      }
-    },
-    "Tap a floater to select the splats around it (orange); Selection size sets how far. Tap orange to unselect, or ⊗ to clear. Auto Detect selects the small floaters apart from the scene for you. Delete removes the orange splats. Undo takes back the last step, a selection or a delete; Reset brings back every splat." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "浮遊ノイズをタップすると周囲のスプラットが選択されます（オレンジ）。範囲は「選択範囲の大きさ」で決まります。オレンジをタップすると選択解除、⊗ で全解除です。「自動検出」はシーンから離れた小さな浮遊ノイズを選択します。「削除」でオレンジのスプラットを消します。「取り消す」は直前の選択や削除を戻し、「リセット」ですべてのスプラットが戻ります。"
           }
         }
       }
@@ -2528,22 +2498,22 @@
         }
       }
     },
-    "Turn on Measure, then tap 2 points" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「計測」をオンにして2点をタップします"
-          }
-        }
-      }
-    },
     "Turn right 90°" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "右に90°回す"
+          }
+        }
+      }
+    },
+    "Turn the model until it stands upright" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデルをまっすぐに立てます"
           }
         }
       }

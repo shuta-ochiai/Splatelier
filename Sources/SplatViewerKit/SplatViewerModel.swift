@@ -412,6 +412,7 @@ final class SplatViewerModel: ObservableObject {
             if isCropping { isMeasuring = false; isColoring = false; isRemovingFloaters = false; isCADSelected = false; isOrienting = false }
             if !isCropping { cropProjection.setLasso([]) }
             lassoDraws = true
+            cropNotice = nil
             onCropSelectionRefresh?()
             onNeedsRedraw?()
         }
@@ -494,6 +495,7 @@ final class SplatViewerModel: ObservableObject {
         didSet {
             guard isRemovingFloaters != oldValue else { return }
             if isRemovingFloaters { isMeasuring = false; isCropping = false; isColoring = false; isCADSelected = false; isOrienting = false }
+            cropNotice = nil
             onFloaterModeChange?(isRemovingFloaters)
             onNeedsRedraw?()
         }
