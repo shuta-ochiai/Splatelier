@@ -332,7 +332,7 @@ enum FloaterEvaluation {
         let parts = spec.split(separator: "=", maxSplits: 1).map(String.init)
         let url = URL(fileURLWithPath: parts.count == 2 ? parts[1] : parts[0])
         let label = parts.count == 2 ? parts[0] : url.deletingPathExtension().lastPathComponent
-        let model = try PLYReader.readGaussianPLY(url: url)
+        let model = try PLYReader.readTrainedGaussianPLY(url: url)
         var background = 0
         if let count = try? PLYWriter.readBackgroundSidecar(siblingOf: url) {
             background = Swift.min(Swift.max(0, count), model.count)

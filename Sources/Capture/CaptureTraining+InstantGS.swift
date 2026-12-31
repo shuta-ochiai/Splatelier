@@ -84,9 +84,12 @@ extension CaptureTraining {
     /// The Gaussian-surface mesh needs the geometric regularization: with `variant` (the app variant, not
     /// upstream) and its `geometry`, the regularization runs on the geometry stage's MVS depth and the result's
     /// `meshSource` carries the model for the mesh; otherwise the mesh falls back to the MVS depth.
+    /// With `variant` and `toneFinish` the model leaves with the tone finish of the training photos (`ToneFinish`): in
+    /// the PLY, the thumbnail and the mesh's colours. The scores and the mesh's geometry are
+    /// those of the model before it.
     static func trainInstantGS(
         geometry: CaptureGeometry, trainingFrames: [CapturedFrame], heldOutFrames: [CapturedFrame],
-        options: InstantGSOptions, variant: InstantGSVariant? = nil, maxInitGaussians: Int?,
+        options: InstantGSOptions, variant: InstantGSVariant? = nil, toneFinish: Bool, maxInitGaussians: Int?,
         tileSize: Int, outputPLY: URL?, thumbnailPNG: URL?,
         seedInspectionPLY: URL?, preTrainingStart: Date, onThermalThrottle: ((ThermalThrottleState) -> Void)?,
         onPreview: ((TrainingPreviewFrame) -> Void)?, log: (String) -> Void
@@ -140,9 +143,10 @@ extension CaptureTraining {
         let views = thumbnailPNG == nil && heldOut.isEmpty ? []
             : makeViews(frames: trainingFrames, tileSize: tileSize, background: MLXArray([Float(0), 0, 0], [3]))
         ProcessMemoryProbe.mark("training views", log: log)
+        let finish = variant != nil && toneFinish ? Self.toneFinish(trainingFrames: trainingFrames, views: views, log: log) : nil
         let (trained, _, saved) = try TrainingDriver.exportInstantGS(
             run.parameters, views: views, outputPLY: outputPLY, thumbnailPNG: thumbnailPNG,
-            nearPlane: variant?.nearPlane, log: log)
+            nearPlane: variant?.nearPlane, finish: finish, log: log)
         ProcessMemoryProbe.mark("export", log: log)
         if !heldOut.isEmpty {
             try scoreInstantGSRun(run, model: trained, heldOut: heldOut, heldOutCameras: heldOutCameras, trainingViews: views,
@@ -154,9 +158,25 @@ extension CaptureTraining {
             // The training views' cameras at the frames' size.
             result.meshSource = TrainingDriver.GaussianMeshSource(
                 model: trained, cameras: trainingFrames.map { $0.camera(tileSize: tileSize) },
-                shDegree: GaussianModel.maxShDegree)
+                shDegree: GaussianModel.maxShDegree, finish: finish)
         }
         return result
+    }
+
+    /// The tone finish of the training photos: read from `views` (the training views in the same order) where they are
+    /// made already, else from the frames. nil, with a line in the log, when the photos give none.
+    private static func toneFinish(trainingFrames: [CapturedFrame], views: [TrainView], log: (String) -> Void) -> ToneFinish? {
+        let start = Date()
+        let photos = ToneFinish.sampleIndices(count: trainingFrames.count).lazy.map {
+            views.isEmpty ? trainingFrames[$0].image : views[$0].image
+        }
+        let finish = ToneFinish(photos: photos)
+        let ms = Date().timeIntervalSince(start) * 1000
+        log(finish.map {
+            String(format: "[tone] black %.3f, white %.3f, pivot %.3f, slope %.3f from %d photos in %.1f ms",
+                   $0.black, $0.white, $0.pivot, $0.slope, photos.count, ms)
+        } ?? "[tone] no finish: too few photos, or no contrast in them")
+        return finish
     }
 
     /// The variant's MVS depth targets by scene view (the views are sorted by name, "NNNN" = training index): each

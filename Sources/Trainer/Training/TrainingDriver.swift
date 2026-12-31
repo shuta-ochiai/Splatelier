@@ -29,16 +29,19 @@ public enum TrainingDriver {
     }
 
     /// A trained model for `CaptureMeshing.reconstruct`: the model in the capture's world, the training views'
-    /// cameras, and the SH degree to render it with.
+    /// cameras, and the SH degree to render it with. The model is the one before the tone finish: `finish` is for the
+    /// mesh's colours.
     public struct GaussianMeshSource: @unchecked Sendable {
         public let model: GaussianModel
         public let cameras: [Camera]
         public let shDegree: Int
+        public let finish: ToneFinish?
 
-        public init(model: GaussianModel, cameras: [Camera], shDegree: Int) {
+        public init(model: GaussianModel, cameras: [Camera], shDegree: Int, finish: ToneFinish? = nil) {
             self.model = model
             self.cameras = cameras
             self.shDegree = shDegree
+            self.finish = finish
         }
     }
 

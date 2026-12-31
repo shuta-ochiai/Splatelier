@@ -35,7 +35,7 @@ func writeCaptureMesh(
     if let meshSource {
         source = "Gaussian surface depth"
         built = try CaptureMeshing.reconstruct(
-            model: meshSource.model, cameras: meshSource.cameras, shDegree: meshSource.shDegree,
+            model: meshSource.model, cameras: meshSource.cameras, shDegree: meshSource.shDegree, finish: meshSource.finish,
             parameters: parameters, log: log)
     } else {
         source = "MVS depth"
@@ -81,7 +81,7 @@ func runGaussianMeshCommand(valsetURL: URL, plyURL: URL, log: (String) -> Void) 
         let cameras = CaptureTraining.evaluationSplit(geometry: geometry, holdoutEvery: 0).training.map { $0.camera() }
         if let mesh = try CaptureMeshing.reconstruct(
             model: model, cameras: cameras, shDegree: GaussianModel.maxShDegree,
-            parameters: appMeshParametersFromEnvironment(), log: log) {
+            finish: PLYReader.toneFinish(url: plyURL), parameters: appMeshParametersFromEnvironment(), log: log) {
             try MeshOBJWriter.write(mesh, to: appOBJ,
                                     comment: "source: \(valsetURL.lastPathComponent) + \(plyURL.lastPathComponent) "
                                         + "(app mesh: Gaussian surface depth over \(cameras.count) views)")

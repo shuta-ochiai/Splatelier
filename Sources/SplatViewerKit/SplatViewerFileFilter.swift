@@ -22,16 +22,20 @@ public enum SplatViewerFileFilter {
     /// What the comment of an InstantGS model starts with, up to the settings.
     private static let commentStart = "comment splatelier: trained by InstantGS"
 
+    /// What the comment of a model with the tone finish starts with (Trainer's `ToneFinish.plyComment`).
+    private static let toneStart = "comment splatelier: tone finish applied; "
+
     /// The filter for the splats at `url`.
     public static func filter(forSplatsAt url: URL?) -> SplatScreenFilter {
         filter(comment: comment(forSplatsAt: url))
     }
 
-    /// The header lines at `url` that a copy of the splats has to keep: the one with the settings.
+    /// The header lines at `url` that a copy of the splats has to keep: the one with the settings and the
+    /// one that says the tone finish is in the colours.
     static func keptComments(forSplatsAt url: URL?) -> [String] {
         guard let url, url.pathExtension.lowercased() == "ply",
               let header = SplatViewerFileAxes.header(of: url) else { return [] }
-        return [commentStart].compactMap { line(startingWith: $0, inHeader: header) }
+        return [commentStart, toneStart].compactMap { line(startingWith: $0, inHeader: header) }
     }
 
     /// The header line at `url` with the settings. nil when there is none.

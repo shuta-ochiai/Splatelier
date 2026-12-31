@@ -20,7 +20,7 @@ func runHoldoutViews(valsetURL: URL, outDir: URL, plyURLs: [URL], log: (String) 
     let geometry = try prepareTrainingGeometry(scene: scene, log: { _ in })
     let frames = try EvaluationSplit.frames(
         geometry: geometry, defaultEvery: env["EVAL_HOLDOUT"].flatMap { Int($0) } ?? 8)?.heldOut ?? []
-    let models = try plyURLs.map { try PLYReader.readGaussianPLY(url: $0) }
+    let models = try plyURLs.map { try PLYReader.readTrainedGaussianPLY(url: $0) }
     let renderer = try GaussianRenderer()
     let factor = 2
     struct Row { let index: Int; let psnr: [Double]; let photo: MLXArray; let renders: [MLXArray] }

@@ -285,7 +285,7 @@ func runHoldoutEvaluation(exportDir: URL, modelURLs: [URL], log: (String) -> Voi
                 return image[r.y0 ..< (r.y0 + r.height), r.x0 ..< (r.x0 + r.width), 0...]
             }
         } else {
-            let model = try PLYReader.readGaussianPLY(url: url)
+            let model = try PLYReader.readTrainedGaussianPLY(url: url)
             log("\(url.lastPathComponent): \(model.count) Gaussians, SH degree \(GaussianModel.maxShDegree)")
             // EVAL_NEAR=<z>: leave out the Gaussians nearer than z to each camera (a trainer whose
             // near plane is farther than this renderer's never saw them).
