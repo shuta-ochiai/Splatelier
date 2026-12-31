@@ -381,7 +381,7 @@ extension InstantGSParity {
         }
         log("whole step max-T hits: port \(hitsMine), CUDA \(hitsRef), both \(hitsBoth)")
         let records = stepper.projected.array(Float.self, count: B * P * 8)
-        let mean2DGrad = (0..<(B * P * 2)).map { records[($0 / 2) * 8 + $0 % 2] }
+        let mean2DGrad = (0..<(B * P * 2)).map { (k: Int) -> Float in records[(k / 2) * 8 + k % 2] }
         let refMean2DGrad = try ref(raster, "dL_dmean2D")
         log("whole step dL_dmean2D (visible): \(topRelative(mean2DGrad, refMean2DGrad, fraction: 0.01) { visible($0 / 2) })")
 
@@ -393,8 +393,11 @@ extension InstantGSParity {
         compareFreqStats("whole step", P: P, mine: (mineFreq, probeCount.array(Int32.self, count: initial.count.count),
                                                     probeLoss.array(Float.self, count: initial.loss.count)),
                          ref: refStats, log: log)
-        let differing = (0..<P).filter { i in (0..<3).contains { mineFreq[3 * i + $0] != refStats.freq[3 * i + $0] } }
-        log("whole step freq_stats: \(differing.filter { hitFlip.contains($0) }.count) of the \(differing.count) differing Gaussians have a max-T hit that flipped in some view")
+        let differing = (0..<P).filter { (i: Int) -> Bool in
+            (3 * i..<3 * i + 3).contains { (k: Int) -> Bool in mineFreq[k] != refStats.freq[k] }
+        }
+        let flipped = differing.filter { hitFlip.contains($0) }.count
+        log("whole step freq_stats: \(flipped) of the \(differing.count) differing Gaussians have a max-T hit that flipped in some view")
 
         // Storage after the step.
         for (name, buffer, n) in [("xyz", storage.xyz, 3), ("dc", storage.dc, 3), ("opacity_raw", storage.opacity, 1),
@@ -403,9 +406,15 @@ extension InstantGSParity {
         }
         let density = storage.density.array(UInt32.self, count: P * 3)
         let refDensity = try NPYFile(in: raster, "stat_densification_statistics").array(Int32.self)
-        let accum = (0..<(P * 2)).map { Float(bitPattern: density[($0 / 2) * 3 + $0 % 2]) }
-        let refAccum = (0..<(P * 2)).map { Float(bitPattern: UInt32(bitPattern: refDensity[($0 / 2) * 3 + $0 % 2])) }
-        let wordDiff = (0..<P).filter { density[3 * $0 + 2] != UInt32(bitPattern: refDensity[3 * $0 + 2]) }.count
+        let accum = (0..<(P * 2)).map { (k: Int) -> Float in Float(bitPattern: density[(k / 2) * 3 + k % 2]) }
+        let refAccum = (0..<(P * 2)).map { (k: Int) -> Float in
+            let word = refDensity[(k / 2) * 3 + k % 2]
+            return Float(bitPattern: UInt32(bitPattern: word))
+        }
+        let wordDiff = (0..<P).filter { (i: Int) -> Bool in
+            let k = 3 * i + 2
+            return density[k] != UInt32(bitPattern: refDensity[k])
+        }.count
         log("whole step densification accum: \(compare(accum, refAccum)); count words: \(wordDiff) of \(P) differ")
         let rest = try NPYFile(in: after, "sh_rest_records_int8").array(Int8.self)
         let mineRest = storage.shRest.array(Int8.self, count: rest.count)
