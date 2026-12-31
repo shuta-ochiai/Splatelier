@@ -70,7 +70,7 @@ func usage() {
     print("           frame's, held near ARKit's (<sigma> of that prior as a fraction of the longer side, default 0.002).")
     print("           With EVAL_SPLIT the held-out frames follow the others' mean; with EVAL_HOLDOUT alone they are")
     print("           solved like the others. The commands that redo the BA for a trained model (mesh-eval, gs-mesh,")
-    print("           ...) read it too: give them the value it was trained with")
+    print("           floater-eval, ...) read it too: give them the value it was trained with")
     print("         BA_FOCAL=0 keeps ARKit's focal lengths; by default, as in the app, that BA also solves one scale of them")
     print("           (<sigma> of its prior, default 0.01) and the lens distortion, together with the poses; read by the")
     print("           same commands")
@@ -115,6 +115,11 @@ func usage() {
     print("")
     print("  splatelier holdout-views <dataset.valset> <outDir> <a.ply> <b.ply>")
     print("    Per held-out view PSNR of two trained PLYs, and the views where b loses most (EVAL_SPLIT).")
+    print("")
+    print("  splatelier floater-eval <dataset.valset> <outDir> [label=]<model.ply>...")
+    print("    How much of each model floats in front of the held-out views' MVS depth (EVAL_SPLIT / EVAL_HOLDOUT),")
+    print("    with Splatelier's, InstantGS's and the viewer's compositing; free-space Gaussians; image sheets")
+    print("    (FloaterEvaluation.swift: FLOATER_MARGIN, FLOATER_BAND, FLOATER_SCALE, FLOATER_SHEETS, FLOATER_SHEET_SCALE).")
     print("")
     print("  splatelier compare-views <dataset.valset> <outDir> <before.ply> <after.ply> <before.obj> <after.obj>")
     print("    Photo, splat renders and shaded meshes at 3 held-out views, with turns.json to stand them up.")
@@ -440,6 +445,21 @@ case "compare-views":
                             log: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
     } catch {
         print("compare-views failed: \(error)")
+        exit(1)
+    }
+
+case "floater-eval":
+    // Floating alpha in front of the held-out views' MVS depth (FloaterEvaluation.swift).
+    guard args.count >= 5 else {
+        print("usage: splatelier floater-eval <dataset.valset> <outDir> [label=]<model.ply>...  (EVAL_SPLIT / EVAL_HOLDOUT)")
+        exit(1)
+    }
+    do {
+        try runFloaterEvaluation(valsetURL: URL(fileURLWithPath: args[2]), outDir: URL(fileURLWithPath: args[3]),
+                                 modelSpecs: Array(args[4...]),
+                                 log: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
+    } catch {
+        print("floater-eval failed: \(error)")
         exit(1)
     }
 
