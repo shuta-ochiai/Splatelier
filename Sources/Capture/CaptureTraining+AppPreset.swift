@@ -125,10 +125,13 @@ extension CaptureTraining {
         /// - At most 128 million voxels: above that the voxel widens, which bounds the time, the memory
         ///   and the file of a large scene.
         ///
-        /// Over eight captures (two runs each, Mac, mesh-eval) against `fineMeshParameters`, color PSNR came out
-        /// 0.05 dB lower on average (0.09 higher to 0.23 lower, beyond the run-to-run spread on four), the looser
-        /// color bound's price for files of 0.7-1.5× the size. Coverage rose by 1.1 points (on all eight), the
-        /// open share of the inner corners fell from 2.6 to 1.8% and that of the rest of the inside from
+        /// The color bound of the simplification stays the fine preset's 0.06. A bound of 0.15 blurred painted patterns
+        /// and lettering on flat surfaces: over five captures the simplified mesh, drawn from 8 cameras, was 2-10 dB
+        /// farther from the unsimplified one than with 0.06, whose files are 1.4-3.0× as large (81-143 MB).
+        ///
+        /// With the bound of 0.15, over eight captures (two runs each, Mac, mesh-eval) against `fineMeshParameters`,
+        /// color PSNR came out 0.05 dB lower on average (0.09 higher to 0.23 lower), coverage rose by 1.1 points (on all
+        /// eight), the open share of the inner corners fell from 2.6 to 1.8% and that of the rest of the inside from
         /// 3.0 to 2.6%, the roughness fell by 0.14° (on six of the eight), thin-structure recall rose by
         /// 2 points (most of it on one capture), and the mean Chamfer distance on three DTU scans was
         /// 1.111 mm against 1.120.
@@ -141,7 +144,6 @@ extension CaptureTraining {
             parameters.smoothingPassPower = 1
             parameters.decimationPixels = 2
             parameters.decimationBeforeSmoothing = true
-            parameters.decimationColorDifference = 0.15
             return parameters
         }()
         /// Views the surface depth of `finestMeshParameters` is rendered from (evenly spaced; the fine
