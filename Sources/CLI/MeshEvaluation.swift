@@ -12,10 +12,14 @@
 //   MVS covered  share of the view's MVS pixels the mesh covers
 //   roughness    median angle (deg) between the normal of the rendered depth and the mean normal
 //                of its 7×7 neighborhood: lower is smoother
+//   thin recall  share of the views' thin-structure MVS pixels (`ThinStructures`: a bar, a rail or a
+//                leg in front of its background, up to about 2° wide) the mesh has within 2% of the
+//                MVS depth, and their count; MVS widens thin parts, so no mesh reaches 100%
 // and then, in world space, against the large planes and their corners found on the first mesh
 // (`MeshPlanarity`): plane RMS and robust σ (mm), normal RMS (deg), plane coverage, corner RMS (mm), corner fill.
 // env: EVAL_SCALE=<s> render scale relative to the frames (default 0.5), EVAL_IMAGES=<dir> writes
-// the photo and each mesh's color / shaded renders of the first 3 held-out views.
+// the photo (and it with the thin-structure pixels marked) and each mesh's color / shaded renders of
+// the first 3 held-out views, or of the first EVAL_IMAGE_VIEWS=<n>.
 
 import Foundation
 import MLX
@@ -29,6 +33,7 @@ func runMeshEvaluation(valsetURL: URL, meshURLs: [URL], log: (String) -> Void) t
     let scale = env["EVAL_SCALE"].flatMap { Float($0) } ?? 0.5
     let factor = Swift.max(1, Int((1 / scale).rounded()))
     let imagesDir = env["EVAL_IMAGES"].map { URL(fileURLWithPath: $0) }
+    let imageViews = env["EVAL_IMAGE_VIEWS"].flatMap { Int($0) } ?? 3
     if let imagesDir { try FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true) }
 
     let scene = try CaptureDatasetStore.load(from: valsetURL)
@@ -67,12 +72,37 @@ func runMeshEvaluation(valsetURL: URL, meshURLs: [URL], log: (String) -> Void) t
                     intrinsics: (fx: k.fx * s, fy: k.fy * s, cx: k.cx * s, cy: k.cy * s), photo: photo)
     }
 
+    // The thin-structure pixels of each view's MVS depth, as (pixel of the render, MVS depth).
+    let thinTolerance: Float = 0.02
+    let thinByView: [[(pixel: Int, depth: Float)]] = views.map { view in
+        guard let mvs = mvsByPose[view.frame.viewmat] else { return [] }
+        let thin = ThinStructures.pixels(depth: mvs.depth, width: mvs.width, height: mvs.height,
+                                         radius: Swift.max(2, mvs.width / 64))
+        return thin.compactMap { i in
+            let u = Int(((Float(i % mvs.width) + 0.5 - mvs.intrinsics.cx) / mvs.intrinsics.fx * view.intrinsics.fx
+                         + view.intrinsics.cx).rounded(.down))
+            let v = Int(((Float(i / mvs.width) + 0.5 - mvs.intrinsics.cy) / mvs.intrinsics.fy * view.intrinsics.fy
+                         + view.intrinsics.cy).rounded(.down))
+            guard u >= 0, v >= 0, u < view.width, v < view.height else { return nil }
+            return (v * view.width + u, mvs.depth[i])
+        }
+    }
+    if let imagesDir {
+        for (vi, view) in views.prefix(imageViews).enumerated() {
+            var marked = view.photo
+            for t in thinByView[vi] { marked[t.pixel] = SIMD3(1, 0, 0) }
+            try writePNG(marked, width: view.width, height: view.height,
+                         to: imagesDir.appendingPathComponent("view\(vi)_thin.png"))
+        }
+    }
+
     func pad(_ s: String, _ n: Int) -> String { s.count >= n ? s : s + String(repeating: " ", count: n - s.count) }
-    print(pad("mesh", 28) + " coverage    PSNR  MVS rel.err  MVS <1%  MVS covered  rough°")
+    print(pad("mesh", 28) + " coverage    PSNR  MVS rel.err  MVS <1%  MVS covered  rough°  thin recall  thin px")
     for url in meshURLs {
         let mesh = try readOBJ(url)
         var coverage: [Double] = [], psnr: [Double] = [], relErr: [Double] = [], within: [Double] = []
         var mvsCovered: [Double] = [], rough: [Double] = []
+        var thinHits = 0, thinPixels = 0
         for (vi, view) in views.enumerated() {
             let r = rasterize(mesh, viewmat: view.frame.viewmat, intrinsics: view.intrinsics,
                               width: view.width, height: view.height)
@@ -114,7 +144,12 @@ func runMeshEvaluation(valsetURL: URL, meshURLs: [URL], log: (String) -> Void) t
             if let rr = roughness(depth: r.depth, width: view.width, height: view.height, intrinsics: view.intrinsics) {
                 rough.append(Double(rr))
             }
-            if let imagesDir, vi < 3 {
+            for t in thinByView[vi] {
+                thinPixels += 1
+                let zm = r.depth[t.pixel]
+                if zm < .infinity, abs(zm - t.depth) <= thinTolerance * t.depth { thinHits += 1 }
+            }
+            if let imagesDir, vi < imageViews {
                 let base = url.deletingPathExtension().lastPathComponent
                 if url == meshURLs[0] {
                     try writePNG(view.photo, width: view.width, height: view.height,
@@ -130,14 +165,15 @@ func runMeshEvaluation(valsetURL: URL, meshURLs: [URL], log: (String) -> Void) t
         }
         func mean(_ a: [Double]) -> Double { a.isEmpty ? .nan : a.reduce(0, +) / Double(a.count) }
         print(pad(url.deletingPathExtension().lastPathComponent, 28) + String(
-            format: " %7.1f%% %7.2f %11.2f%% %7.1f%% %11.1f%% %7.2f",
+            format: " %7.1f%% %7.2f %11.2f%% %7.1f%% %11.1f%% %7.2f %11.1f%% %8d",
             100 * mean(coverage), mean(psnr), 100 * mean(relErr), 100 * mean(within),
-            100 * mean(mvsCovered), mean(rough)))
+            100 * mean(mvsCovered), mean(rough),
+            thinPixels > 0 ? 100 * Double(thinHits) / Double(thinPixels) : .nan, thinPixels))
     }
     let reference = try PlanarityReference(meshURL: meshURLs[0], log: log)
     if let imagesDir {
         for (name, colored) in [("planes", reference.regionColoredMesh()), ("residual", reference.residualColoredMesh())] {
-            for (vi, view) in views.prefix(3).enumerated() {
+            for (vi, view) in views.prefix(imageViews).enumerated() {
                 let r = rasterize(colored, viewmat: view.frame.viewmat, intrinsics: view.intrinsics,
                                   width: view.width, height: view.height)
                 try writePNG(r.color.enumerated().map { r.depth[$0.offset] < .infinity ? $0.element : SIMD3(1, 1, 1) },

@@ -77,6 +77,33 @@ struct GPUStageAbortTests {
         #expect(try prepare("MVS", aborting: [2], attempts: 2).retries == 2)
     }
 
+    /// The mesh of the trained Gaussians after an abort is the same, triangle for triangle.
+    @Test
+    func meshRunsAgain() throws {
+        _ = TileBinning.gpuArgSortWorks   // checked once, with command buffers of its own
+        let (model, cameras) = planeModel()
+        func mesh(aborting chosen: Set<Int>) throws -> (mesh: TriangleMesh, committed: Int, aborted: Int, retries: Int) {
+            var retries = 0, aborted = 0
+            let mesh = try Stream.withNewDefaultStream {
+                MetalAborts.arm(chosen)
+                return try CaptureMeshing.reconstruct(model: model, cameras: cameras, shDegree: 0) { line in
+                    if line.contains("running the stage again") { retries += 1; aborted += MetalAborts.disarm().aborted; MetalAborts.arm() }
+                }
+            }
+            let counts = MetalAborts.disarm()
+            return (try #require(mesh), counts.committed, aborted + counts.aborted, retries)
+        }
+        _ = try mesh(aborting: [])        // the first run also evaluates the model's arrays
+        let plain = try mesh(aborting: [])
+        #expect(plain.mesh.triangleCount > 1000 && plain.retries == 0)
+        for chosen in sweep(plain.committed) {
+            let again = try mesh(aborting: [chosen])
+            #expect(again.aborted == 1 && again.retries == 1, "command buffer \(chosen) of \(plain.committed)")
+            #expect(again.mesh.positions == plain.mesh.positions && again.mesh.indices == plain.mesh.indices
+                    && again.mesh.colors == plain.mesh.colors)
+        }
+    }
+
     private func sweep(_ committed: Int) -> [Int] {
         if ProcessInfo.processInfo.environment["ABORT_SWEEP"] != nil { print("SWEEP \(committed)"); return Array(1...committed) }
         return [1, committed / 2, committed]
@@ -104,4 +131,24 @@ func planeScene() -> CapturedScene {
     var points: [SIMD3<Float>] = []
     for x in 0..<24 { for y in 0..<12 { points.append(SIMD3(Float(x) * 0.08 - 0.7, Float(y) * 0.1 - 0.55, depth)) } }
     return CapturedScene(frames: frames, sparsePoints: points)
+}
+
+/// A sheet of opaque Gaussians at 2 m, seen by 4 cameras.
+private func planeModel() -> (GaussianModel, [Camera]) {
+    let side = 40, n = side * side, spacing: Float = 0.03
+    var means: [Float] = [], colors: [Float] = []
+    for i in 0..<n {
+        means += [(Float(i % side) - Float(side) / 2) * spacing, (Float(i / side) - Float(side) / 2) * spacing, 2]
+        colors += [Float(i % 7) / 7, Float(i % 5) / 5, 0.3]
+    }
+    let model = GaussianModel(
+        means: MLXArray(means, [n, 3]), quats: MLXArray([[Float]](repeating: [1, 0, 0, 0], count: n).flatMap { $0 }, [n, 4]),
+        logScales: MLXArray([Float](repeating: log(0.015), count: 3 * n), [n, 3]),
+        logitOpacities: MLXArray([Float](repeating: 5, count: n), [n]), sh0: MLXArray(colors, [n, 3]),
+        shN: MLXArray.zeros([n, GaussianModel.shRestBands, 3]))
+    let cameras = (0..<4).map { i in
+        Camera(viewmat: viewmat(center: SIMD3(Float(i) * 0.1 - 0.15, 0, 0)), intrinsics: (150, 150, 80, 60),
+               width: 160, height: 120, tileSize: 16)
+    }
+    return (model, cameras)
 }

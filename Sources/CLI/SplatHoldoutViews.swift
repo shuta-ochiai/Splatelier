@@ -31,9 +31,7 @@ func runHoldoutViews(valsetURL: URL, outDir: URL, plyURLs: [URL], log: (String) 
         let photo = img[0..<(h * factor), 0..<(w * factor)].reshaped([h, factor, w, factor, 3]).mean(axes: [1, 3])
         let k = f.intrinsics
         let s = 1 / Float(factor)
-        let cam = Camera(viewmat: MLXArray(f.viewmat, [16]),
-                         intrinsics: MLXArray([k.fx * s, k.fy * s, k.cx * s, k.cy * s], [4]),
-                         width: w, height: h, background: MLXArray([Float(0), 0, 0], [3]))
+        let cam = Camera(viewmat: f.viewmat, intrinsics: (k.fx * s, k.fy * s, k.cx * s, k.cy * s), width: w, height: h)
         var psnr: [Double] = []
         var renders: [MLXArray] = []
         for m in models {

@@ -73,13 +73,12 @@ func usage() {
     print("           same commands")
     print("         LIDAR_COLOR=0 leaves the LiDAR seed points mid-grey instead of colored from the images")
     print("         LIDAR_SURFACE=0 lets pixels where LiDAR measured a surface count as background again")
+    print("         MESH_CAMERAS_OUT=<cameras.json> writes the app's mesh cameras from this run's poses (as gs-mesh")
+    print("           does from its own run's), for mesh-app")
     print("         MESH_OBJ=<path.obj> after training, builds the mesh as the app does after training: from the trained")
     print("           Gaussians' surface depth (from training's MVS depth with GEO_REG=0); MESH_VOXEL=<m> (default")
     print("           0.005) / MESH_TRUNC=<voxels> (default 4) / MESH_MIN_WEIGHT (default 3) /")
     print("           MESH_MIN_COMPONENT=<tris> (default 200) / MESH_MAX_VOXELS (default 12M)")
-    print("         MESH_HYBRID=<path.obj> after training, the MVS mesh with holes filled from the trained Gaussians;")
-    print("         MESH_GOF=<path.obj> after training, the level set of the trained Gaussians' opacity field;")
-    print("           MESH_GS_TSDF=<path.obj> TSDF of the same Gaussian depth maps (GOF_* knobs in MeshCapture.swift)")
     print("         TILE_SIZE=<px> rasterizer tiles (the app's 8 by default; 8-px lists are split from sorted 16-px ones)")
     print("         FINAL_RES=<num>/<den>|full|off FINAL_FRAC=<fraction> the last fraction of the iterations at that")
     print("           resolution (off in the app; FINAL_FRAC defaults to 0.25)")
@@ -90,9 +89,8 @@ func usage() {
     print("         gpu energy= in the training log is the IOReport GPU energy (system-wide value)")
     print("")
     print("  splatelier gs-mesh <dataset.valset> <trained.ply>")
-    print("    The MESH_OBJ (MVS depth) / MESH_HYBRID / MESH_GOF / MESH_GS_TSDF / MESH_APP (the app's mesh) meshes from a PLY that")
-    print("    train-capture wrote, without training (BA/MVS are redone from the valset).")
-    print("    GS_DEPTH_PROFILE=gof,solid compares profiles.")
+    print("    The MESH_OBJ (MVS depth) / MESH_APP (the app's mesh) meshes from a PLY that train-capture wrote, without")
+    print("    training (BA/MVS are redone from the valset).")
     print("")
     print("  splatelier mesh-eval <dataset.valset> <mesh.obj>...")
     print("    Compares meshes on the views train-capture held out (EVAL_HOLDOUT, default 8): coverage, PSNR of")
@@ -629,12 +627,10 @@ case "train-capture":
         if env["BENCH_STAGES"] == "1", let session = result.session {
             TrainingDriver.benchmarkStepStages(session: session, log: logErr)
         }
-        // MESH_HYBRID / MESH_GOF / MESH_GS_TSDF: meshes using the trained Gaussians (MeshCapture.swift).
-        if let session = result.session {
-            _ = try writeGaussianMeshes(
-                model: session.trainer.model, cameras: session.views.map(\.camera),
-                shDegree: session.maxShDegree, geometry: geometry,
-                sourceName: valsetURL.lastPathComponent, excluding: heldOutViews, log: logErr)
+        // MESH_CAMERAS_OUT=<cameras.json>: the app's mesh cameras (its training views, none held out) from this
+        // run's poses, in gs-mesh's format, so `mesh-app` meshes the model with the poses it was trained on.
+        if let url = env["MESH_CAMERAS_OUT"].map({ URL(fileURLWithPath: $0) }) {
+            try writeMeshCameras(CaptureTraining.evaluationSplit(geometry: geometry, holdoutEvery: 0).training, to: url)
         }
         let finalLoss = result.lossHistory.last ?? -1
         let mem = MLX.Memory.snapshot()
@@ -697,7 +693,7 @@ case "holdout-views":
 case "gs-mesh":
     // Meshes from an already trained PLY, without training (MeshCapture.swift).
     guard args.count >= 4 else {
-        print("usage: splatelier gs-mesh <dataset.valset> <trained.ply>  (MESH_OBJ / MESH_HYBRID / MESH_GOF / MESH_GS_TSDF)")
+        print("usage: splatelier gs-mesh <dataset.valset> <trained.ply>  (MESH_OBJ / MESH_APP / MESH_CAMERAS_OUT)")
         exit(1)
     }
     do {
@@ -706,6 +702,22 @@ case "gs-mesh":
             log: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
     } catch {
         print("gs-mesh failed: \(error)")
+        exit(1)
+    }
+
+case "mesh-app":
+    // The app's mesh from a trained PLY and gs-mesh's MESH_CAMERAS_OUT, without intake / BA / MVS (MeshApp.swift).
+    guard args.count >= 5 else {
+        print("usage: splatelier mesh-app <cameras.json> <trained.ply> <out.obj>  (MESH_* / GOF_* knobs)")
+        exit(1)
+    }
+    do {
+        try runMeshAppCommand(
+            camerasURL: URL(fileURLWithPath: args[2]), plyURL: URL(fileURLWithPath: args[3]),
+            outputOBJ: URL(fileURLWithPath: args[4]),
+            log: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
+    } catch {
+        print("mesh-app failed: \(error)")
         exit(1)
     }
 

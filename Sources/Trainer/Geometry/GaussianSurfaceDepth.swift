@@ -18,6 +18,7 @@ public enum GaussianSurfaceDepth {
 
     private static let prepareKernel = SlangCompiledKernel.required("gof_prepare")
     private static let depthKernel = SlangCompiledKernel.required("gof_depth")
+    private static let depthTrainKernel = SlangCompiledKernel.required("gof_depth_train")
     // Many pixels add into the same Gaussian's cells.
     private static let backwardKernel = SlangCompiledKernel.required("gof_depth_bwd", atomicOutputs: true)
     // One SIMD group per pixel, for sparse samples.
@@ -37,12 +38,16 @@ public enum GaussianSurfaceDepth {
         /// One SIMD group per pixel instead of one thread (same result; keeps the GPU busy when
         /// there are few pixels). nil: when `stride` > 1.
         public var cooperative: Bool?
+        /// The training's search, which looks beyond its first bracket in one more pass: what a few passes need. The
+        /// cooperative kernels always do.
+        public var training: Bool
 
         public init(profile: GaussianOpacityField.TransmittanceProfile = .stochasticSolid,
                     bisectionIterations: Int = 15, nearPlane: Float = 0.01, stride: Int = 1,
-                    cooperative: Bool? = nil) {
+                    cooperative: Bool? = nil, training: Bool = false) {
             precondition(bisectionIterations >= 0 && nearPlane > 0)
             self.cooperative = cooperative
+            self.training = training
             precondition(stride >= 1)
             self.profile = profile
             self.bisectionIterations = bisectionIterations
@@ -89,7 +94,7 @@ public enum GaussianSurfaceDepth {
         let s = parameters.stride
         let (ws, hs) = (camera.width / s, camera.height / s)
         let coop = parameters.cooperative ?? (s > 1)
-        let out = (coop ? depthCoopKernel : depthKernel)(
+        let out = (coop ? depthCoopKernel : parameters.training ? depthTrainKernel : depthKernel)(
             [frames, extents, cache.depths, cache.opacities, cache.means2d, cache.conics,
              cache.bin.flattenIds, cache.bin.tileOffsets,
              dims(camera, cache, iterations: parameters.bisectionIterations, stride: s), cameraBuffer(camera),
@@ -124,21 +129,19 @@ public enum GaussianSurfaceDepth {
             outputDTypes: [.float32, .float32],
             initValue: 0.0
         )
-        let chain = frameBackward(
-            means: model.means, quats: model.quats, scales: cache.scales, camera: camera,
-            vFrames: out[0].reshaped([n, 12]))
+        let chain = frameBackward(quats: model.quats, scales: cache.scales, vFrames: out[0].reshaped([n, 12]))
         return (chain.dMeans, chain.dQuats, chain.dScales * cache.scales,
                 out[1] * cache.opacities * (1 - cache.opacities))
     }
 
     /// The gradient w.r.t. the `gof_prepare` frame [N, 12] chained to means, quats and (activated)
-    /// scales (gof_frame_bwd).
+    /// scales (gof_frame_bwd). `vFrames` holds dL/dM for a fixed mean, so with what M moves through o_g.
     static func frameBackward(
-        means: MLXArray, quats: MLXArray, scales: MLXArray, camera: Camera, vFrames: MLXArray
+        quats: MLXArray, scales: MLXArray, vFrames: MLXArray
     ) -> (dMeans: MLXArray, dQuats: MLXArray, dScales: MLXArray) {
-        let n = means.shape[0]
+        let n = quats.shape[0]
         let out = frameBackwardKernel(
-            [means, quats, scales, camera.viewmat, MLXArray([Int32(n)], [1]), vFrames],
+            [quats, scales, MLXArray([Int32(n)], [1]), vFrames],
             grid: (((n + 63) / 64) * 64, 1, 1),
             threadGroup: (64, 1, 1),
             outputShapes: [[n * 3], [n * 4], [n * 3]],

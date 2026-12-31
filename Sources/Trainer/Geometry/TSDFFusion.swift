@@ -11,6 +11,7 @@
 import Foundation
 import MLX
 import MLXFast
+import simd
 
 public enum TSDFFusion {
 
@@ -22,6 +23,10 @@ public enum TSDFFusion {
         /// Truncation distance (in voxels). Signed distance is stored only within this range in
         /// front of and behind the surface.
         public var truncationVoxels: Float
+        /// Blocks are allocated within this many voxels of the depth pixels; nil: `truncationVoxels`.
+        /// Below it, the observations keep the truncation's reach in the voxels there are, without the
+        /// voxels a wide truncation would add far from any surface.
+        public var allocationVoxels: Float?
         /// Cap on allocated voxels. If exceeded, voxelSize is enlarged and allocation redone
         /// (memory ≈ 12 B/voxel × 2).
         public var maxVoxels: Int
@@ -31,32 +36,61 @@ public enum TSDFFusion {
         /// Fraction trimmed from both ends of each axis when estimating the extent (keeps far
         /// outlier depths from bloating the grid).
         public var boundsQuantile: Float
+        /// The box `boundsQuantile` leaves also cuts off real surface at the extremes of an axis: in a room
+        /// its corners and edges, where the mesh then has a slit however well the views see them. When
+        /// set, the blocks beyond that box which lie near the depth of at least this many views are
+        /// allocated too (stray depths rarely agree, so they still get none). nil: none.
+        public var minViewsBeyondBounds: Int?
         /// Voxels per dispatch (avoids long-running kernels).
         public var voxelsPerDispatch: Int
         /// Depth pixels farther than this (camera z, m) are not used to place the grid (far
         /// background would otherwise widen it and coarsen the voxels); they still take part in
         /// fusion where the grid reaches them.
         public var allocationMaxDepth: Float
-        /// `integrateHybrid` only: voxels the fill may add beyond the primary's, as a fraction of
-        /// `maxVoxels`. The voxel size is set by the primary alone, so the fill never coarsens it;
-        /// when the fill's blocks exceed this budget, those hit by the most fill pixels are kept.
-        public var fillVoxelFraction: Float
+        /// Behind the surface, an observation's weight falls linearly to 0 at -truncation, so the
+        /// views that see a voxel deep behind their surface (the far side of a thin part) do not
+        /// outvote those that see it just in front of theirs.
+        public var behindFalloff: Bool
+        /// Weight each observation by |cos| of the angle between its pixel ray and the depth
+        /// map's normal there, at least `minViewCosine`: grazing views measure a stretched
+        /// projective distance and have the noisiest depth.
+        public var viewAngleWeight: Bool
+        public var minViewCosine: Float
+        /// Interpolate the depth bilinearly between the 4 nearest pixels unless they differ by more
+        /// than `depthEdgeVoxels · voxelSize + depthEdgeRelative · depth` (a depth edge, where the
+        /// nearest pixel is used). Also the edge test of `viewAngleWeight`'s normals.
+        public var bilinearDepth: Bool
+        public var depthEdgeVoxels: Float
+        public var depthEdgeRelative: Float
 
-        public init(voxelSize: Float = 0.005, truncationVoxels: Float = 4,
+        public init(voxelSize: Float = 0.005, truncationVoxels: Float = 4, allocationVoxels: Float? = nil,
                     maxVoxels: Int = 32_000_000, maxBlockCells: Int = 16_000_000,
-                    boundsQuantile: Float = 0.005, voxelsPerDispatch: Int = 2_000_000,
-                    allocationMaxDepth: Float = .infinity, fillVoxelFraction: Float = 0.25) {
+                    boundsQuantile: Float = 0.005, minViewsBeyondBounds: Int? = nil,
+                    voxelsPerDispatch: Int = 2_000_000,
+                    allocationMaxDepth: Float = .infinity,
+                    behindFalloff: Bool = false, viewAngleWeight: Bool = false, minViewCosine: Float = 0.1,
+                    bilinearDepth: Bool = false, depthEdgeVoxels: Float = 2, depthEdgeRelative: Float = 0.01) {
             precondition(voxelSize > 0 && truncationVoxels > 0 && maxVoxels > 0 && maxBlockCells > 0)
+            precondition((allocationVoxels ?? 1) > 0)
             precondition(boundsQuantile >= 0 && boundsQuantile < 0.5 && voxelsPerDispatch > 0)
-            precondition(allocationMaxDepth > 0 && fillVoxelFraction >= 0)
+            precondition((minViewsBeyondBounds ?? 1) > 0 && (minViewsBeyondBounds ?? 1) <= 255)
+            precondition(allocationMaxDepth > 0)
+            precondition(minViewCosine > 0 && minViewCosine <= 1 && depthEdgeVoxels >= 0 && depthEdgeRelative >= 0)
+            self.behindFalloff = behindFalloff
+            self.viewAngleWeight = viewAngleWeight
+            self.minViewCosine = minViewCosine
+            self.bilinearDepth = bilinearDepth
+            self.depthEdgeVoxels = depthEdgeVoxels
+            self.depthEdgeRelative = depthEdgeRelative
             self.voxelSize = voxelSize
             self.truncationVoxels = truncationVoxels
+            self.allocationVoxels = allocationVoxels
             self.maxVoxels = maxVoxels
             self.maxBlockCells = maxBlockCells
             self.boundsQuantile = boundsQuantile
+            self.minViewsBeyondBounds = minViewsBeyondBounds
             self.voxelsPerDispatch = voxelsPerDispatch
             self.allocationMaxDepth = allocationMaxDepth
-            self.fillVoxelFraction = fillVoxelFraction
         }
     }
 
@@ -105,6 +139,17 @@ public enum TSDFFusion {
         parameters: Parameters = Parameters(),
         log: (String) -> Void = { print($0) }
     ) -> Volume? {
+        var views = views
+        return integrate(releasing: &views, parameters: parameters, log: log)
+    }
+
+    /// `integrate` that empties `views` once they are on the GPU, so the CPU copy of the depth
+    /// maps is freed during fusion when the caller holds no other.
+    public static func integrate(
+        releasing views: inout [CostVolumeMVS.DepthView],
+        parameters: Parameters = Parameters(),
+        log: (String) -> Void = { print($0) }
+    ) -> Volume? {
         guard let allocation = allocate(views: views, parameters: parameters, log: log) else { return nil }
         let voxelSize = allocation.voxelSize
         let trunc = parameters.truncationVoxels * voxelSize
@@ -115,89 +160,113 @@ public enum TSDFFusion {
                    blockCount, voxelCount, Double(voxelCount * 12) / (1024 * 1024)))
         guard blockCount > 0 else { return nil }
 
+        let viewCount = views.count
+        let frames = FrameBuffers(views: views)
+        views = []
         let (tsdf, weight, color) = fuse(
-            views: views, allocation: allocation, truncation: trunc, parameters: parameters)
+            frames: frames, allocation: allocation, truncation: trunc, parameters: parameters)
         let observed = weight.lazy.filter { $0 > 0 }.count
         log(String(format: "[TSDF] integrated %d views, observed voxels %d/%d (%.1f%%)",
-                   views.count, observed, voxelCount, 100 * Double(observed) / Double(voxelCount)))
+                   viewCount, observed, voxelCount, 100 * Double(observed) / Double(voxelCount)))
         return Volume(
             voxelSize: voxelSize, truncation: trunc, origin: allocation.origin,
             blockDims: allocation.dims, blockIndex: allocation.blockIndex,
             blockCoords: allocation.blockCoords, tsdf: tsdf, weight: weight, color: color)
     }
 
-    /// Fuses `primary` depth maps, filling only where they leave the grid unobserved with `fill`
-    /// depth maps. Both are fused separately on one grid; per voxel the primary TSDF is trusted in
-    /// proportion to its observation count (fully from `primaryTrustObservations` on), and the fill
-    /// TSDF takes the rest. Primary observations include the free space in front of their surfaces,
-    /// so the primary also overrides fill surfaces lying where it saw empty space. The grid is placed
-    /// around the primary depths at the primary's own voxel size, plus the fill depths that fall
-    /// outside it (the holes) within `Parameters.fillVoxelFraction`.
-    public static func integrateHybrid(
-        primary: [CostVolumeMVS.DepthView],
-        fill: [CostVolumeMVS.DepthView],
-        primaryTrustObservations: Float = 3,
+    /// Fuses the depth maps one slab of the grid at a time, so only a slab's voxels are held at
+    /// once: the grid's block layers along z are grouped into slabs of at most `slabVoxels`
+    /// voxels (at least one layer each), and `body` gets each slab's volume with the next block
+    /// layer fused as well (marching cubes reads one voxel past a cube), the slab's offset in voxel
+    /// z, and the slab voxel z at which its own cubes end. A slab volume's voxel coordinates start
+    /// at its first layer (z offset by `voxelZOffset`) but its `origin` is the whole grid's, and
+    /// fusion places the voxels by their global coordinates, so the slabs give exactly the TSDF of
+    /// `integrate`. Returns the voxel size and the voxels allocated over all slabs; nil if there
+    /// are no valid pixels.
+    public static func integrateInSlabs(
+        views: [CostVolumeMVS.DepthView],
         parameters: Parameters = Parameters(),
-        log: (String) -> Void = { print($0) }
-    ) -> Volume? {
-        precondition(primaryTrustObservations > 0)
-        guard let allocation = allocate(views: primary, fillViews: fill, parameters: parameters, log: log) else {
-            return nil
-        }
+        slabVoxels: Int,
+        log: (String) -> Void = { print($0) },
+        body: (_ slab: Volume, _ voxelZOffset: Int32, _ ownedVoxelZ: Int32) -> Void
+    ) -> (voxelSize: Float, voxels: Int)? {
+        var views = views
+        return integrateInSlabs(releasing: &views, parameters: parameters, slabVoxels: slabVoxels, log: log, body: body)
+    }
+
+    /// `integrateInSlabs` that empties `views` once they are on the GPU (see `integrate(releasing:)`).
+    public static func integrateInSlabs(
+        releasing views: inout [CostVolumeMVS.DepthView],
+        parameters: Parameters = Parameters(),
+        slabVoxels: Int,
+        log: (String) -> Void = { print($0) },
+        body: (_ slab: Volume, _ voxelZOffset: Int32, _ ownedVoxelZ: Int32) -> Void
+    ) -> (voxelSize: Float, voxels: Int)? {
+        precondition(slabVoxels > 0)
+        guard let allocation = allocate(views: views, parameters: parameters, log: log) else { return nil }
         let voxelSize = allocation.voxelSize
         let trunc = parameters.truncationVoxels * voxelSize
-        let voxelCount = allocation.blockCoords.count * Volume.voxelsPerBlock
-        log(String(format: "[TSDF hybrid] voxel %.4f m trunc %.4f m, %d blocks allocated (%d voxels)",
-                   voxelSize, trunc, allocation.blockCoords.count, voxelCount))
-        guard voxelCount > 0 else { return nil }
-        // The result is written over the primary's arrays (no third copy of the volume).
-        var (tsdf, weight, color) = fuse(views: primary, allocation: allocation, truncation: trunc, parameters: parameters)
-        let f = fuse(views: fill, allocation: allocation, truncation: trunc, parameters: parameters)
-
-        func unpack(_ c: UInt32) -> SIMD3<Float> {
-            SIMD3(Float(c & 0xFF), Float((c >> 8) & 0xFF), Float((c >> 16) & 0xFF))
+        let blockCount = allocation.blockCoords.count
+        guard blockCount > 0 else { return nil }
+        // Blocks per z layer (blockCoords are ordered with z slowest).
+        let layers = Int(allocation.dims.z)
+        var layerStart = [Int](repeating: blockCount, count: layers + 1)
+        for (i, c) in allocation.blockCoords.enumerated().reversed() { layerStart[Int(c.z)] = i }
+        for z in stride(from: layers - 1, through: 0, by: -1) where layerStart[z] > layerStart[z + 1] {
+            layerStart[z] = layerStart[z + 1]
         }
-        var primaryOnly = 0, filled = 0, blended = 0
-        for i in 0..<voxelCount {
-            let wp = Swift.min(1, weight[i] / primaryTrustObservations)
-            if wp >= 1 || f.weight[i] <= 0 {
-                if weight[i] > 0 { primaryOnly += 1 }
-                continue
+        let viewCount = views.count
+        let frames = FrameBuffers(views: views)
+        views = []
+        let blocksPerSlab = Swift.max(1, slabVoxels / Volume.voxelsPerBlock)
+        var z0 = 0
+        var slabs = 0
+        var observed = 0
+        while z0 < layers {
+            var z1 = z0 + 1
+            while z1 < layers && layerStart[z1 + 1] - layerStart[z0] <= blocksPerSlab { z1 += 1 }
+            let haloEnd = Swift.min(layers, z1 + 1)
+            let blocks = Array(allocation.blockCoords[layerStart[z0] ..< layerStart[haloEnd]])
+            defer { z0 = z1 }
+            if layerStart[z1] == layerStart[z0] { continue }
+            let dims = SIMD3<Int32>(allocation.dims.x, allocation.dims.y, Int32(haloEnd - z0))
+            var blockIndex = [Int32](repeating: -1, count: Int(dims.x) * Int(dims.y) * Int(dims.z))
+            let local = blocks.enumerated().map { i, c -> SIMD3<Int32> in
+                let l = SIMD3<Int32>(c.x, c.y, c.z - Int32(z0))
+                blockIndex[(Int(l.z) * Int(dims.y) + Int(l.y)) * Int(dims.x) + Int(l.x)] = Int32(i)
+                return l
             }
-            if wp <= 0 {
-                tsdf[i] = f.tsdf[i]; weight[i] = f.weight[i]; color[i] = f.color[i]
-                filled += 1
-                continue
-            }
-            blended += 1
-            tsdf[i] = wp * tsdf[i] + (1 - wp) * f.tsdf[i]
-            weight[i] += f.weight[i]
-            let (cp, cf) = (color[i], f.color[i])
-            if cp == 0 || cf == 0 {
-                color[i] = cp == 0 ? cf : cp
-            } else {
-                let c = wp * unpack(cp) + (1 - wp) * unpack(cf)
-                color[i] = UInt32(c.x.rounded()) | (UInt32(c.y.rounded()) << 8) | (UInt32(c.z.rounded()) << 16)
-            }
+            // Fused at the global block coordinates (the kernel only reads blockCoords).
+            let sub = Allocation(voxelSize: voxelSize, origin: allocation.origin, dims: allocation.dims,
+                                 blockIndex: [], blockCoords: blocks)
+            let (tsdf, weight, color) = fuse(frames: frames, allocation: sub, truncation: trunc, parameters: parameters)
+            observed += weight.prefix((layerStart[z1] - layerStart[z0]) * Volume.voxelsPerBlock).lazy.filter { $0 > 0 }.count
+            body(Volume(voxelSize: voxelSize, truncation: trunc, origin: allocation.origin, blockDims: dims,
+                        blockIndex: blockIndex, blockCoords: local, tsdf: tsdf, weight: weight, color: color),
+                 Int32(z0 * Volume.blockSide), Int32((z1 - z0) * Volume.blockSide))
+            slabs += 1
         }
-        log(String(format: "[TSDF hybrid] %d primary (%d views), %d filled (%d views), %d blended voxels",
-                   primaryOnly, primary.count, filled, fill.count, blended))
-        return Volume(
-            voxelSize: voxelSize, truncation: trunc, origin: allocation.origin,
-            blockDims: allocation.dims, blockIndex: allocation.blockIndex,
-            blockCoords: allocation.blockCoords, tsdf: tsdf, weight: weight, color: color)
+        let voxelCount = blockCount * Volume.voxelsPerBlock
+        log(String(format: "[TSDF] voxel %.4f m trunc %.4f m, grid %dx%dx%d blocks, %d blocks (%d voxels) in %d slabs "
+                   + "of <= %d voxels; integrated %d views, observed %.1f%%",
+                   voxelSize, trunc, allocation.dims.x, allocation.dims.y, allocation.dims.z, blockCount, voxelCount,
+                   slabs, blocksPerSlab * Volume.voxelsPerBlock, viewCount,
+                   100 * Double(observed) / Double(voxelCount)))
+        return (voxelSize, voxelCount)
     }
 
     /// Runs `tsdf_integrate` over every voxel of `allocation`.
     static func fuse(
-        views: [CostVolumeMVS.DepthView], allocation: Allocation, truncation trunc: Float,
-        parameters: Parameters
+        frames: FrameBuffers, allocation: Allocation, truncation trunc: Float, parameters: Parameters
     ) -> (tsdf: [Float], weight: [Float], color: [UInt32]) {
         let voxelCount = allocation.blockCoords.count * Volume.voxelsPerBlock
-        let frames = FrameBuffers(views: views)
         let coordsArr = allocation.blockCoordsArray()
         let paramsF = MLXArray(
-            [allocation.voxelSize, trunc, allocation.origin.x, allocation.origin.y, allocation.origin.z], [5])
+            [allocation.voxelSize, trunc, allocation.origin.x, allocation.origin.y, allocation.origin.z,
+             parameters.minViewCosine, parameters.depthEdgeVoxels * allocation.voxelSize, parameters.depthEdgeRelative],
+            [8])
+        let flags = Int32((parameters.behindFalloff ? 1 : 0) | (parameters.viewAngleWeight ? 2 : 0)
+                          | (parameters.bilinearDepth ? 4 : 0))
         var tsdf: [Float] = []
         var weight: [Float] = []
         var color: [UInt32] = []
@@ -207,7 +276,7 @@ public enum TSDFFusion {
         var start = 0
         while start < voxelCount {
             let count = Swift.min(parameters.voxelsPerDispatch, voxelCount - start)
-            let paramsI = MLXArray([Int32(start), Int32(count), Int32(views.count)], [3])
+            let paramsI = MLXArray([Int32(start), Int32(count), Int32(frames.count), flags], [4])
             let out = integrateKernel(
                 [coordsArr, frames.depth, frames.rgb, frames.viewmats, frames.intrinsics, frames.meta,
                  paramsF, paramsI],
@@ -217,9 +286,9 @@ public enum TSDFFusion {
                 outputDTypes: [.float32, .float32, .uint32]
             )
             eval(out[0], out[1], out[2])
-            tsdf += out[0].asArray(Float.self)
-            weight += out[1].asArray(Float.self)
-            color += out[2].asArray(UInt32.self)
+            tsdf += out[0].hostValues(Float.self)
+            weight += out[1].hostValues(Float.self)
+            color += out[2].hostValues(UInt32.self)
             start += count
         }
         MLX.Memory.clearCache()
@@ -235,7 +304,7 @@ public enum TSDFFusion {
         let blockIndex: [Int32]
         let blockCoords: [SIMD3<Int32>]
 
-        /// Block coordinates flattened for the GPU kernels ([nBlocks*3]).
+        /// Block coordinates flattened for `tsdf_integrate` ([nBlocks*3]).
         func blockCoordsArray() -> MLXArray {
             var flat: [Int32] = []
             flat.reserveCapacity(blockCoords.count * 3)
@@ -244,19 +313,17 @@ public enum TSDFFusion {
         }
     }
 
-    /// Allocates the 8³ blocks within ±`truncationVoxels` of the depth pixels. If the grid or the
+    /// Allocates the 8³ blocks within ±`allocationVoxels` (`truncationVoxels` when nil) of the depth pixels,
+    /// inside the box `boundsQuantile` leaves (and beyond it per `minViewsBeyondBounds`). If the grid or the
     /// voxel count exceeds its cap, voxels are enlarged and allocation redone (by the cube root for
     /// the grid, a volume; by a fitted power for the voxels, a band around the surface). nil if there
     /// are no valid depth pixels.
-    /// `fillViews` then add blocks at that voxel size only around their pixels whose own block `views`
-    /// left unallocated (the holes), up to `fillVoxelFraction · maxVoxels` voxels.
     static func allocate(
-        views: [CostVolumeMVS.DepthView], fillViews: [CostVolumeMVS.DepthView] = [],
-        parameters: Parameters, log: (String) -> Void
+        views: [CostVolumeMVS.DepthView], parameters: Parameters, log: (String) -> Void
     ) -> Allocation? {
         let maxDepth = parameters.allocationMaxDepth
-        guard let (lo, hi) = robustBounds(
-            views: views + fillViews, quantile: parameters.boundsQuantile, maxDepth: maxDepth) else {
+        guard let (lo, hi, outerLo, outerHi) = robustBounds(
+            views: views, quantile: parameters.boundsQuantile, maxDepth: maxDepth) else {
             log("[TSDF] no valid depth pixels")
             return nil
         }
@@ -272,8 +339,8 @@ public enum TSDFFusion {
         var exponent = 2.0
         var last: (size: Float, voxels: Int)?
         while true {
-            let trunc = parameters.truncationVoxels * voxelSize
-            let margin = trunc + 2 * voxelSize
+            let band = (parameters.allocationVoxels ?? parameters.truncationVoxels) * voxelSize
+            let margin = band + 2 * voxelSize
             let origin = lo - SIMD3<Float>(repeating: margin)
             let blockWorld = voxelSize * Float(Volume.blockSide)
             let ext = (hi + SIMD3<Float>(repeating: margin)) - origin
@@ -288,13 +355,25 @@ public enum TSDFFusion {
                 voxelSize *= grow
                 continue
             }
-            let grid = BlockGrid(
-                origin: origin, voxelSize: voxelSize, truncation: trunc,
-                dims: SIMD3<Int32>(Int32(n[0]), Int32(n[1]), Int32(n[2])))
-            var mark = [Bool](repeating: false, count: grid.cellCount)
-            forEachWorldPoint(views: views, maxDepth: maxDepth, step: step) { p in
-                grid.forEachCell(around: p) { mark[$0] = true }
+            // With `minViewsBeyondBounds`, whole blocks around that box out to the extremes of the depth
+            // points, or as far as the cell cap allows: far strays must not widen the voxels.
+            let inner = SIMD3<Float>(n[0], n[1], n[2])
+            var before = SIMD3<Float>.zero, after = SIMD3<Float>.zero
+            if parameters.minViewsBeyondBounds != nil {
+                before = simd_max(((origin - outerLo + margin) / blockWorld).rounded(.up), .zero)
+                after = simd_max(((outerHi + margin - origin) / blockWorld).rounded(.up) - inner, .zero)
+                func cells(_ d: SIMD3<Float>) -> Double { Double(d.x) * Double(d.y) * Double(d.z) }
+                while cells(before + inner + after) > Double(parameters.maxBlockCells) {
+                    before = (before / 2).rounded(.down)
+                    after = (after / 2).rounded(.down)
+                }
             }
+            let grid = BlockGrid(
+                origin: origin - before * blockWorld, voxelSize: voxelSize, band: band,
+                dims: SIMD3<Int32>(before + inner + after))
+            let mark = markedCells(
+                views: views, grid: grid, inner: (SIMD3<Int32>(before), SIMD3<Int32>(before + inner)),
+                minViewsBeyond: parameters.minViewsBeyondBounds, maxDepth: maxDepth, step: step)
             let voxels = mark.lazy.filter { $0 }.count * Volume.voxelsPerBlock
             if voxels > parameters.maxVoxels {
                 if let last, last.voxels > voxels, voxelSize > last.size {
@@ -313,42 +392,63 @@ public enum TSDFFusion {
                 last = nil
                 continue
             }
-            if !fillViews.isEmpty {
-                let budget = Int(parameters.fillVoxelFraction * Float(parameters.maxVoxels)) / Volume.voxelsPerBlock
-                let (added, candidates) = addFillBlocks(
-                    fillViews, into: &mark, grid: grid, maxDepth: maxDepth, budget: budget)
-                log(String(format: "[TSDF] fill adds %d of %d blocks outside the primary's (%d voxels)",
-                           added, candidates, added * Volume.voxelsPerBlock))
-            }
             return grid.allocation(mark: mark)
         }
     }
 
-    /// Coarse grid of 8³ blocks and the blocks within ±truncation of a world point.
+    /// The cells of `grid` near the `step`-th depth pixels of `views`: of any view within the `inner`
+    /// cell range, of at least `minViewsBeyond` views outside it (nil: `inner` is the whole grid).
+    static func markedCells(
+        views: [CostVolumeMVS.DepthView], grid: BlockGrid, inner: (lo: SIMD3<Int32>, hi: SIMD3<Int32>),
+        minViewsBeyond: Int?, maxDepth: Float, step: Int
+    ) -> [Bool] {
+        guard let minViewsBeyond else {
+            var mark = [Bool](repeating: false, count: grid.cellCount)
+            forEachWorldPoint(views: views, maxDepth: maxDepth, step: step) { p in
+                grid.forEachCell(around: p) { mark[$0] = true }
+            }
+            return mark
+        }
+        // Per cell the views it still needs, and the last view counted (its index + 1).
+        precondition(views.count < Int(UInt16.max))
+        var needed = [UInt8](repeating: UInt8(minViewsBeyond), count: grid.cellCount)
+        for z in inner.lo.z..<inner.hi.z {
+            for y in inner.lo.y..<inner.hi.y {
+                let row = (Int(z) * Int(grid.dims.y) + Int(y)) * Int(grid.dims.x)
+                for x in inner.lo.x..<inner.hi.x { needed[row + Int(x)] = 1 }
+            }
+        }
+        var last = [UInt16](repeating: 0, count: grid.cellCount)
+        for (i, view) in views.enumerated() {
+            let id = UInt16(i + 1)
+            forEachWorldPoint(views: [view], maxDepth: maxDepth, step: step) { p in
+                grid.forEachCell(around: p) { cell in
+                    if needed[cell] == 0 || last[cell] == id { return }
+                    last[cell] = id
+                    needed[cell] -= 1
+                }
+            }
+        }
+        return needed.map { $0 == 0 }
+    }
+
+    /// Coarse grid of 8³ blocks and the blocks within ±`band` of a world point.
     struct BlockGrid {
         let origin: SIMD3<Float>
         let voxelSize: Float
-        let truncation: Float
+        let band: Float
         let dims: SIMD3<Int32>
 
         var cellCount: Int { Int(dims.x) * Int(dims.y) * Int(dims.z) }
         private var invBlock: Float { 1 / (voxelSize * Float(Volume.blockSide)) }
 
-        /// Cell of the block containing `p`; nil outside the grid.
-        func cell(of p: SIMD3<Float>) -> Int? {
-            let b = ((p - origin) * invBlock).rounded(.down)
-            guard b.x >= 0, b.y >= 0, b.z >= 0,
-                  b.x < Float(dims.x), b.y < Float(dims.y), b.z < Float(dims.z) else { return nil }
-            return (Int(b.z) * Int(dims.y) + Int(b.y)) * Int(dims.x) + Int(b.x)
-        }
-
-        /// Calls `body` with each cell touched by a box of ±truncation around `p` (none if the box
+        /// Calls `body` with each cell touched by a box of ±`band` around `p` (none if the box
         /// misses the grid on some axis: an outlier depth).
         func forEachCell(around p: SIMD3<Float>, _ body: (Int) -> Void) {
             let inv = invBlock
             func range(_ v: Float, _ o: Float, _ n: Int32) -> ClosedRange<Int>? {
-                let lo = Int(((v - o - truncation) * inv).rounded(.down))
-                let hi = Int(((v - o + truncation) * inv).rounded(.down))
+                let lo = Int(((v - o - band) * inv).rounded(.down))
+                let hi = Int(((v - o + band) * inv).rounded(.down))
                 if hi < 0 || lo >= Int(n) { return nil }
                 return Swift.max(lo, 0)...Swift.min(hi, Int(n) - 1)
             }
@@ -384,31 +484,7 @@ public enum TSDFFusion {
         }
     }
 
-    /// Marks the blocks around the `fillViews` pixels whose own block `mark` leaves unallocated, at
-    /// most `budget` of them: those touched by the most fill pixels (near, densely seen surfaces)
-    /// first. Returns the blocks added and the candidates.
-    static func addFillBlocks(
-        _ fillViews: [CostVolumeMVS.DepthView], into mark: inout [Bool], grid: BlockGrid,
-        maxDepth: Float, budget: Int
-    ) -> (added: Int, candidates: Int) {
-        var hits = [UInt32](repeating: 0, count: mark.count)
-        let primary = mark
-        forEachWorldPoint(views: fillViews, maxDepth: maxDepth) { p in
-            if let c = grid.cell(of: p), primary[c] { return }
-            grid.forEachCell(around: p) { if !primary[$0] { hits[$0] &+= 1 } }
-        }
-        var candidates = hits.indices.filter { hits[$0] > 0 }
-        let total = candidates.count
-        if total > budget {
-            candidates.sort { hits[$0] > hits[$1] }
-            candidates.removeLast(total - budget)
-        }
-        for c in candidates { mark[c] = true }
-        return (candidates.count, total)
-    }
-
-    /// Depth / color / camera of all frames concatenated for the GPU kernels (layout shared by
-    /// `tsdf_integrate` and `gof_carve_*`).
+    /// Depth / color / camera of all frames concatenated for `tsdf_integrate`.
     struct FrameBuffers {
         let depth: MLXArray        // [Σ H*W]
         let rgb: MLXArray          // [Σ H*W] r | g<<8 | b<<16
@@ -418,41 +494,54 @@ public enum TSDFFusion {
         let count: Int
 
         init(views: [CostVolumeMVS.DepthView]) {
-            var depthFlat: [Float] = []
-            var rgbFlat: [UInt32] = []
             var viewmatFlat: [Float] = []
             var intrFlat: [Float] = []
             var meta: [Int32] = []
             let pixelTotal = views.reduce(0) { $0 + $1.width * $1.height }
             precondition(pixelTotal < Int(Int32.max), "depth maps too large for int32 offsets")
-            depthFlat.reserveCapacity(pixelTotal)
-            rgbFlat.reserveCapacity(pixelTotal)
+            var offset = 0
             for v in views {
-                meta += [Int32(v.width), Int32(v.height), Int32(depthFlat.count)]
-                depthFlat += v.depth
-                let n = v.width * v.height
-                v.rgb.withUnsafeBufferPointer { p in
-                    for i in 0..<n {
-                        rgbFlat.append(UInt32(p[i * 3]) | (UInt32(p[i * 3 + 1]) << 8) | (UInt32(p[i * 3 + 2]) << 16))
-                    }
-                }
+                meta += [Int32(v.width), Int32(v.height), Int32(offset)]
+                offset += v.width * v.height
                 viewmatFlat += v.viewmat
                 intrFlat += [v.intrinsics.fx, v.intrinsics.fy, v.intrinsics.cx, v.intrinsics.cy]
             }
-            self.depth = MLXArray(depthFlat, [depthFlat.count])
-            self.rgb = MLXArray(rgbFlat, [rgbFlat.count])
+            // Built on the GPU from per-view pieces, without a flat CPU copy of all frames: freed CPU
+            // memory of that size would stay in the process's footprint (the allocator keeps it),
+            // while the GPU's temporaries are returned once the cache is cleared.
+            self.depth = FrameBuffers.concatenated(views.map { MLXArray($0.depth, [$0.depth.count]) })
+            var packed: [UInt32] = []
+            self.rgb = FrameBuffers.concatenated(views.map { v in
+                let n = v.width * v.height
+                packed.removeAll(keepingCapacity: true)
+                packed.reserveCapacity(n)
+                v.rgb.withUnsafeBufferPointer { p in
+                    for i in 0..<n {
+                        packed.append(UInt32(p[i * 3]) | (UInt32(p[i * 3 + 1]) << 8) | (UInt32(p[i * 3 + 2]) << 16))
+                    }
+                }
+                return MLXArray(packed, [n])
+            })
             self.viewmats = MLXArray(viewmatFlat, [viewmatFlat.count])
             self.intrinsics = MLXArray(intrFlat, [intrFlat.count])
             self.meta = MLXArray(meta, [meta.count])
             self.count = views.count
         }
+
+        /// One array of `parts`, evaluated, with the parts' GPU memory returned.
+        static func concatenated(_ parts: [MLXArray]) -> MLXArray {
+            let whole = parts.count == 1 ? parts[0] : MLX.concatenated(parts)
+            eval(whole)
+            MLX.Memory.clearCache()
+            return whole
+        }
     }
 
-    /// Per-axis quantile range of the world coordinates of valid depth pixels. Estimated on at most
-    /// ~1M points (every `step`-th pixel along both axes).
+    /// Per-axis quantile range of the world coordinates of valid depth pixels, and their whole range.
+    /// Estimated on at most ~1M points (every `step`-th pixel along both axes).
     static func robustBounds(
         views: [CostVolumeMVS.DepthView], quantile: Float, maxDepth: Float = .infinity
-    ) -> (lo: SIMD3<Float>, hi: SIMD3<Float>)? {
+    ) -> (lo: SIMD3<Float>, hi: SIMD3<Float>, outerLo: SIMD3<Float>, outerHi: SIMD3<Float>)? {
         let valid = views.reduce(0) { acc, v in acc + v.depth.lazy.filter { $0 > 0 && $0 <= maxDepth }.count }
         guard valid > 0 else { return nil }
         let step = Swift.max(1, Int((Double(valid) / 1_000_000).squareRoot().rounded(.up)))
@@ -468,7 +557,8 @@ public enum TSDFFusion {
             return (a[i], a[a.count - 1 - i])
         }
         let (x0, x1) = range(&xs), (y0, y1) = range(&ys), (z0, z1) = range(&zs)
-        return (SIMD3(x0, y0, z0), SIMD3(x1, y1, z1))
+        return (SIMD3(x0, y0, z0), SIMD3(x1, y1, z1), SIMD3(xs[0], ys[0], zs[0]),
+                SIMD3(xs[xs.count - 1], ys[ys.count - 1], zs[zs.count - 1]))
     }
 
     /// Enumerates valid depth pixels (0 < z <= maxDepth) of all views in world coordinates (pixel

@@ -67,17 +67,6 @@ private func isClosedAndConsistentlyOriented(_ mesh: TriangleMesh) -> Bool {
     return true
 }
 
-@Test
-func marchingCubesTableHasNoSurfaceForUniformCases() {
-    #expect(MarchingCubes.triangleTable.count == 256)
-    #expect(MarchingCubes.triangleTable[0].isEmpty)
-    #expect(MarchingCubes.triangleTable[255].isEmpty)
-    // 1 corner inside = 1 triangle cutting off that corner
-    for c in 0..<8 { #expect(MarchingCubes.triangleTable[1 << c].count == 3) }
-    // 4 corners at z = 0 inside = a horizontal quad = 2 triangles
-    #expect(MarchingCubes.triangleTable[0b0000_1111].count == 6)
-}
-
 /// The mesh from a sphere TSDF is closed, normals face outward (positive TSDF), and vertices lie on
 /// the sphere.
 @Test

@@ -21,16 +21,7 @@ func runCompareViews(valsetURL: URL, outDir: URL, plyURLs: [URL], objURLs: [URL]
         geometry: geometry, defaultEvery: env["EVAL_HOLDOUT"].flatMap { Int($0) } ?? 8)?.heldOut ?? []
     guard !heldOut.isEmpty else { log("no held-out views"); return }
     let picks = (0..<3).map { heldOut[min(heldOut.count - 1, ($0 * 2 + 1) * heldOut.count / 6)] }
-    let models = try plyURLs.map { url -> GaussianModel in
-        var model = try PLYReader.readGaussianPLY(url: url)
-        let sidecar = url.deletingPathExtension().appendingPathExtension("background.json")
-        if let data = try? Data(contentsOf: sidecar),
-           let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let count = json["backgroundSplatCount"] as? Int {
-            model.environmentCount = Swift.min(count, model.count)
-        }
-        return model
-    }
+    let models = try plyURLs.map(readTrainedModel)
     let meshes = try objURLs.map { try readOBJ($0) }
     let renderer = try GaussianRenderer()
     let factor = 2
@@ -43,9 +34,7 @@ func runCompareViews(valsetURL: URL, outDir: URL, plyURLs: [URL], objURLs: [URL]
         let intr: Intrinsics = (fx: k.fx * s, fy: k.fy * s, cx: k.cx * s, cy: k.cy * s)
         let base = outDir.appendingPathComponent("view\(vi)").path
         saveImagePNG(photo, to: URL(fileURLWithPath: base + "_photo.png"))
-        let cam = Camera(viewmat: MLXArray(f.viewmat, [16]),
-                         intrinsics: MLXArray([intr.fx, intr.fy, intr.cx, intr.cy], [4]),
-                         width: w, height: h, background: MLXArray([Float(0), 0, 0], [3]))
+        let cam = Camera(viewmat: f.viewmat, intrinsics: intr, width: w, height: h)
         for (mi, m) in models.enumerated() {
             let r = MLX.clip(renderer.forward(model: m, camera: cam, shDegree: GaussianModel.maxShDegree).renderColor, min: 0, max: 1)
             saveImagePNG(r, to: URL(fileURLWithPath: base + (mi == 0 ? "_gs_before.png" : "_gs_after.png")))
