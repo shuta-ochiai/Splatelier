@@ -366,9 +366,7 @@ modified version to, or let use a modified version over a network, must be able 
 under the same license.
 
 **Commercial license**: if you want to use the code in a product without these terms, for example in a
-closed-source app, please get in touch:
-[open a "Commercial license" issue](https://github.com/shuta-ochiai/Splatelier/issues/new?template=commercial_license.yml).
-Issues are public, so a short note is enough; the details can be settled in private.
+closed-source app, please write to [splatelierdgs@gmail.com](mailto:splatelierdgs@gmail.com).
 
 Models, meshes and videos you make with Splatelier are yours; the license does not cover them.
 
