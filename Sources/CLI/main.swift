@@ -351,6 +351,8 @@ case "train-capture":
     }
     let env = ProcessInfo.processInfo.environment
     let capMax = env["CAP_MAX"].flatMap { Int($0) } ?? CaptureTraining.AppPreset.defaultGaussianCap
+    // MEM_PROBE=1: memory lines at the pipeline's stage boundaries (ProcessMemoryProbe).
+    if env["MEM_PROBE"] == "1" { ProcessMemoryProbe.start() }
     // <start>[,<end>] for MCMC_SCALE_LR (a single value means constant).
     func scaleLRPair(_ key: String) -> (start: Float, end: Float)? {
         guard let lr = env[key]?.split(separator: ",").compactMap({ Float($0) }),

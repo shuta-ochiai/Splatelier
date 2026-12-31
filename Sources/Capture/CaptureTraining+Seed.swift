@@ -69,7 +69,7 @@ extension CaptureTraining {
         scene: CapturedScene, parameters: CostVolumeMVS.Parameters, downscale: Int?,
         farClip: SeedFarClip, depthMaps: ((CostVolumeMVS.DepthView) -> Void)? = nil,
         log: (String) -> Void
-    ) -> SeedCloud? {
+    ) throws -> SeedCloud? {
         log(memorySnapshot("pre-mvs"))
         MLX.Memory.clearCache()
         let t0 = Date()
@@ -88,8 +88,8 @@ extension CaptureTraining {
         var intr = scene.frames.map { $0.intrinsics }
         let longSide = scene.frames.first.map { max($0.width, $0.height) } ?? 0
         let s = downscale ?? max(1, (longSide + mvsTargetLongSide - 1) / mvsTargetLongSide)
-        let images = scene.frames.map { frame -> MLXArray in
-            let img = frame.imageFloat
+        func image(_ i: Int) -> MLXArray {
+            let img = scene.frames[i].imageFloat
             guard s > 1 else { return img }
             // Box-average downscale by 1/s. Pixel center (x+0.5) maps to (x+0.5)·s at full size, so
             // intrinsics simply scale by 1/s. Evaluated per frame, so a frame reloaded from disk
@@ -103,10 +103,10 @@ extension CaptureTraining {
         if s > 1 {
             let sf = Float(s)
             intr = intr.map { (fx: $0.fx / sf, fy: $0.fy / sf, cx: $0.cx / sf, cy: $0.cy / sf) }
-            log("MVS downscale 1/\(s): \(images.first.map { "\($0.shape[1])x\($0.shape[0])" } ?? "-")")
+            log("MVS downscale 1/\(s): \(scene.frames.first.map { "\($0.width / s)x\($0.height / s)" } ?? "-")")
         }
-        let mvs = TrainingDriver.runGeometryPrior(
-            viewmats: viewmats, intrinsics: intr, images: images,
+        let mvs = try TrainingDriver.runGeometryPrior(
+            viewmats: viewmats, intrinsics: intr, image: image,
             sparsePoints: constraint, parameters: parameters,
             depthMaps: depthMaps,
             log: log

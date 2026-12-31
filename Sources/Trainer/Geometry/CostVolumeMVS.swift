@@ -39,12 +39,14 @@ public enum CostVolumeMVS {
     /// 1/`factor` of the input resolution, then at the input resolution only within ±`halfWidth`
     /// (relative) of the coarse depth, with `hypotheses` depths. The fine pass sees texture the
     /// coarse one averages away, at a cost close to the coarse pass because it searches few depths.
+    /// With `factor` 1 the whole range is searched at the input resolution too (the costliest
+    /// search; the band then only refines the depth step).
     public struct BandRefinement: Sendable, Equatable {
         public var factor: Int
         public var hypotheses: Int
         public var halfWidth: Float
         public init(factor: Int = 2, hypotheses: Int = 16, halfWidth: Float = 0.04) {
-            precondition(factor >= 2 && hypotheses >= 3 && halfWidth > 0 && halfWidth < 0.5)
+            precondition(factor >= 1 && hypotheses >= 3 && halfWidth > 0 && halfWidth < 0.5)
             self.factor = factor
             self.hypotheses = hypotheses
             self.halfWidth = halfWidth
@@ -64,6 +66,12 @@ public enum CostVolumeMVS {
         public var refSelection: ReferenceSelection.Parameters
         /// Coarse-to-fine search (nil: one pass at the input resolution).
         public var bandRefinement: BandRefinement? = nil
+        /// The point cloud takes every `pointStride`-th pixel in each direction (the depth maps keep
+        /// every pixel). nil: `bandRefinement`'s factor (the coarse pass's pixels), or every pixel
+        /// in one pass. Set it to keep the cloud's density when only the search changes.
+        public var pointStride: Int? = nil
+        /// `pointStride` with its default resolved.
+        var cloudStride: Int { Swift.max(1, pointStride ?? bandRefinement?.factor ?? 1) }
         public var depthHypotheses: Int          // K
         public var sgmPenalties: SGMAggregation.Penalties
         public var confidenceThreshold: Float
@@ -81,8 +89,6 @@ public enum CostVolumeMVS {
         /// duplicate points collapse Operator I's K_s=3 mean neighbor distance to 0 and degenerate
         /// the disc seed.
         public var voxelDedupSize: Float?
-        /// Census variant shared by target and refs.
-        public var censusVariant: CensusTransform.Variant
         /// M: number of refs whose census costs are fused into one cost volume before SGM / WTA
         /// (Mobile3DRecon eq. 7).
         public var referenceCount: Int
@@ -100,7 +106,6 @@ public enum CostVolumeMVS {
             highMultiplier: Float = 1.5,
             fusionConsistency: FusionConsistency = FusionConsistency(),
             voxelDedupSize: Float? = 0.005,
-            censusVariant: CensusTransform.Variant = .improved,
             referenceCount: Int = 5
         ) {
             precondition(depthHypotheses >= 2 && depthHypotheses <= SGMAggregation.kMax,
@@ -118,7 +123,6 @@ public enum CostVolumeMVS {
             self.highMultiplier = highMultiplier
             self.fusionConsistency = fusionConsistency
             self.voxelDedupSize = voxelDedupSize
-            self.censusVariant = censusVariant
             self.referenceCount = referenceCount
         }
 
@@ -142,26 +146,61 @@ public enum CostVolumeMVS {
         }
     }
 
+    /// What the search, the point cloud and the depth maps' consumer need of a frame's image. The
+    /// float image is not kept: over hundreds of frames it would be the largest part of the memory.
+    /// MLX arrays also for what only the CPU reads: the system's allocator keeps freed Swift arrays of
+    /// this size in the process's footprint, MLX's buffers go back with `clearCache`.
+    public struct Image {
+        let width: Int
+        let height: Int
+        /// [H, W, 3] 8-bit RGB (`DepthView.rgb`).
+        let rgb: MLXArray
+        /// [⌈H/s⌉*⌈W/s⌉*3] float RGB of every s-th pixel in each direction, s = `Parameters.cloudStride`.
+        let cloudColors: MLXArray
+        let census: MLXArray
+        /// Census of the image averaged for the band refinement's coarse pass (nil: none, or at factor 1).
+        let coarseCensus: MLXArray?
+
+        /// - Parameter image: [H, W, 3] float32 in [0, 1].
+        public init(_ image: MLXArray, parameters: Parameters) {
+            (height, width) = (image.shape[0], image.shape[1])
+            rgb = (MLX.clip(image, min: 0.0, max: 1.0) * 255.0 + 0.5).asType(.uint8)
+            let s = parameters.cloudStride
+            let colors = image[.stride(by: s), .stride(by: s)]
+            census = CensusTransform.compute(luma: CensusTransform.rgbToLuma(image))
+            coarseCensus = parameters.bandRefinement.flatMap { band in
+                let f = band.factor
+                guard f > 1 else { return nil }
+                let h = image.shape[0] / f, w = image.shape[1] / f
+                let reduced = image[0..<(h * f), 0..<(w * f)].reshaped([h, f, w, f, 3]).mean(axes: [1, 3])
+                return CensusTransform.compute(luma: CensusTransform.rgbToLuma(reduced))
+            }
+            eval([rgb, colors, census] + [coarseCensus].compactMap { $0 })
+            cloudColors = MLXArray(colors.hostValues(Float.self))   // a copy: `colors` holds on to the whole image
+        }
+    }
+
     /// `sceneCenter` is used for the viewing-angle computation in ref selection.
     public struct Inputs {
         public let viewmats: [[Float]]                                            // [F][16]
         public let intrinsics: [Intrinsics]      // [F]
-        public let rgbImages: [MLXArray]                                          // [F] × [H, W, 3]
+        let images: [Image]                                                        // [F]
         public let sparsePoints: [SIMD3<Float>]                                    // [P]
         public let sceneCenter: SIMD3<Float>
 
+        /// `images` are made with the parameters passed to `build`.
         public init(
             viewmats: [[Float]],
             intrinsics: [Intrinsics],
-            rgbImages: [MLXArray],
+            images: [Image],
             sparsePoints: [SIMD3<Float>],
             sceneCenter: SIMD3<Float>
         ) {
             precondition(viewmats.count == intrinsics.count
-                         && intrinsics.count == rgbImages.count)
+                         && intrinsics.count == images.count)
             self.viewmats = viewmats
             self.intrinsics = intrinsics
-            self.rgbImages = rgbImages
+            self.images = images
             self.sparsePoints = sparsePoints
             self.sceneCenter = sceneCenter
         }
@@ -198,9 +237,6 @@ public enum CostVolumeMVS {
         /// [N] float32 peak-ratio confidence (`DepthFilter`) of the pixels behind each point
         /// (averaged over the dedup voxel).
         public let confidences: MLXArray
-        /// [N] float32 depth (m) at which the frames behind each point saw it (averaged over the
-        /// dedup voxel). With the frame's focal length it gives the point's pixel footprint.
-        public let observedDepths: MLXArray
         /// Accepted pixel count per frame (for debugging).
         public let perFramePointCount: [Int]
     }
@@ -213,41 +249,22 @@ public enum CostVolumeMVS {
         parameters: Parameters = Parameters(),
         depthMaps: ((DepthView) -> Void)? = nil,
         log: (String) -> Void = { print($0) }
-    ) -> Output {
+    ) throws -> Output {
         let frameCount = inputs.viewmats.count
         precondition(frameCount >= 2, "need at least 2 frames for stereo MVS")
+        let memory = MemoryFootprintSampler(interval: 0.02, resetMLXPeak: false)
 
         let cameraCenters: [SIMD3<Float>] = inputs.viewmats.map {
             FrameSubsampler.cameraCenter(viewmat: $0)
         }
 
-        // Census is computed once per frame and reused.
-        var cachedCensus: [MLXArray?] = Array(repeating: nil, count: frameCount)
-        func census(for i: Int) -> MLXArray {
-            if let c = cachedCensus[i] { return c }
-            let luma = CensusTransform.rgbToLuma(inputs.rgbImages[i])
-            let c = CensusTransform.compute(luma: luma, variant: parameters.censusVariant)
-            cachedCensus[i] = c
-            return c
-        }
-        // Coarse inputs of the band refinement: box-averaged images and their census.
+        func census(for i: Int) -> MLXArray { inputs.images[i].census }
         let band = parameters.bandRefinement
         let coarseIntrinsics: [Intrinsics] = band.map { b in
             let f = Float(b.factor)
             return inputs.intrinsics.map { (fx: $0.fx / f, fy: $0.fy / f, cx: $0.cx / f, cy: $0.cy / f) }
         } ?? []
-        var cachedCoarseCensus: [MLXArray?] = Array(repeating: nil, count: frameCount)
-        func coarseCensus(for i: Int) -> MLXArray {
-            if let c = cachedCoarseCensus[i] { return c }
-            let f = band!.factor
-            let img = inputs.rgbImages[i]
-            let h = img.shape[0] / f, w = img.shape[1] / f
-            let reduced = img[0..<(h * f), 0..<(w * f)].reshaped([h, f, w, f, 3]).mean(axes: [1, 3])
-            let c = CensusTransform.compute(luma: CensusTransform.rgbToLuma(reduced),
-                                            variant: parameters.censusVariant)
-            cachedCoarseCensus[i] = c
-            return c
-        }
+        func coarseCensus(for i: Int) -> MLXArray { inputs.images[i].coarseCensus ?? census(for: i) }
 
         // With `baselineToDepth` set, per frame the median depth z of the sparse points determines
         // the gaze point (center + optical axis·z) and bTarget = r·z.
@@ -256,10 +273,9 @@ public enum CostVolumeMVS {
             repeating: parameters.refSelection, count: frameCount)
         if parameters.refSelection.baselineToDepth != nil {
             for i in 0..<frameCount {
-                let shape = inputs.rgbImages[i].shape
                 guard let g = referenceGaze(
                     viewmat: inputs.viewmats[i], intrinsics: inputs.intrinsics[i],
-                    width: shape[1], height: shape[0], cameraCenter: cameraCenters[i],
+                    width: inputs.images[i].width, height: inputs.images[i].height, cameraCenter: cameraCenters[i],
                     sparsePoints: inputs.sparsePoints, parameters: parameters.refSelection
                 ) else { continue }
                 selCenter[i] = g.center
@@ -273,11 +289,10 @@ public enum CostVolumeMVS {
         if parameters.refSelection.minCovisibility != nil {
             let tCovis = Date()
             defer { if profiling { profile["covisibility(CPU)", default: 0] += Date().timeIntervalSince(tCovis) } }
-            let views = (0..<frameCount).map { i -> ReferenceSelection.View in
-                let shape = inputs.rgbImages[i].shape
-                return ReferenceSelection.View(
+            let views = (0..<frameCount).map { i in
+                ReferenceSelection.View(
                     viewmat: inputs.viewmats[i], intrinsics: inputs.intrinsics[i],
-                    width: shape[1], height: shape[0])
+                    width: inputs.images[i].width, height: inputs.images[i].height)
             }
             for i in 0..<frameCount {
                 covisibility[i] = ReferenceSelection.covisibility(
@@ -288,15 +303,13 @@ public enum CostVolumeMVS {
         var perFrameCount: [Int] = []
         // The consistency check needs every frame's depth map, so unproject only after all are
         // ready.
-        var fusionDepths: [Int: [Float]] = [:]
-        var fusionConfidences: [Int: [Float]] = [:]
+        var fusionDepths: [Int: MLXArray] = [:]       // as `Image`, no Swift arrays
+        var fusionConfidences: [Int: [Float]] = [:]   // of the point cloud's pixels
         var fusionDims: [Int: (w: Int, h: Int)] = [:]
         func emitDepthView(_ i: Int, _ depth: [Float]) {
-            let shape = inputs.rgbImages[i].shape
-            let rgb8 = (MLX.clip(inputs.rgbImages[i], min: 0.0, max: 1.0) * 255.0 + 0.5)
-                .asType(.uint8).asArray(UInt8.self)
+            let image = inputs.images[i]
             depthMaps?(DepthView(
-                width: shape[1], height: shape[0], depth: depth, rgb: rgb8,
+                width: image.width, height: image.height, depth: depth, rgb: image.rgb.hostValues(UInt8.self),
                 viewmat: inputs.viewmats[i], intrinsics: inputs.intrinsics[i]))
         }
         // For diagnostic logging
@@ -321,8 +334,7 @@ public enum CostVolumeMVS {
                 continue
             }
 
-            let tShape = inputs.rgbImages[targetIdx].shape
-            let h = tShape[0], w = tShape[1]
+            let h = inputs.images[targetIdx].height, w = inputs.images[targetIdx].width
             guard let depthRange = DepthRangeEstimator.estimate(
                 viewmat: inputs.viewmats[targetIdx],
                 imageWidth: w, imageHeight: h,
@@ -343,6 +355,12 @@ public enum CostVolumeMVS {
                 range: depthRange, count: parameters.depthHypotheses)
 
             let intrT = inputs.intrinsics[targetIdx]
+            func keepConfidences(_ all: [Float]) {
+                let s = parameters.cloudStride
+                fusionConfidences[targetIdx] = s == 1 ? all : stride(from: 0, to: h, by: s).flatMap { y in
+                    stride(from: 0, to: w, by: s).map { all[y * w + $0] }
+                }
+            }
             let depthHost: [Float]
             if let band {
                 // Coarse pass over the whole range, unfiltered: its depth is only the center of
@@ -359,20 +377,21 @@ public enum CostVolumeMVS {
                 depthHost = runBandMVS(
                     targetIdx: targetIdx, refIndices: refIndices, center: center, band: band,
                     census: census, viewmats: inputs.viewmats, intrinsics: inputs.intrinsics,
-                    parameters: parameters, confidence: { fusionConfidences[targetIdx] = $0 })
+                    parameters: parameters, confidence: keepConfidences)
             } else {
                 depthHost = runMultiViewCostMVS(
                     targetIdx: targetIdx, refIndices: refIndices, depths: depths,
                     census: census, viewmats: inputs.viewmats,
                     intrinsics: inputs.intrinsics, parameters: parameters,
-                    confidence: { fusionConfidences[targetIdx] = $0 }
+                    confidence: keepConfidences
                 )
             }
+            try GPUStage.check()
             depthFilterKept.append(depthHost.lazy.filter { $0 > 0 }.count)
 
             precondition(intrT.fx > 0 && intrT.fy > 0,
                          "intrinsics fx/fy must be positive (frame \(targetIdx))")
-            fusionDepths[targetIdx] = depthHost
+            fusionDepths[targetIdx] = MLXArray(depthHost)
             fusionDims[targetIdx] = (w: w, h: h)
             perFrameCount.append(depthHost.lazy.filter { $0 > 0 }.count)  // before fusion
 
@@ -382,25 +401,25 @@ public enum CostVolumeMVS {
             MLX.Memory.clearCache()
         }
 
+        log(memory.stageLine("MVS depth maps"))
         var positions = MLXArray.zeros([0, 3])
         var colors = MLXArray.zeros([0, 3])
         var confidences = MLXArray.zeros([0])
-        var observedDepths = MLXArray.zeros([0])
         if !fusionDepths.isEmpty {
             let fp = parameters.fusionConsistency
             let tFuse = Date()
             let (fpos, fcol, kept, total) = fuseWithConsistency(
-                depths: fusionDepths, dims: fusionDims,
+                depth: { fusionDepths[$0]!.asArray(Float.self) }, dims: fusionDims,
                 viewmats: inputs.viewmats, intrinsics: inputs.intrinsics,
-                rgb: { inputs.rgbImages[$0] }, cameraCenters: cameraCenters,
+                colors: { inputs.images[$0].cloudColors.asArray(Float.self) }, cameraCenters: cameraCenters,
                 selCenter: selCenter, selParams: selParams, covisibility: { covisibility[$0] },
                 fusion: fp,
                 filteredDepths: depthMaps != nil ? { emitDepthView($0, $1) } : nil,
                 pixelConfidences: fusionConfidences,
                 pointConfidences: { confidences = MLXArray($0) },
-                pointDepths: { observedDepths = MLXArray($0) },
-                pointStride: band?.factor ?? 1
+                pointStride: parameters.cloudStride
             )
+            try GPUStage.check()
             if profiling { profile["fusionConsistency(CPU)", default: 0] += Date().timeIntervalSince(tFuse) }
             log(String(format:
                 "[MVS fusion] kept %d/%d points (%.1f%%) via vMin=%d neighbors=%d relTol=%.3f",
@@ -409,9 +428,10 @@ public enum CostVolumeMVS {
             if kept > 0 {
                 positions = fpos
                 colors = fcol
-                eval(positions, colors, confidences, observedDepths)
+                eval(positions, colors, confidences)
             }
         }
+        log(memory.stageLine("MVS fusion"))
         let preDedupCount = positions.shape[0]
         let zeroFrames = perFrameCount.lazy.filter { $0 == 0 }.count
         let avgDfKept = depthFilterKept.isEmpty
@@ -428,7 +448,7 @@ public enum CostVolumeMVS {
             let tDedup = Date()
             defer { if profiling { profile["voxelDedup(CPU)", default: 0] += Date().timeIntervalSince(tDedup) } }
             let (fusedPos, fusedCol, fusedAttr) = voxelDedup(
-                positions: positions, colors: colors, attributes: [confidences, observedDepths],
+                positions: positions, colors: colors, attributes: [confidences],
                 voxelSize: voxelSize
             )
             eval([fusedPos, fusedCol] + fusedAttr)
@@ -439,10 +459,10 @@ public enum CostVolumeMVS {
                 postDedup, compress, voxelSize
             ))
             return Output(positions: fusedPos, colors: fusedCol, confidences: fusedAttr[0],
-                          observedDepths: fusedAttr[1], perFramePointCount: perFrameCount)
+                          perFramePointCount: perFrameCount)
         }
         return Output(positions: positions, colors: colors, confidences: confidences,
-                      observedDepths: observedDepths, perFramePointCount: perFrameCount)
+                      perFramePointCount: perFrameCount)
     }
 
     /// Gaze point and parameters for reference selection. The median depth z of the sparse points
@@ -641,8 +661,8 @@ public enum CostVolumeMVS {
                 aggregatedCost: agg, depths: factors,
                 threshold: parameters.confidenceThreshold,
                 excludeRadius: parameters.secondMinExcludeRadius)
-            confidence?(filt.confidence.asArray(Float.self))
-            let factor = filt.depthMap.asArray(Float.self)
+            confidence?(filt.confidence.hostValues(Float.self))
+            let factor = filt.depthMap.hostValues(Float.self)
             return zip(factor, center).map { $0 > 0 && $1 > 0 ? $0 * $1 : -1 }
         }
     }
@@ -709,48 +729,45 @@ public enum CostVolumeMVS {
                 threshold: parameters.confidenceThreshold,
                 excludeRadius: parameters.secondMinExcludeRadius
             )
-            confidence?(filt.confidence.asArray(Float.self))
-            return filt.depthMap.asArray(Float.self)
+            confidence?(filt.confidence.hostValues(Float.self))
+            return filt.depthMap.hostValues(Float.self)
         }
     }
 
     /// Multi-view depth-fusion consistency filter (CPU). Maps each valid pixel back to world,
     /// reprojects into the top-K neighbors' depth maps, and keeps only points with at least `vMin`
-    /// neighbors whose depth agrees within relative error < relTol. With `targets`, emits points
-    /// only for those frames (neighbors are chosen from all `depths`; for `StreamingMVS`).
+    /// neighbors whose depth agrees within relative error < relTol. `depth` gives the depth map of a
+    /// frame that has `dims`. With `targets`, emits points only for those frames (neighbors are
+    /// chosen from all frames with `dims`; for `StreamingMVS`).
     /// `filteredDepths` receives per-frame depth maps of accepted pixels only (rejected = -1; the
     /// averaged depth with `averageDepth`). `covisibility` is the per-frame covisibility used for
     /// neighbor selection (see `ReferenceSelection.selectTopK`). The per-pixel test runs on the GPU
-    /// (`mvs_fusion_consistency`); points are ordered by pixel on the CPU (same order as the CPU
-    /// version `fuseWithConsistencyCPU`, the test reference). With `emitPoints` false only
-    /// `filteredDepths` is produced (`rgb` is not read and no points are returned).
+    /// (`mvs_fusion_consistency`); points are ordered by frame and pixel on the CPU.
     static func fuseWithConsistency(
-        depths: [Int: [Float]], dims: [Int: (w: Int, h: Int)],
+        depth: (Int) -> [Float], dims: [Int: (w: Int, h: Int)],
         viewmats: [[Float]], intrinsics: [Intrinsics],
-        rgb: (Int) -> MLXArray, cameraCenters: [SIMD3<Float>],
+        // Float RGB of a frame's pixels that `pointStride` leaves, row-major.
+        colors: (Int) -> [Float], cameraCenters: [SIMD3<Float>],
         selCenter: [SIMD3<Float>], selParams: [ReferenceSelection.Parameters],
         covisibility: (Int) -> [Float]? = { _ in nil },
         fusion: FusionConsistency, targets: [Int]? = nil,
         filteredDepths: ((Int, [Float]) -> Void)? = nil,
-        emitPoints: Bool = true,
-        // Per-frame per-pixel values (e.g. the depth filter's confidence); `pointConfidences`
-        // receives the value of each emitted point's pixel, in point order.
+        // A value per pixel that `pointStride` leaves (e.g. the depth filter's confidence);
+        // `pointConfidences` receives the value of each emitted point's pixel, in point order.
         pixelConfidences: [Int: [Float]]? = nil,
         pointConfidences: (([Float]) -> Void)? = nil,
-        // Receives each emitted point's accepted depth in its frame, in point order.
-        pointDepths: (([Float]) -> Void)? = nil,
         // Points come from every pointStride-th pixel in each direction (the filtered depth maps
         // keep every pixel), so a finer depth map does not multiply the point cloud.
         pointStride: Int = 1
     ) -> (positions: MLXArray, colors: MLXArray, kept: Int, total: Int) {
-        let frames = (targets ?? depths.keys.sorted()).filter { dims[$0] != nil && depths[$0] != nil }
+        let frames = (targets ?? dims.keys.sorted()).filter { dims[$0] != nil }
         let k = fusion.neighborCount
         var keptPos: [Float] = []
         var keptCol: [Float] = []
         var keptConf: [Float] = []
-        var keptDepth: [Float] = []
         var total = 0
         var accepted = 0
+        var depthFlat: [Float] = []
         for start in stride(from: 0, to: frames.count, by: fusionTargetsPerDispatch) {
             let chunk = Array(frames[start..<Swift.min(frames.count, start + fusionTargetsPerDispatch)])
             // Top-K neighbors with depth maps (excluding self, chosen the same way as the CPU
@@ -759,19 +776,19 @@ public enum CostVolumeMVS {
                 ReferenceSelection.selectTopK(
                     targetIndex: i, cameraCenters: cameraCenters, sceneCenter: selCenter[i],
                     k: k, parameters: selParams[i], covisibility: covisibility(i)
-                ).filter { $0 != i && depths[$0] != nil }
+                ).filter { $0 != i && dims[$0] != nil }
             }
             // Assign slot numbers to the chunk's targets and neighbor frames, and pass the
             // concatenated depth maps.
             var slotOf: [Int: Int32] = [:]
-            var depthFlat: [Float] = []
+            depthFlat.removeAll(keepingCapacity: true)
             var frameInfo: [Float] = []
             var frameDims: [Int32] = []
             for f in chunk + neighborLists.joined() where slotOf[f] == nil {
                 slotOf[f] = Int32(slotOf.count)
                 let (w, h) = dims[f]!
                 frameDims += [Int32(w), Int32(h), Int32(depthFlat.count)]
-                depthFlat += depths[f]!
+                depthFlat += depth(f)
                 let it = intrinsics[f]
                 frameInfo += viewmats[f][0..<12]
                 frameInfo += [it.fx, it.fy, it.cx, it.cy]
@@ -798,26 +815,26 @@ public enum CostVolumeMVS {
                 grid: ((maxW + 15) / 16 * 16, (maxH + 15) / 16 * 16, chunk.count),
                 threadGroup: (16, 16, 1),
                 outputShapes: [[outCount]], outputDTypes: [.float32]
-            )[0].asArray(Float.self)
+            )[0].hostValues(Float.self)
 
             // Map accepted pixels back to world in pixel order (placed on the target pixel ray at
             // the accepted depth).
             var offset = 0
             for i in chunk {
                 let (w, h) = dims[i]!
-                let dHost = depths[i]!
+                let depthStart = Int(frameDims[3 * Int(slotOf[i]!) + 2])
                 let intr = intrinsics[i]
                 let vm = viewmats[i]
-                let rgbHost = emitPoints ? rgb(i).asArray(Float.self) : []   // [h*w*3] row-major
+                let rgbHost = colors(i)
+                let cloudWidth = (w + pointStride - 1) / pointStride
                 let confHost = pointConfidences != nil ? pixelConfidences?[i] : nil
                 var filtered = filteredDepths != nil ? [Float](repeating: -1, count: w * h) : []
                 for pix in 0..<(w * h) {
-                    if dHost[pix] > 0 { total += 1 }
+                    if depthFlat[depthStart + pix] > 0 { total += 1 }
                     let z = out[offset + pix]
                     guard z > 0 else { continue }
                     accepted += 1
                     if filteredDepths != nil { filtered[pix] = z }
-                    guard emitPoints else { continue }
                     let x = pix % w, y = pix / w
                     if pointStride > 1, x % pointStride != 0 || y % pointStride != 0 { continue }
                     let ax = (Float(x) + 0.5 - intr.cx) / intr.fx * z - vm[3]
@@ -826,18 +843,19 @@ public enum CostVolumeMVS {
                     keptPos.append(vm[0] * ax + vm[4] * ay + vm[8] * az)
                     keptPos.append(vm[1] * ax + vm[5] * ay + vm[9] * az)
                     keptPos.append(vm[2] * ax + vm[6] * ay + vm[10] * az)
-                    keptCol.append(rgbHost[pix * 3])
-                    keptCol.append(rgbHost[pix * 3 + 1])
-                    keptCol.append(rgbHost[pix * 3 + 2])
-                    if pointConfidences != nil { keptConf.append(confHost?[pix] ?? 0) }
-                    if pointDepths != nil { keptDepth.append(z) }
+                    let cloudPix = y / pointStride * cloudWidth + x / pointStride
+                    keptCol.append(rgbHost[cloudPix * 3])
+                    keptCol.append(rgbHost[cloudPix * 3 + 1])
+                    keptCol.append(rgbHost[cloudPix * 3 + 2])
+                    if pointConfidences != nil { keptConf.append(confHost?[cloudPix] ?? 0) }
                 }
                 filteredDepths?(i, filtered)
                 offset += w * h
             }
+            // The chunks' buffers differ in size, so MLX's cache would keep every one of them.
+            if frames.count > chunk.count { MLX.Memory.clearCache() }
         }
         pointConfidences?(keptConf)
-        pointDepths?(keptDepth)
         let kept = keptPos.count / 3
         if kept == 0 {
             return (MLXArray.zeros([0, 3]), MLXArray.zeros([0, 3]), accepted, total)
@@ -849,109 +867,4 @@ public enum CostVolumeMVS {
     /// Targets per consistency-check dispatch (trade-off between depth-map transfer including
     /// neighbors and sync count).
     static let fusionTargetsPerDispatch = 32
-
-    /// CPU version of `fuseWithConsistency` (reference for the GPU version).
-    static func fuseWithConsistencyCPU(
-        depths: [Int: [Float]], dims: [Int: (w: Int, h: Int)],
-        viewmats: [[Float]], intrinsics: [Intrinsics],
-        rgb: (Int) -> MLXArray, cameraCenters: [SIMD3<Float>],
-        selCenter: [SIMD3<Float>], selParams: [ReferenceSelection.Parameters],
-        covisibility: (Int) -> [Float]? = { _ in nil },
-        fusion: FusionConsistency, targets: [Int]? = nil,
-        filteredDepths: ((Int, [Float]) -> Void)? = nil
-    ) -> (positions: MLXArray, colors: MLXArray, kept: Int, total: Int) {
-        let frames = targets ?? depths.keys.sorted()
-        let relTol = fusion.relTol
-        var keptPos: [Float] = []
-        var keptCol: [Float] = []
-        var total = 0
-        for i in frames {
-            guard let (w, h) = dims[i], let dHost = depths[i] else { continue }
-            let intr = intrinsics[i]
-            let vm = viewmats[i]
-            let rgbHost = rgb(i).asArray(Float.self)   // [h*w*3] row-major
-            // Top-K neighbors with depth maps (excluding self)
-            let neighbors = ReferenceSelection.selectTopK(
-                targetIndex: i, cameraCenters: cameraCenters, sceneCenter: selCenter[i],
-                k: fusion.neighborCount, parameters: selParams[i], covisibility: covisibility(i)
-            ).filter { $0 != i && depths[$0] != nil }
-            let nData = neighbors.map {
-                (d: depths[$0]!, w: dims[$0]!.w, h: dims[$0]!.h,
-                 vm: viewmats[$0], intr: intrinsics[$0])
-            }
-            var filtered = filteredDepths != nil ? [Float](repeating: -1, count: w * h) : []
-            for y in 0..<h {
-                for x in 0..<w {
-                    let pix = y * w + x
-                    let d = dHost[pix]
-                    if d <= 0 { continue }
-                    total += 1
-                    // world = Rᵀ(cam - t)
-                    let xc = (Float(x) + 0.5 - intr.cx) / intr.fx * d
-                    let yc = (Float(y) + 0.5 - intr.cy) / intr.fy * d
-                    let dx = xc - vm[3], dy = yc - vm[7], dz = d - vm[11]
-                    let wx = vm[0] * dx + vm[4] * dy + vm[8] * dz
-                    let wy = vm[1] * dx + vm[5] * dy + vm[9] * dz
-                    let wz = vm[2] * dx + vm[6] * dy + vm[10] * dz
-                    // Reproject into the neighbor and check depth agreement
-                    var conf = 0
-                    var depthSum = d
-                    for nd in nData {
-                        let vj = nd.vm
-                        let cz = vj[8] * wx + vj[9] * wy + vj[10] * wz + vj[11]
-                        if cz <= 1e-6 { continue }
-                        let cxx = vj[0] * wx + vj[1] * wy + vj[2] * wz + vj[3]
-                        let cyy = vj[4] * wx + vj[5] * wy + vj[6] * wz + vj[7]
-                        let u = nd.intr.fx * cxx / cz + nd.intr.cx
-                        let v = nd.intr.fy * cyy / cz + nd.intr.cy
-                        // Pixel center = i + 0.5 convention, so the index is floor
-                        let ux = Int(u.rounded(.down)), vy = Int(v.rounded(.down))
-                        if ux < 0 || ux >= nd.w || vy < 0 || vy >= nd.h { continue }
-                        let dj = nd.d[vy * nd.w + ux]
-                        if dj <= 0 { continue }
-                        if abs(cz - dj) / cz < relTol {
-                            conf += 1
-                            if fusion.averageDepth {
-                                // Map neighbor pixel (ux, vy) back to world at depth dj and convert
-                                // to target depth z
-                                let ncx = (Float(ux) + 0.5 - nd.intr.cx) / nd.intr.fx * dj
-                                let ncy = (Float(vy) + 0.5 - nd.intr.cy) / nd.intr.fy * dj
-                                let ex = ncx - vj[3], ey = ncy - vj[7], ez = dj - vj[11]
-                                let px = vj[0] * ex + vj[4] * ey + vj[8] * ez
-                                let py = vj[1] * ex + vj[5] * ey + vj[9] * ez
-                                let pz = vj[2] * ex + vj[6] * ey + vj[10] * ez
-                                depthSum += vm[8] * px + vm[9] * py + vm[10] * pz + vm[11]
-                            }
-                        }
-                    }
-                    if conf >= fusion.vMin {
-                        var (wx, wy, wz) = (wx, wy, wz)
-                        if filteredDepths != nil {
-                            filtered[pix] = fusion.averageDepth ? depthSum / Float(conf + 1) : d
-                        }
-                        if fusion.averageDepth {
-                            // Re-place on the target pixel ray at the averaged depth
-                            let da = depthSum / Float(conf + 1)
-                            let ax = (Float(x) + 0.5 - intr.cx) / intr.fx * da - vm[3]
-                            let ay = (Float(y) + 0.5 - intr.cy) / intr.fy * da - vm[7]
-                            let az = da - vm[11]
-                            wx = vm[0] * ax + vm[4] * ay + vm[8] * az
-                            wy = vm[1] * ax + vm[5] * ay + vm[9] * az
-                            wz = vm[2] * ax + vm[6] * ay + vm[10] * az
-                        }
-                        keptPos.append(wx); keptPos.append(wy); keptPos.append(wz)
-                        keptCol.append(rgbHost[pix * 3])
-                        keptCol.append(rgbHost[pix * 3 + 1])
-                        keptCol.append(rgbHost[pix * 3 + 2])
-                    }
-                }
-            }
-            filteredDepths?(i, filtered)
-        }
-        let kept = keptPos.count / 3
-        if kept == 0 {
-            return (MLXArray.zeros([0, 3]), MLXArray.zeros([0, 3]), 0, total)
-        }
-        return (MLXArray(keptPos, [kept, 3]), MLXArray(keptCol, [kept, 3]), kept, total)
-    }
 }

@@ -149,10 +149,12 @@ public enum GaussianOpacityField {
         }
         var filtered = [[Float]](repeating: [], count: views.count)
         let (_, _, kept, total) = CostVolumeMVS.fuseWithConsistency(
-            depths: depths, dims: dims, viewmats: views.map(\.viewmat), intrinsics: views.map(\.intrinsics),
-            rgb: { _ in MLXArray.zeros([1]) }, cameraCenters: centers,
+            depth: { depths[$0]! }, dims: dims, viewmats: views.map(\.viewmat), intrinsics: views.map(\.intrinsics),
+            colors: { _ in [0, 0, 0] }, cameraCenters: centers,
             selCenter: selCenter, selParams: selParams, fusion: fusion,
-            filteredDepths: { filtered[$0] = $1 }, emitPoints: false)
+            filteredDepths: { filtered[$0] = $1 },
+            // Only the depth maps are wanted: a stride past the image leaves one point per view.
+            pointStride: views.map { Swift.max($0.width, $0.height) }.max()!)
         log(String(format: "[GOF] depth consistency: kept %d/%d pixels (%.1f%%), vMin=%d of %d neighbors, relTol=%.3f",
                    kept, total, 100 * Double(kept) / Double(Swift.max(1, total)),
                    fusion.vMin, fusion.neighborCount, fusion.relTol))

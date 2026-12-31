@@ -2,8 +2,8 @@
 // Copyright 2026 Splatelier contributors
 //
 // Checks that PlaneSweepCostVolume.computeMedian (fused kernel: cost + median over the reference
-// axis) exactly matches the old path (compute per reference → CostVolumeMVS.elementwiseMedian).
-// Poses are randomized so projections span inside/outside the image and behind the camera (Z<=0).
+// axis) and the median of one volume per reference (CostVolumeMVS.elementwiseMedian) exactly match
+// the n/2-th of the sorted costs. Poses are randomized so projections span inside/outside the image and behind the camera (Z<=0).
 
 import Foundation
 import MLX
@@ -25,7 +25,7 @@ private func randomPose(_ rng: inout SystemRandomNumberGenerator) -> [Float] {
 }
 
 @Test(arguments: [1, 2, 3, 4, 5, 6, 7, 8])
-func fusedMedianMatchesPerRefVolumesAndElementwiseMedian(m: Int) {
+func costMediansMatchSortedReferences(m: Int) {
     var rng = SystemRandomNumberGenerator()
     let (h, w, k) = (30, 41, 16)
     func census(_ hh: Int, _ ww: Int) -> MLXArray {
@@ -49,12 +49,15 @@ func fusedMedianMatchesPerRefVolumesAndElementwiseMedian(m: Int) {
             intrinsicsTarget: intrT, intrinsicsRef: intrRs[$0],
             relativeRT: rts[$0], depths: depths)
     }
-    let expected = CostVolumeMVS.elementwiseMedian(perRef)
-    let got = PlaneSweepCostVolume.computeMedian(
+    let expected = MLX.sorted(MLX.stacked(perRef, axis: 0), axis: 0)[m / 2]
+    let fused = PlaneSweepCostVolume.computeMedian(
         targetCensus: target, refCensuses: refs,
         intrinsicsTarget: intrT, intrinsicsRefs: intrRs,
         relativeRTs: rts, depths: depths)
-    #expect(got.shape == [h, w, k])
-    let mismatch = MLX.notEqual(expected, got).asType(.int32).sum().item(Int.self)
-    #expect(mismatch == 0, "M=\(m): \(mismatch) mismatches")
+    let elementwise = CostVolumeMVS.elementwiseMedian(perRef.map { $0.asType(.float32) })
+    for (name, got) in [("fused", fused), ("elementwise", elementwise)] {
+        #expect(got.shape == [h, w, k])
+        let mismatch = MLX.notEqual(expected, got).asType(.int32).sum().item(Int.self)
+        #expect(mismatch == 0, "\(name), M=\(m): \(mismatch) mismatches")
+    }
 }

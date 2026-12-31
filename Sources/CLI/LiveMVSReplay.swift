@@ -81,8 +81,8 @@ func runLiveMVSReplay(valsetURL: URL, outDir: URL) throws {
 
     if modes.contains("batch") {
         let t0 = Date()
-        let out = CostVolumeMVS.build(
-            inputs: .init(viewmats: viewmats, intrinsics: intr, rgbImages: images,
+        let out = try CostVolumeMVS.build(
+            inputs: .init(viewmats: viewmats, intrinsics: intr, images: images.map { .init($0, parameters: params) },
                           sparsePoints: allSparse, sceneCenter: StreamingMVS.cameraCentroid(viewmats)),
             parameters: params, log: { _ in })
         let dt = Date().timeIntervalSince(t0)
