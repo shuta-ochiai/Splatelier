@@ -7,8 +7,7 @@ import SwiftUI
 import UIKit
 import Trainer
 
-/// The version the app shows, read from Info.plist (the release version). The build number
-/// (CFBundleVersion) is left out: it stays 1, so it tells nothing.
+/// The version the app shows, read from Info.plist (the release version).
 enum AppVersion {
     /// "0.1.0"
     static var plain: String {
@@ -18,6 +17,13 @@ enum AppVersion {
 
     /// "v0.1.0"
     static var full: String { "v" + plain }
+
+    /// "v0.1.0 (412)": with the build number (CFBundleVersion), which App Store Connect and
+    /// TestFlight list builds by. Just `full` when the build was not stamped.
+    static var withBuild: String {
+        guard let build = Splatelier.build else { return full }
+        return "\(full) (\(build.number))"
+    }
 }
 
 private struct LicenseEntry: Identifiable {
@@ -88,8 +94,7 @@ struct AboutView: View {
                     Text("Open source licenses")
                 } footer: {
                     if TrainingViewModel.bundledWideLoopModels != nil {
-                        Text("The wide-angle loop closure's models include DINOv3, used under the DINOv3 License. "
-                             + "Extracting, decompiling or reverse-engineering the bundled models is not permitted.")
+                        Text("The wide-angle loop closure's models include DINOv3, used under the DINOv3 License. Extracting, decompiling or reverse-engineering the bundled models is not permitted.")
                     }
                 }
             }
@@ -109,7 +114,7 @@ struct AboutView: View {
         VStack(spacing: 6) {
             Text("Splatelier")
                 .font(.system(size: 30, weight: .semibold, design: .serif))
-            Text(AppVersion.full)
+            Text(AppVersion.withBuild)
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)
             Text("Capture, train and view 3D Gaussian splats on your \(UIDevice.current.model).")
@@ -131,7 +136,7 @@ private struct LicenseTextView: View {
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
             ?? Bundle.main.url(forResource: entry.file, withExtension: "txt")
                 .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-            ?? "License text not found."
+            ?? String(localized: "License text not found.")
     }
 
     var body: some View {

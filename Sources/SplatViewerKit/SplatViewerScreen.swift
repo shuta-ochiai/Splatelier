@@ -114,7 +114,7 @@ public struct SplatViewerScreen: View {
         shareItems: [SplatViewerShareItem] = [],
         cropExport: SplatViewerCropExport? = nil,
         onTrainMore: (() -> Void)? = nil,
-        trainMoreMessage: String = "Training continues from this result.",
+        trainMoreMessage: String = String(localized: "Training continues from this result."),
         onRename: ((String) -> Void)? = nil
     ) {
         _model = StateObject(wrappedValue: SplatViewerModel(cropExport: cropExport, sceneRotation: sceneRotation))
@@ -135,7 +135,7 @@ public struct SplatViewerScreen: View {
     }
 
     private static func fileName(_ url: URL?) -> String {
-        url?.deletingPathExtension().lastPathComponent ?? "Viewer"
+        url?.deletingPathExtension().lastPathComponent ?? String(localized: "Viewer")
     }
 
     public var body: some View {
@@ -210,7 +210,7 @@ public struct SplatViewerScreen: View {
                 guard let stored = try onImportCAD?(result.get()) else { return }
                 model.onLoadCAD?(stored)
             } catch {
-                model.setCADLoadError("Couldn't import the CAD model: \(error.localizedDescription)")
+                model.setCADLoadError(String(localized: "Couldn't import the CAD model: \(error.localizedDescription)"))
             }
         }
         .confirmationDialog("Remove the CAD model?", isPresented: $confirmingCADRemoval, titleVisibility: .visible) {
@@ -326,7 +326,7 @@ public struct SplatViewerScreen: View {
         return false
     }
 
-    /// Opens a popover that lists the camera controls.
+    /// Opens a popover that lists the controls of the open tool and the camera.
     private var hintButton: some View {
         Button {
             showHint = true
@@ -339,38 +339,44 @@ public struct SplatViewerScreen: View {
         }
     }
 
+    /// The open tool's own line, then the camera controls. The other tools are left out: their lines
+    /// say nothing about what a drag or a tap does now.
     private var hintContent: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if model.isColoring { hintRow("paintpalette", "Color", Self.colorHelp) }
+            if model.isCropping { hintRow("crop", "Crop", Self.cropHelp) }
+            if model.isRemovingFloaters { hintRow("aqi.medium", "Floaters", Self.floaterHelp) }
+            if model.isOrienting { hintRow("rotate.3d", "Orient", "Turn the model until it stands upright") }
             #if os(iOS)
-            hintRow("hand.point.up.left", "Rotate", "Drag with 1 finger")
+            if model.isMeasuring { hintRow("ruler", "Measure", "Tap 2 points") }
+            if model.hasCAD {
+                hintRow("cube.transparent", "CAD model", "Drag to move it, twist with 2 fingers or drag a ring to turn it")
+            }
+            // While Lasso draws, a one-finger drag makes the loop instead.
+            if !(model.isCropping && model.cropShape == .lasso && model.lassoDraws) {
+                hintRow("hand.point.up.left", "Rotate", "Drag with 1 finger")
+            }
             hintRow("hand.draw", "Pan", "Drag with 2 fingers")
             hintRow("arrow.up.left.and.arrow.down.right", "Zoom", "Pinch")
-            hintRow("scope", "Focus", "Double-tap a point to zoom in and orbit around it")
-            hintRow("ruler", "Measure", "Turn on Measure, then tap 2 points")
-            hintRow("crop", "Crop", "Edit, then Crop, then drag a handle of the box or sphere")
-            hintRow("aqi.medium", "Floaters", "Edit, then Floaters, then tap a floater or Auto Detect")
-            hintRow("rotate.3d", "Orient", "Display, then Orient, then turn the model until it stands upright")
-            if model.hasCAD {
-                hintRow("cube.transparent", "CAD model", "Drag it to move it; it settles on floors and tables. Twist with 2 fingers or drag a ring to turn it; the buttons below turn it by quarter turns")
-            }
+            hintRow("scope", "Focus", "Double-tap a point")
             #else
+            if model.isMeasuring { hintRow("ruler", "Measure", "Click 2 points") }
+            if model.hasCAD {
+                hintRow("cube.transparent", "CAD model", "Drag to move it, drag a ring to turn it")
+            }
             hintRow("cursorarrow.motionlines", "Rotate", "Drag")
             hintRow("arrow.up.left.and.arrow.down.right", "Zoom", "Pinch or scroll")
-            hintRow("scope", "Focus", "Double-click a point to zoom in and orbit around it")
-            hintRow("ruler", "Measure", "Turn on Measure, then click 2 points")
-            hintRow("crop", "Crop", "Edit, then Crop, then drag a handle of the box or sphere")
-            hintRow("aqi.medium", "Floaters", "Edit, then Floaters, then click a floater or Auto Detect")
-            hintRow("rotate.3d", "Orient", "Display, then Orient, then turn the model until it stands upright")
-            if model.hasCAD {
-                hintRow("cube.transparent", "CAD model", "Drag it to move it; it settles on floors and tables. Drag a ring or rotate on the trackpad to turn it; the buttons below turn it by quarter turns")
-            }
+            hintRow("scope", "Focus", "Double-click a point")
             #endif
         }
         .padding(16)
-        .frame(minWidth: 260)
+        // A set width, with the details wrapping below it: sized to its text alone, the popover
+        // grows to the longest line (a Japanese sentence has no spaces to break at), then cuts
+        // the lines off at the screen's edge.
+        .frame(width: 280, alignment: .leading)
     }
 
-    private func hintRow(_ symbol: String, _ title: String, _ detail: String) -> some View {
+    private func hintRow(_ symbol: String, _ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: symbol)
                 .frame(width: 22)
@@ -378,6 +384,7 @@ public struct SplatViewerScreen: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.subheadline.weight(.semibold))
                 Text(detail).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -413,7 +420,7 @@ public struct SplatViewerScreen: View {
                 .padding(16)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
         case .empty:
-            status(symbol: "cube.transparent", title: "No splats", detail: "This file has no Gaussians to show")
+            status(symbol: "cube.transparent", title: "No splats", detail: String(localized: "This file has no Gaussians to show"))
         case .failed(let msg):
             status(symbol: "exclamationmark.triangle", title: "Couldn't load", detail: msg)
         case .loaded:
@@ -470,10 +477,20 @@ public struct SplatViewerScreen: View {
     /// covers the view, so a switch couldn't be seen taking effect.
     private var displayButton: some View {
         toggleCapsule("Display", systemImage: "eye", isOn: showDisplayOptions) {
-            showDisplayOptions.toggle()
-            // Closing Display closes Orient with it, so its band isn't left behind without its row.
-            if !showDisplayOptions { model.isOrienting = false }
+            if showDisplayOptions {
+                closeDisplay()
+            } else {
+                closeEdit()
+                model.isMeasuring = false
+                showDisplayOptions = true
+            }
         }
+    }
+
+    /// Closing Display closes Orient with it, so its band isn't left behind without its row.
+    private func closeDisplay() {
+        showDisplayOptions = false
+        model.isOrienting = false
     }
 
     /// One line: Orient, then the layer switches, so the model stays in view while they are
@@ -563,6 +580,11 @@ public struct SplatViewerScreen: View {
                 editButton
             }
             toggleCapsule("Measure", systemImage: "ruler", isOn: model.isMeasuring) {
+                // Display, Edit and Measure open one at a time: opening one closes the others.
+                if !model.isMeasuring {
+                    closeDisplay()
+                    closeEdit()
+                }
                 model.isMeasuring.toggle()
             }
             Button {
@@ -582,14 +604,22 @@ public struct SplatViewerScreen: View {
     /// bar. A plain button rather than a Menu: the menu's list opened offset from the button.
     private var editButton: some View {
         toggleCapsule("Edit", systemImage: "slider.horizontal.3", isOn: showEditOptions) {
-            showEditOptions.toggle()
-            // Closing Edit closes what it opened, so no panel is left behind without its row.
-            if !showEditOptions {
-                model.isCropping = false
-                model.isColoring = false
-                model.isRemovingFloaters = false
+            if showEditOptions {
+                closeEdit()
+            } else {
+                closeDisplay()
+                model.isMeasuring = false
+                showEditOptions = true
             }
         }
+    }
+
+    /// Closing Edit closes what it opened, so no panel is left behind without its row.
+    private func closeEdit() {
+        showEditOptions = false
+        model.isCropping = false
+        model.isColoring = false
+        model.isRemovingFloaters = false
     }
 
     /// Color, Crop and Floaters, shown once Edit is on. Color opens its panel; Crop turns on the
@@ -601,25 +631,27 @@ public struct SplatViewerScreen: View {
                 toggleCapsule("Color", systemImage: "paintpalette", isOn: model.isColoring) {
                     model.isColoring.toggle()
                 }
-                helpButton(isPresented: $showColorHelp,
-                           text: "Change the tint, temperature, saturation, brightness, levels and opacity. The splats update as you move a slider. Reset returns to the original colours.")
+                helpButton(isPresented: $showColorHelp, text: Self.colorHelp)
             }
             HStack(spacing: 2) {
                 toggleCapsule("Crop", systemImage: "crop", isOn: model.isCropping) {
                     model.isCropping.toggle()
                 }
-                helpButton(isPresented: $showCropHelp,
-                           text: "Drag a handle to resize or move the box or sphere, or a ring to turn the box about one axis. Drag anywhere else to rotate the view. Keep inside or remove inside decides which splats are kept.")
+                helpButton(isPresented: $showCropHelp, text: Self.cropHelp)
             }
             HStack(spacing: 2) {
                 toggleCapsule("Floaters", systemImage: "aqi.medium", isOn: model.isRemovingFloaters) {
                     model.isRemovingFloaters.toggle()
                 }
-                helpButton(isPresented: $showFloaterHelp,
-                           text: "Tap a floater to select the splats around it (orange); Selection size sets how far. Tap orange to unselect, or ⊗ to clear. Auto Detect selects the small floaters apart from the scene for you. Delete removes the orange splats. Undo takes back the last step, a selection or a delete; Reset brings back every splat.")
+                helpButton(isPresented: $showFloaterHelp, text: Self.floaterHelp)
             }
         }
     }
+
+    /// One line for each tool, shown by its ? and in Hint while it is open.
+    private static let colorHelp: LocalizedStringKey = "Move a slider to change the colours"
+    private static let cropHelp: LocalizedStringKey = "Set the region with the handles or Lasso, then Apply"
+    private static let floaterHelp: LocalizedStringKey = "Select with a tap or Auto Detect, then Delete"
 
     /// A ? that shows a short explanation in a popover.
     private func helpButton(isPresented: Binding<Bool>, text: LocalizedStringKey) -> some View {
@@ -667,7 +699,7 @@ public struct SplatViewerScreen: View {
                 .opacity(disabled ? 0.35 : 1)
                 Divider().frame(height: 18)
             }
-            cadIconButton("Remove", systemImage: "trash", tint: .red) {
+            cadIconButton(String(localized: "Remove"), systemImage: "trash", tint: .red) {
                 confirmingCADRemoval = true
             }
         }
@@ -686,7 +718,7 @@ public struct SplatViewerScreen: View {
                 }
                 Divider().frame(height: 18)
             }
-            cadIconButton("Reset orientation", systemImage: "arrow.uturn.backward") {
+            cadIconButton(String(localized: "Reset orientation"), systemImage: "arrow.uturn.backward") {
                 model.resetSceneRotation()
             }
             .disabled(!model.isSceneTurned)
@@ -699,10 +731,10 @@ public struct SplatViewerScreen: View {
 
     private static func title(of turn: SplatViewerSceneTurn) -> String {
         switch turn {
-        case .rotateLeft: "Rotate left 90°"
-        case .rotateRight: "Rotate right 90°"
-        case .tipForward: "Tip toward you 90°"
-        case .tipBack: "Tip away 90°"
+        case .rotateLeft: String(localized: "Rotate left 90°")
+        case .rotateRight: String(localized: "Rotate right 90°")
+        case .tipForward: String(localized: "Tip toward you 90°")
+        case .tipBack: String(localized: "Tip away 90°")
         }
     }
 
@@ -737,10 +769,10 @@ public struct SplatViewerScreen: View {
 
     private static func title(of turn: SplatViewerCADTurn) -> String {
         switch turn {
-        case .left: "Turn left 90°"
-        case .right: "Turn right 90°"
-        case .layDown: "Lay on side"
-        case .resetRotation: "Reset rotation"
+        case .left: String(localized: "Turn left 90°")
+        case .right: String(localized: "Turn right 90°")
+        case .layDown: String(localized: "Lay on side")
+        case .resetRotation: String(localized: "Reset rotation")
         }
     }
 
@@ -787,13 +819,13 @@ public struct SplatViewerScreen: View {
 
     private var measureHint: String {
         #if os(iOS)
-        let action = "Tap"
+        let start = String(localized: "Tap to place the start point")
+        let end = String(localized: "Tap to place the end point")
         #else
-        let action = "Click"
+        let start = String(localized: "Click to place the start point")
+        let end = String(localized: "Click to place the end point")
         #endif
-        return model.measurePoints.count.isMultiple(of: 2)
-            ? "\(action) to place the start point"
-            : "\(action) to place the end point"
+        return model.measurePoints.count.isMultiple(of: 2) ? start : end
     }
 
     /// Crop-mode controls: the hint, the shape and keep/remove pickers, and Apply with Undo and
@@ -811,10 +843,13 @@ public struct SplatViewerScreen: View {
                 selection: Binding(get: { model.cropShape }, set: { model.setCropShape($0) }))
             SplatViewerSegmentedChoice(
                 options: [
-                    (true, "Keep inside", "square.dashed.inset.filled"),
-                    (false, "Remove inside", "square.dashed"),
+                    (true, String(localized: "Keep inside"), "square.dashed.inset.filled"),
+                    (false, String(localized: "Remove inside"), "square.dashed"),
                 ],
                 selection: $model.cropKeepsInside)
+            if model.cropShape == .lasso {
+                lassoHint
+            }
             if let notice = model.cropNotice {
                 Text(notice)
                     .font(.caption)
@@ -969,11 +1004,33 @@ public struct SplatViewerScreen: View {
         .lineLimit(1)
     }
 
+    /// What a one-finger drag does in Lasso now, with Draw again once a loop has selected something.
+    private var lassoHint: some View {
+        HStack(spacing: 6) {
+            Text(model.lassoDraws
+                 ? "Draw a loop around what to crop"
+                 : "Drag to turn the view")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if !model.lassoDraws {
+                Button {
+                    model.lassoDraws = true
+                } label: {
+                    Label("Draw again", systemImage: "lasso")
+                }
+                .buttonStyle(SplatViewerPanelButtonStyle())
+                .fixedSize()
+            }
+        }
+    }
+
     private var floaterHint: String {
         #if os(iOS)
-        "Tap a floater to select it"
+        String(localized: "Tap a floater to select it")
         #else
-        "Click a floater to select it"
+        String(localized: "Click a floater to select it")
         #endif
     }
 
@@ -982,7 +1039,7 @@ public struct SplatViewerScreen: View {
 
     /// On / off capsule button (filled = on). Used for measure mode.
     private func toggleCapsule(
-        _ title: String, systemImage: String, isOn: Bool, action: @escaping () -> Void
+        _ title: LocalizedStringKey, systemImage: String, isOn: Bool, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
@@ -997,7 +1054,7 @@ public struct SplatViewerScreen: View {
         .buttonStyle(.plain)
     }
 
-    private func status(symbol: String, title: String, detail: String) -> some View {
+    private func status(symbol: String, title: LocalizedStringKey, detail: String) -> some View {
         VStack(spacing: 8) {
             Image(systemName: symbol).font(.largeTitle).foregroundStyle(.secondary)
             Text(title).font(.headline)
