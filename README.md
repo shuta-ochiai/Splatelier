@@ -118,10 +118,7 @@ scripts/run-release.sh train-capture <dataset.valset> out.ply
 Main commands (run `splatelier` without arguments for the full usage):
 
 ```text
-train <colmap_scene_dir> <output.ply> [iterations] ...    train on a COLMAP scene
-instantgs-train <colmap_scene_dir> <output.ply> [--...]   train on a COLMAP scene with InstantGS
-export-colmap <dataset.valset> <outDir>                   write a capture as a COLMAP scene
-eval-holdout <exportDir> <model.ply>...                   score models on its held-out views
+train <colmap_scene_dir> <output.ply> [--<argument> ...]  train on a COLMAP scene (InstantGS's arguments)
 eval | compare | render                                   evaluate on a COLMAP scene
 train-capture <dataset.valset> <output.ply>               retrain an app capture as the app does
                                                           (MESH_OBJ=<path> also writes a mesh)
@@ -132,9 +129,8 @@ convert <in.ply> <out.ext> [shDegree]                     convert a PLY to compr
 ```
 
 - A capture can be saved from the app as a `.valset` dataset and shared to the Mac.
-- `instantgs-train` runs InstantGS as upstream has it, with upstream's arguments, on undistorted scenes
-  (SIMPLE_PINHOLE or PINHOLE cameras); `train-capture` adds the app's changes, unless `TRAINER=instantgs`
-  leaves them out.
+- `train` runs InstantGS as upstream has it, on undistorted scenes (SIMPLE_PINHOLE or PINHOLE
+  cameras); `train-capture` adds the app's changes, unless `TRAINER=instantgs` leaves them out.
 - `EVAL_HOLDOUT=N` with `train-capture` holds out every Nth frame and logs PSNR.
 - Train and measure with release builds. `scripts/run-release.sh` builds release, adds MLX's
   metallib and runs the tool.

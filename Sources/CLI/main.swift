@@ -10,37 +10,12 @@ func usage() {
     print("splatelier v\(Splatelier.version)")
     print("")
     print("usage:")
-    print("  splatelier train <colmap_scene_dir> <output.ply> [iterations] [maxDim] [maxPoints] [capMax] [opacityReg] [scaleReg] [init] [replayCache] [geometryPrior] [densification]")
+    print("  splatelier train <colmap_scene_dir> <output.ply> [--<argument> value ...]")
+    print("    Trains a COLMAP scene with InstantGS and writes its PLY. The arguments are upstream's (--iterations 1000,")
+    print("    --images <folder>, --eval, --resolution <n>, --preset quality, ...); --renders <dir> also writes the")
+    print("    views of <scene>/heldout as PNGs. instantgs-train is the same command.")
     print("")
-    print("  Trains with MCMC densification (relocate dead gaussians, grow toward")
-    print("  capMax, perturb). maxPoints is the initial sub-sample; capMax (default")
-    print("  1,000,000) is the population ceiling.")
-    print("")
-    print("  [init] is the point-cloud initialiser (default `iso`):")
-    print("    iso  — gsplat-style isotropic 3-NN RMS scale + random quat")
-    print("    disc — PocketGS Operator I: K_n=16 PCA normal + K_s=3 tangential")
-    print("           scale + disc-like anisotropic seed (ref/pocketGS.pdf Sec. III-B)")
-    print("  [replayCache] enables PocketGS Operator T (default `false`):")
-    print("    false / off / no  — existing T-reconstruction backward")
-    print("    true  / on  / yes — forward replay cache S = {id, C_in, α} + paper")
-    print("                        eq. 8 backward (ref/pocketGS.pdf Sec. III-C)")
-    print("  [geometryPrior] selects the input point cloud (default `colmap`):")
-    print("    colmap   — COLMAP sparse cloud (only option)")
-    print("  [densification] picks the growth strategy (default `mcmc`):")
-    print("    mcmc     — existing gsplat-style MCMC: relocate + sampleAdd + noise")
-    print("               (aggressive growth toward capMax)")
-    print("    mcmc-fixed — no relocate/growth; prune dead Gaussians in-place")
-    print("                 (useful with PocketGS-style dense init)")
-    print("    igsplus  — ImprovedGS+ style Long-Axis-Split (LAS) growth")
-    print("               (deterministic split of large visible Gaussians)")
-    print("    none     — no MCMC strategy at all (raw gradient descent)")
-    print("")
-    print("  splatelier instantgs-train <colmap_scene_dir> <output.ply> [--<argument> value ...]")
-    print("    Trains a COLMAP scene with the port of InstantGS and writes its PLY. The arguments are upstream's")
-    print("    (--iterations 1000, --images <folder>, --eval, --resolution <n>, --preset quality, ...); --renders <dir>")
-    print("    also writes the views of <scene>/heldout as PNGs.")
-    print("")
-    print("  splatelier train-capture <dataset.valset> <output.ply> [iterations] [densification] [lambdaSSIM]")
+    print("  splatelier train-capture <dataset.valset> <output.ply>")
     print("    Loads an iOS app \"Validation datasets\" entry (.valset directory = captured frames + poses + points)")
     print("    and retrains it on the Mac. Pass the directory extracted from an AirDropped .valset.zip.")
     print("    It trains as the app does (TRAINER=instantgs-app, the default): the InstantGS app variant, with")
@@ -163,12 +138,6 @@ func usage() {
     print("    no viewer support here; the <base>.background.json sidecar is read and, for")
     print("    PLY/SPZ/.splat, written. env: SOG_ITERATIONS=<n> (SH k-means, default 10)")
     print("")
-    print("  splatelier train-view <colmap_scene_dir> [iterations] [maxDim] [maxPoints] [output.ply] [capMax] [init] [replayCache]")
-    print("    Train with MCMC densification in a live window that updates as it")
-    print("    optimizes. Same training as `train`; pass output.ply to also save the")
-    print("    final model when training finishes. Accepts the same [init] and")
-    print("    [replayCache] values as `train`.")
-    print("")
     print("note: training uses the GPU via MLX, which needs the Metal library that")
     print("only an Xcode build produces. `swift run` will fail to find it; build the")
     print("executable with xcodebuild (or run the env-gated training test).")
@@ -176,30 +145,6 @@ func usage() {
 
 let args = CommandLine.arguments
 guard args.count >= 2 else { usage(); exit(0) }
-
-// Positional-argument parser. Unknown tokens print an error and exit(2) so a typo doesn't silently
-// fall through to the default path. Don't change the positional order (compatibility).
-func parseInitKind(_ token: String) -> TrainingDriver.InitKind {
-    switch token.lowercased() {
-    case "iso", "isotropic", "gsplat": return .gsplatIsotropic
-    case "disc", "pocketgs", "pocketgs-disc": return .pocketGSDisc()
-    default:
-        FileHandle.standardError.write(Data(
-            "error: unknown [init] value '\(token)' (expected: iso | disc)\n".utf8))
-        exit(2)
-    }
-}
-
-func parseReplayCache(_ token: String) -> Bool {
-    switch token.lowercased() {
-    case "true", "on", "yes", "1", "replay", "pocketgs-t": return true
-    case "false", "off", "no", "0": return false
-    default:
-        FileHandle.standardError.write(Data(
-            "error: unknown [replayCache] value '\(token)' (expected: true | false)\n".utf8))
-        exit(2)
-    }
-}
 
 /// The prior σ of the frames' principal points in BA that `BA_PRINCIPAL_POINT` asks for: the app's when
 /// unset, nil (ARKit's principal points) for 0.
@@ -234,56 +179,14 @@ func mvsCovisibility(_ token: String) -> Float? {
     return v
 }
 
-/// `[geometryPrior]`. The input point cloud is COLMAP only, but the argument stays to keep the
-/// order of later positional arguments.
-func validateGeometryPrior(_ token: String) {
-    guard token.lowercased() == "colmap" else {
-        FileHandle.standardError.write(Data(
-            "error: unknown [geometryPrior] value '\(token)' (expected: colmap)\n".utf8))
-        exit(2)
-    }
-}
-
-/// Resolves `[densification]` to a strategy. `capMax` is used only by the paths that densify.
-func parseDensificationKind(
-    _ token: String,
-    capMax: Int,
-    iterations: Int
-) -> (any DensificationStrategy)? {
-    switch token.lowercased() {
-    case "mcmc": return MCMCStrategy.scaled(iterations: iterations, capMax: capMax)
-    case "mcmc-fixed", "fixed", "fixed-count", "nogrowth", "no-growth", "pocketgs":
-        return MCMCStrategy.fixedCount()
-    case "igsplus", "igs+", "improvedgs+":
-        return IGSPlusStrategy.scaled(iterations: iterations, capMax: capMax)
-    case "hybrid":
-        // Same as the app's Hybrid (IGS+ LAS growth + MCMC dead prune + cleanup of bloated blobs).
-        var s = IGSPlusStrategy.scaled(iterations: iterations, capMax: capMax)
-        s.pruneDeadGaussians = true
-        s.bloatScaleMultiple = 100
-        return s
-    case "none", "off", "no", "0": return nil
-    default:
-        FileHandle.standardError.write(Data(
-            "error: unknown [densification] value '\(token)' (expected: mcmc | mcmc-fixed | igsplus | none)\n".utf8))
-        exit(2)
-    }
-}
-
-// GPU energy meter (IOReport). The training profiler reports GPU energy per iter for each window.
+// GPU energy meter (IOReport): train-capture checks for other GPU work before it trains, convert reports its energy.
 #if os(macOS)
 let gpuEnergyMeter = GPUEnergyMeter()
-if let meter = gpuEnergyMeter {
-    TrainingDriver.gpuEnergyReader = { meter.joules() }
-}
 #endif
 
-// STAGE_TIMING=1: wait for the GPU after each render stage so the profile reports per-stage times
-// (adds idle time between stages).
-GaussianRenderer.stageTiming = ProcessInfo.processInfo.environment["STAGE_TIMING"] == "1"
-
-// SPLATELIER_SH_DEGREE=1|2|3: foreground SH degree the models carry (experiment; default 2). Set
-// before any model is made, since it fixes the shape of shN.
+// SPLATELIER_SH_DEGREE=1|2|3: SH degree of the models made or read here (`GaussianModel.configuredShDegree`;
+// default 2, 3 where a command evaluates what it trained). Set before any model is made, since it fixes the shape
+// of shN.
 if let degree = ProcessInfo.processInfo.environment["SPLATELIER_SH_DEGREE"].flatMap({ Int($0) }) {
     GaussianModel.configuredShDegree = degree
     print("foreground SH degree: \(GaussianModel.maxShDegree) (\(GaussianModel.shRestBands) rest bands)")
@@ -305,69 +208,6 @@ if let token = ProcessInfo.processInfo.environment["THERMAL_SIM"]?.lowercased() 
 }
 
 switch args[1] {
-case "train":
-    guard args.count >= 4 else { usage(); exit(1) }
-    let dir = URL(fileURLWithPath: args[2])
-    let outputPLY = URL(fileURLWithPath: args[3])
-    let iterations = args.count > 4 ? (Int(args[4]) ?? 500) : 500
-    let maxDim = args.count > 5 ? (Int(args[5]) ?? 512) : 512
-    let maxPoints = args.count > 6 ? (Int(args[6]) ?? 30_000) : 30_000
-    let capMax = args.count > 7 ? (Int(args[7]) ?? 1_000_000) : 1_000_000
-    let opacityRegArg: Float = args.count > 8 ? (Float(args[8]) ?? 0.01) : 0.01
-    let scaleRegArg: Float = args.count > 9 ? (Float(args[9]) ?? 0.01) : 0.01
-    let initKind = args.count > 10 ? parseInitKind(args[10]) : .gsplatIsotropic
-    let useReplayCache = args.count > 11 ? parseReplayCache(args[11]) : false
-    if args.count > 12 { validateGeometryPrior(args[12]) }
-    // MCMCStrategy's raw defaults (start 500 / stop 25000) never fire within 500 iters, so
-    // scale them so refinement runs over 10–80% of the horizon.
-    let densificationStrategy: (any DensificationStrategy)? = args.count > 13
-        ? parseDensificationKind(args[13], capMax: capMax, iterations: iterations)
-        : MCMCStrategy.scaled(iterations: iterations, capMax: capMax)
-    let initLabel: String = {
-        switch initKind {
-        case .gsplatIsotropic: return "iso"
-        case .pocketGSDisc: return "disc"
-        }
-    }()
-    let densLabel: String = {
-        if densificationStrategy == nil { return "none" }
-        if densificationStrategy is IGSPlusStrategy { return "igsplus" }
-        // fixedCount is identified by growthFactor=1.0.
-        if let m = densificationStrategy as? MCMCStrategy, m.growthFactor == 1.0 {
-            return "mcmc-fixed"
-        }
-        return "mcmc"
-    }()
-    FileHandle.standardError.write(Data(
-        ("config: init=\(initLabel) replayCache=\(useReplayCache) "
-         + "densification=\(densLabel)\n").utf8))
-    MLX.Memory.peakMemory = 0
-    let memStart = MLX.Memory.snapshot()
-    do {
-        let result = try TrainingDriver.trainColmap(
-            sceneDirectory: dir,
-            iterations: iterations,
-            maxImageDimension: maxDim,
-            maxPoints: maxPoints,
-            strategy: densificationStrategy,
-            opacityReg: opacityRegArg,
-            scaleReg: scaleRegArg,
-            initKind: initKind,
-            useReplayCache: useReplayCache,
-            outputPLY: outputPLY
-        )
-        let finalLoss = result.lossHistory.last ?? -1
-        let memEnd = MLX.Memory.snapshot()
-        let mb = { (b: Int) in String(format: "%.1f", Double(b) / (1024 * 1024)) }
-        print("done: \(result.gaussianCount) gaussians, \(result.viewCount) views, "
-            + "final loss \(finalLoss)")
-        print("GPU mem: peak=\(mb(memEnd.peakMemory))M  active=\(mb(memEnd.activeMemory))M  "
-            + "cache=\(mb(memEnd.cacheMemory))M  (start active=\(mb(memStart.activeMemory))M)")
-    } catch {
-        print("training failed: \(error)")
-        exit(1)
-    }
-
 case "train-capture":
     runTrainCaptureCommand(args: args)
 
@@ -386,17 +226,22 @@ case "instantgs-parity":
         exit(1)
     }
 
-case "instantgs-train":
+case "train", "instantgs-train":
     // Trains a COLMAP scene with InstantGS and writes its float PLY (InstantGSTrain.swift).
     guard args.count >= 4 else {
-        print("usage: splatelier instantgs-train <colmap_scene_dir> <output.ply> [--<upstream_argument> value ...] "
+        print("usage: splatelier \(args[1]) <colmap_scene_dir> <output.ply> [--<upstream_argument> value ...] "
               + "[--preset quality] [--renders <dir>]")
         exit(1)
+    }
+    if args.count > 4, !args[4].hasPrefix("-") {
+        print("\(args[1]): '\(args[4])' is an argument of the trainer that InstantGS replaced; give InstantGS's by name, "
+              + "e.g. --iterations \(args[4])")
+        exit(2)
     }
     do {
         try runInstantGSTrain(Array(args.dropFirst(2)))
     } catch {
-        print("instantgs-train failed: \(error)")
+        print("\(args[1]) failed: \(error)")
         exit(1)
     }
 
@@ -681,51 +526,9 @@ case "view-cad":
     #endif
 
 case "train-view":
-    guard args.count >= 3 else { usage(); exit(1) }
-    let dir = URL(fileURLWithPath: args[2])
-    let iterations = args.count > 3 ? (Int(args[3]) ?? 500) : 500
-    let maxDim = args.count > 4 ? (Int(args[4]) ?? 512) : 512
-    let maxPoints = args.count > 5 ? (Int(args[5]) ?? 30_000) : 30_000
-    let outputPLY: URL? = args.count > 6 ? URL(fileURLWithPath: args[6]) : nil
-    let capMax = args.count > 7 ? (Int(args[7]) ?? 1_000_000) : 1_000_000
-    // args[8]=[init], args[9]=[replayCache]
-    let initKind = args.count > 8 ? parseInitKind(args[8]) : .gsplatIsotropic
-    let useReplayCache = args.count > 9 ? parseReplayCache(args[9]) : false
-    let snapshotEvery = max(1, iterations / 60)
-    #if os(macOS)
-    MainActor.assumeIsolated {
-        SplatViewerApp.runLive(title: "splatelier — \(dir.lastPathComponent)") { box in
-            // Scale to the horizon, as in train.
-            let strategy = MCMCStrategy.scaled(iterations: iterations, capMax: capMax)
-            do {
-                _ = try TrainingDriver.trainColmap(
-                    sceneDirectory: dir,
-                    iterations: iterations,
-                    maxImageDimension: maxDim,
-                    maxPoints: maxPoints,
-                    strategy: strategy,
-                    opacityReg: 0.01,
-                    scaleReg: 0.01,
-                    initKind: initKind,
-                    useReplayCache: useReplayCache,
-                    outputPLY: outputPLY,
-                    onSnapshot: { model, it in
-                        if it % snapshotEvery == 0 || it == iterations - 1 {
-                            box.publish(modelToSplatPoints(model))
-                        }
-                    },
-                    log: { msg in FileHandle.standardError.write(Data((msg + "\n").utf8)) }
-                )
-                print("train-view: training complete")
-            } catch {
-                print("train-view: training failed: \(error)")
-            }
-        }
-    }
-    #else
-    print("train-view is only supported on macOS")
-    exit(1)
-    #endif
+    print("train-view is gone with the trainer it showed: train with `splatelier train <colmap_scene_dir> <output.ply>`, "
+          + "then open the result with `splatelier view <output.ply>`")
+    exit(2)
 
 case "capture":
     guard args.count >= 4 else { usage(); exit(1) }

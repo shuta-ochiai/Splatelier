@@ -25,59 +25,6 @@ private func vlog(_ message: String) {
     FileHandle.standardError.write(Data((message + "\n").utf8))
 }
 
-// MARK: - Live snapshot hand-off
-
-/// Thread-safe box that hands the latest snapshot from the training thread to the viewer on main.
-/// Keeps only the latest one.
-final class SnapshotBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var latest: [SplatPoint]?
-
-    func publish(_ points: [SplatPoint]) {
-        lock.lock(); latest = points; lock.unlock()
-    }
-
-    func take() -> [SplatPoint]? {
-        lock.lock(); defer { lock.unlock() }
-        let points = latest
-        latest = nil
-        return points
-    }
-}
-
-/// Converts a `GaussianModel` to `SplatPoint`s. Same conventions as `PLYWriter`
-/// (SH0 coefficients / logit opacity / log scale / (w, x, y, z) quaternion).
-func modelToSplatPoints(_ model: GaussianModel) -> [SplatPoint] {
-    let n = model.count
-    let means = model.means.asArray(Float.self)
-    let sh0Host = model.sh0.asArray(Float.self)
-    let logScales = model.logScales.asArray(Float.self)
-    let logitOpac = model.logitOpacities.asArray(Float.self)
-    let quats = model.quats.asArray(Float.self)
-
-    var points = [SplatPoint]()
-    points.reserveCapacity(n)
-    for i in 0..<n {
-        let mx = means[i * 3], my = means[i * 3 + 1], mz = means[i * 3 + 2]
-        // Diverged (non-finite) gaussians are passed neither to the GPU nor to camera framing.
-        guard mx.isFinite, my.isFinite, mz.isFinite else { continue }
-        let sh0 = SIMD3<Float>(
-            sh0Host[i * 3], sh0Host[i * 3 + 1], sh0Host[i * 3 + 2]
-        )
-        let rot = simd_quatf(
-            ix: quats[i * 4 + 1], iy: quats[i * 4 + 2], iz: quats[i * 4 + 3], r: quats[i * 4]
-        )
-        points.append(SplatPoint(
-            position: SIMD3<Float>(means[i * 3], means[i * 3 + 1], means[i * 3 + 2]),
-            color: .sphericalHarmonicFloat([sh0]),
-            opacity: .logitFloat(logitOpac[i]),
-            scale: .exponent(SIMD3<Float>(logScales[i * 3], logScales[i * 3 + 1], logScales[i * 3 + 2])),
-            rotation: rot
-        ))
-    }
-    return points
-}
-
 /// Carries Metal objects and framing across `captureSplatPNG`'s async Task.
 /// main reads them only after the Task signals (serialized by a semaphore), hence @unchecked.
 private final class CaptureContext: @unchecked Sendable {
@@ -291,11 +238,6 @@ final class SplatViewer: NSObject, MTKViewDelegate {
     private let maxRenders = 3
     private let inFlight: DispatchSemaphore
 
-    /// Published by the training thread and taken by `draw`.
-    let snapshotBox = SnapshotBox()
-    private var hasFramed = false
-    private var isApplying = false
-    private var currentChunkID: ChunkID?
     private var skippedFirstFrame = false
 
     private var azimuth: Float = 0
@@ -385,21 +327,6 @@ final class SplatViewer: NSObject, MTKViewDelegate {
         }
     }
 
-    /// Replaces the rendered splats with a snapshot. Camera fitting happens only the first time. To
-    /// avoid empty frames, the new chunk is added before the old one is removed.
-    func applySnapshot(_ points: [SplatPoint]) async {
-        guard !points.isEmpty else { return }
-        if !hasFramed {
-            frameCamera(to: points)
-            hasFramed = true
-            vlog("viewer: first snapshot rendered (\(points.count) splats)")
-        }
-        guard let chunk = try? SplatChunk(device: device, from: points) else { return }
-        let newID = await renderer.addChunk(chunk)
-        if let old = currentChunkID { await renderer.removeChunk(old) }
-        currentChunkID = newID
-    }
-
     private func frameCamera(to points: [SplatPoint]) {
         (center, distance) = boundingFrame(points)
     }
@@ -440,11 +367,6 @@ final class SplatViewer: NSObject, MTKViewDelegate {
         // The first drawable can be composited uninitialized (magenta), so drop the first frame.
         guard skippedFirstFrame else { skippedFirstFrame = true; return }
 
-        // Apply the latest snapshot if any (at most one at a time).
-        if !isApplying, let points = snapshotBox.take() {
-            isApplying = true
-            Task { await applySnapshot(points); isApplying = false }
-        }
         guard let drawable = view.currentDrawable else { return }
         // Clear to black before splats are uploaded (skipping this flashes magenta).
         guard renderer.isReadyToRender else {
@@ -499,14 +421,6 @@ enum SplatViewerApp {
 
     static func run(url: URL, title: String) {
         present(title: title) { viewer in viewer.loadSplats(url) }
-    }
-
-    /// Runs `train` on another thread and renders the published snapshots live.
-    static func runLive(title: String, train: @escaping @Sendable (SnapshotBox) -> Void) {
-        present(title: title) { viewer in
-            let box = viewer.snapshotBox
-            Thread.detachNewThread { train(box) }
-        }
     }
 
     /// Sets up the window and viewer and enters the run loop. The window / layer background is
