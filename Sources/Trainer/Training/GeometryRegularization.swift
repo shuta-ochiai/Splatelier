@@ -80,10 +80,11 @@ public struct GeometryRegularization: Sendable {
     }
 
     /// Gradients of the regularization w.r.t. the raw parameters for one view (the step's camera
-    /// and forward cache), with the loss values. nil if nothing is in view.
+    /// and forward cache), with the loss values. nil if nothing is in view. `precomputed`: the camera-space
+    /// normals (`cameraNormals`) and their composite, from `GaussianRenderer.geometryForward`; nil: made here.
     func gradients(
         model: GaussianModel, renderer: GaussianRenderer, camera: Camera, cache: GaussianRenderer.ForwardCache,
-        mvsDepth: DepthTarget?
+        mvsDepth: DepthTarget?, normals precomputed: (normals: MLXArray, map: MLXArray)? = nil
     ) -> (dMeans: MLXArray, dQuats: MLXArray, dLogScales: MLXArray, dLogitOpacities: MLXArray,
           losses: () -> Losses)? {
         // Per-stage timing for the training profiler (each stage is evaluated at its end).
@@ -101,8 +102,9 @@ public struct GeometryRegularization: Sendable {
         guard let surface = GaussianSurfaceDepth.render(
             model: model, camera: camera, cache: cache, parameters: depthParameters) else { return nil }
         stage("geo_depth_fwd", surface.depth)
-        let normals = Self.cameraNormals(means: model.means, quats: model.quats, scales: cache.scales, camera: camera)
-        let normalMap = renderer.renderFeatures(normals, camera: camera, cache: cache, stride: stride)
+        let normals = precomputed?.normals
+            ?? Self.cameraNormals(means: model.means, quats: model.quats, scales: cache.scales, camera: camera)
+        let normalMap = precomputed?.map ?? renderer.renderFeatures(normals, camera: camera, cache: cache, stride: stride)
         stage("geo_normals", normals, normalMap)
 
         // The samples: pixel (i s + s/2, j s + s/2) of the view for entry (i, j) of the depth map.

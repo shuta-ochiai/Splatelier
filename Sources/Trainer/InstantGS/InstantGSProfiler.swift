@@ -145,7 +145,8 @@ public final class InstantGSProfiler: @unchecked Sendable {
         }
     }
 
-    /// The log lines of `logsLongest`, the longest first. An encoder is one dispatch, or a few short ones in a row.
+    /// The log lines of `logsLongest`, the longest first. An encoder is one dispatch, or a few short ones in a row; the
+    /// geometry's are timed apart only with `InstantGSGeometryRegularizer.profileLevel` 2, a command buffer each.
     func longestTimes(_ lines: Int = 40) -> [String] {
         lock.lock()
         defer { lock.unlock() }

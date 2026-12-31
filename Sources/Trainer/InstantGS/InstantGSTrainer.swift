@@ -77,10 +77,10 @@ public final class InstantGSTrainer {
     public var recovery: InstantGSRecovery?
     /// The parts of a training variant that keep something from one iteration to the next.
     var parts: [any InstantGSTrainingPart] = []
-    /// The app variant's near plane for training draws and frequency statistics; nil:
+    /// The app variant's near plane (InstantGSVariant.nearPlane) for training draws and frequency statistics; nil:
     /// upstream's 0.2. Set before the first step.
     public var nearPlane: Float? = nil
-    /// The InstantGS app path's memory plan (not upstream; set at init): buffers
+    /// The InstantGS app path's memory plan (`InstantGSAppMemoryPlan.lean`, not upstream; set at init): buffers
     /// shared or released earlier, same kernels and results. false: upstream's allocations.
     public let leanMemory: Bool
     public private(set) var structureTensorSeconds = 0.0

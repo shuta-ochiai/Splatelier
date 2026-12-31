@@ -19,7 +19,7 @@ public struct InstantGSFreqSettings {
     public var etaHighThreshold: Double
     public var etaLowThreshold: Double
     public var probeRadius: Double
-    /// The app variant's near plane for the probe cells; nil: upstream's 0.2.
+    /// The app variant's near plane for the probe cells (InstantGSVariant.nearPlane); nil: upstream's 0.2.
     public var nearPlane: Float? = nil
 
     public init(freqOpacityThreshold: Double, freqGradThreshold: Double, etaHighThreshold: Double,

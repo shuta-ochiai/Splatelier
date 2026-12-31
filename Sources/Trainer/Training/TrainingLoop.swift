@@ -493,52 +493,8 @@ extension TrainingDriver {
             }
         }
 
-        if let thumbnailPNG, !views.isEmpty {
-            // Render every view and use the one the render matches best (highest PSNR against its
-            // photo) as the thumbnail and the viewer's initial pose.
-            var bestColor: MLXArray?
-            var bestView: TrainView?
-            var bestPSNR = -Float.infinity
-            var bestCoverage: Float = 0
-            for view in views {
-                // A pool per view, as the training steps drain one per step: nothing autoreleased
-                // while rendering a view outlives it.
-                autoreleasepool {
-                    let out = renderer.forward(model: exportModel, camera: view.camera, shDegree: 3)
-                    let diff = out.renderColor - view.imageFloat
-                    let mse = (diff * diff).mean()
-                    let cov = out.renderAlpha.mean()
-                    eval(mse, cov)
-                    let mseHost = mse.item(Float.self)
-                    guard mseHost.isFinite else { return }
-                    let psnr: Float = mseHost > 1e-12 ? -10 * Foundation.log10(mseHost) : 200
-                    if psnr > bestPSNR {
-                        eval(out.renderColor)
-                        bestPSNR = psnr
-                        bestCoverage = cov.item(Float.self)
-                        bestColor = out.renderColor
-                        bestView = view
-                    }
-                }
-            }
-            if let bestColor {
-                do {
-                    try ImagePNG.write(bestColor, to: thumbnailPNG, maxDim: 512)
-                    if let bestView {
-                        try writePreviewCameraMetadata(
-                            view: bestView,
-                            psnr: bestPSNR,
-                            coverage: bestCoverage,
-                            to: thumbnailPNG.deletingPathExtension()
-                                .appendingPathExtension("preview.json")
-                        )
-                    }
-                    log(String(format: "wrote thumbnail (%@, PSNR %.2f dB) to %@",
-                               bestView?.name ?? "-", bestPSNR, thumbnailPNG.path))
-                } catch {
-                    log("thumbnail render failed: \(error)")
-                }
-            }
+        if let thumbnailPNG {
+            writeThumbnail(model: exportModel, renderer: renderer, views: views, to: thumbnailPNG, log: log)
         }
     }
 
@@ -633,38 +589,5 @@ extension TrainingDriver {
             gaussianCount: trainer.model.count, viewCount: views.count,
             lossHistory: history, session: session
         )
-    }
-
-    private struct PreviewCameraMetadata: Codable {
-        let version: Int
-        let sourceViewName: String
-        let psnr: Float
-        let coverage: Float
-        let width: Int
-        let height: Int
-        let viewmat: [Float]
-        let intrinsics: [Float]
-    }
-
-    private static func writePreviewCameraMetadata(
-        view: TrainView,
-        psnr: Float,
-        coverage: Float,
-        to url: URL
-    ) throws {
-        eval(view.camera.viewmat, view.camera.intrinsics)
-        let metadata = PreviewCameraMetadata(
-            version: 1,
-            sourceViewName: view.name,
-            psnr: psnr,
-            coverage: coverage,
-            width: view.camera.width,
-            height: view.camera.height,
-            viewmat: view.camera.viewmat.asArray(Float.self),
-            intrinsics: view.camera.intrinsics.asArray(Float.self)
-        )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(metadata).write(to: url, options: .atomic)
     }
 }

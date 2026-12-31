@@ -726,3 +726,60 @@ public final class GaussianRenderer {
         )
     }
 }
+
+extension GaussianRenderer {
+    /// A forward without colours for a loss on the Gaussians' geometry (the InstantGS app variant's geometric
+    /// regularization, which has no colour forward of this renderer to reuse): the projection and tile binning of
+    /// `forward`, then the rasterizer compositing `features(scales)` (a per-Gaussian 3-vector from the activated
+    /// scales) over a zero background. Returns the composite [H, W, 3], the features, and the cache `forward` would
+    /// give, as `GeometryRegularization.gradients` reads it. nil if no Gaussian is in view.
+    /// `binning` (a check of the variant's native kernels): tile lists to use instead of binning here.
+    func geometryForward(model: GaussianModel, camera: Camera, features: (MLXArray) -> MLXArray,
+                         binning: TileBinningResult? = nil)
+        -> (rendered: MLXArray, features: MLXArray, cache: ForwardCache)? {
+        let n = model.count
+        let scales = model.scales()
+        let opacities = model.opacities()
+        let projOut = projectFwd(
+            [model.means, model.quats, scales, camera.viewmat, camera.intrinsics,
+             MLXArray([Float(camera.width), Float(camera.height)], [2]), opacities, MLXArray([Int32(n)], [1])],
+            grid: (((n + 63) / 64) * 64, 1, 1),
+            threadGroup: (64, 1, 1),
+            outputShapes: [[n * 2], [n * 3], [n], [n * 2]],
+            outputDTypes: [.float32, .float32, .float32, .int32]
+        )
+        let means2d = projOut[0].reshaped([n, 2])
+        let conics = projOut[1].reshaped([n, 3])
+        let depths = projOut[2]
+        let radii = projOut[3].reshaped([n, 2])
+        let bin = binning ?? TileBinning.bin(
+            means2d: means2d, radii: radii, depths: depths,
+            conics: scanlineTileCulling ? conics : nil,
+            opacities: scanlineTileCulling ? opacities : nil,
+            imageWidth: camera.width, imageHeight: camera.height,
+            tileSize: camera.tileSize
+        )
+        guard bin.flattenIds.shape[0] > 0 else { return nil }
+        let values = features(scales)
+        let totalPixels = camera.width * camera.height
+        let out = rasterizeFwd(
+            [means2d, conics, values.asType(.float16), opacities, bin.flattenIds, bin.tileOffsets,
+             MLXArray([Int32(camera.width), Int32(camera.height), Int32(camera.tileSize), Int32(bin.numTilesX)], [4]),
+             MLXArray.zeros([3])],
+            grid: (camera.width, camera.height, 1),
+            threadGroup: (camera.tileSize, camera.tileSize, 1),
+            outputShapes: [[totalPixels * 3], [totalPixels], [totalPixels]],
+            outputDTypes: [.float32, .float32, .int32]
+        )
+        let cache = ForwardCache(
+            means2d: means2d, conics: conics, depths: depths, radii: radii,
+            // No colours in this forward: nothing that reads this cache looks at them.
+            colors: MLXArray.zeros([0, 3]), shDirs: MLXArray.zeros([0, 3]), shDirsLen: MLXArray.zeros([0, 1]),
+            sh0: model.sh0, shNFlat: MLXArray.zeros([0, 0]), shDegree: 0,
+            scales: scales, opacities: opacities,
+            bin: bin, renderAlpha: out[1].reshaped([camera.height, camera.width]), lastIds: out[2],
+            replayCacheId: nil, replayCacheCount: nil, replayRenderColor: nil, replayKMax: 0
+        )
+        return (out[0].reshaped([camera.height, camera.width, 3]), values, cache)
+    }
+}

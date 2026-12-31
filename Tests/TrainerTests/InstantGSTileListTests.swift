@@ -9,40 +9,6 @@ import Metal
 import Testing
 @testable import Trainer
 
-/// A coloured cloud before eight cameras in a row, with images of a horizontal and a vertical colour ramp.
-private func previewScene(points n: Int) -> InstantGSScene {
-    var state: UInt64 = 7
-    func random() -> Float {
-        state = state &* 6364136223846793005 &+ 1442695040888963407
-        return Float(state >> 40) / Float(1 << 24)
-    }
-    var points = [Float](), colors = [Float]()
-    for _ in 0..<n {
-        points += [2 * random() - 1, 1.2 * random() - 0.6, 2 + random()]
-        colors += [random(), random(), random()]
-    }
-    let (w, h) = (960, 720)
-    let views = (0..<8).map { i -> InstantGSScene.View in
-        let x = 0.1 * Double(i) - 0.35
-        var view = InstantGSScene.colmapView(
-            imageName: String(format: "%04d.png", i), imagePath: URL(fileURLWithPath: "\(i).png"), qvec: [1, 0, 0, 0],
-            tvec: [-x, 0, 0], cameraModel: 1, width: w, height: h, params: [900, 900, Double(w) / 2, Double(h) / 2])
-        view.memoryImage = InstantGSMemoryImage(width: w, height: h) {
-            var image = [UInt8](repeating: 0, count: 3 * w * h)
-            for y in 0..<h {
-                for x in 0..<w {
-                    image[y * w + x] = UInt8(255 * x / w)
-                    image[w * h + y * w + x] = UInt8(255 * y / h)
-                    image[2 * w * h + y * w + x] = 128
-                }
-            }
-            return image
-        }
-        return view
-    }
-    return InstantGSScene(views: views, points: points, colors: colors)
-}
-
 @Suite(.serialized)
 struct InstantGSTileListTests {
     /// Splats of every size over four views: some lists longer than a sorted chunk and than two of them, splats walked by

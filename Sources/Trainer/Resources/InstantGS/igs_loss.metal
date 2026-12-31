@@ -8,7 +8,7 @@
 // SIMD group walks a strip of 28 columns (32 lanes with a 2-pixel halo) down pairs of rows, keeping rolling
 // 3-row sums of the moments and of the SSIM derivatives.
 
-// App variant (not upstream): Splatelier's per-view photometric gains. The view's gain multiplies
+// App variant (not upstream; InstantGSViewGains): Splatelier's per-view photometric gains. The view's gain multiplies
 // the render before it meets the image, and dL/dpixel is scaled by the gain on its way back to the render. Undefined
 // (upstream's loss): no gains.
 constant bool kViewGainsValue [[function_constant(7)]];

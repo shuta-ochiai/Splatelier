@@ -656,3 +656,117 @@ func surfaceDepthCooperativeMatchesPerThread(iterations: Int) throws {
         #expect(p.indices.allSatisfy { abs(p[$0] - q[$0]) < gradientTolerance * scale }, "iterations \(iterations)")
     }
 }
+
+/// gof_depth_native.slang's kernels (the training regularization's native path) against gof_depth.slang's on a
+/// scene whose tile lists hold hundreds of Gaussians: the cooperative search gives the same depth and slope bit
+/// for bit, and each backward the same sums up to the order of its atomic adds (as two runs of the reference).
+@Test
+func nativeSurfaceDepthKernelsMatchGofDepth() throws {
+    var seed: UInt64 = 2026
+    func next() -> Float {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        return Float((seed >> 40) & 0xFFFFFF) / Float(1 << 24)
+    }
+    let count = 6000
+    var means: [Float] = [], quats: [Float] = [], logScales: [Float] = [], logits: [Float] = []
+    for _ in 0..<count {
+        means += [(next() - 0.5) * 1.6, (next() - 0.5) * 1.6, 1.2 + 1.6 * next()]
+        quats += [next() - 0.5, next() - 0.5, next() - 0.5, next() - 0.5]
+        logScales += [log(0.01 + 0.07 * next()), log(0.01 + 0.07 * next()), log(0.01 + 0.07 * next())]
+        logits.append(logit(0.03 + 0.9 * next() * next()))
+    }
+    let model = GaussianModel(
+        means: MLXArray(means, [count, 3]), quats: MLXArray(quats, [count, 4]),
+        logScales: MLXArray(logScales, [count, 3]), logitOpacities: MLXArray(logits, [count]),
+        sh0: MLXArray.zeros([count, 3]), shN: MLXArray.zeros([count, GaussianModel.shRestBands, 3]))
+    let w = 96, h = 72
+    let camera = Camera(
+        viewmat: MLXArray([Float(1), 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], [16]),
+        intrinsics: MLXArray([Float(90), 90, 48, 36], [4]),
+        width: w, height: h, tileSize: 8, background: MLXArray.zeros([3]))
+    let renderer = try GaussianRenderer()
+    let (_, _, cache) = renderer.forward(model: model, camera: camera, shDegree: 0)
+    let offsets = cache.bin.tileOffsets.asArray(Int32.self)
+    #expect(zip(offsets.dropFirst(), offsets).map { $0 - $1 }.max() ?? 0 > 64, "tile lists of several chunks")
+
+    let dev = InstantGSDevice.shared, kernels = SlangMetalKernels.shared
+    for stride in [1, 3] {
+        let iterations = 9
+        let reference = GaussianSurfaceDepth.render(model: model, camera: camera, cache: cache, parameters: .init(
+            bisectionIterations: iterations, stride: stride, training: true))!
+        let (ws, hs) = (w / stride, h / stride)
+        let samples = ws * hs
+        let depth = reference.depth.reshaped([samples]).asArray(Float.self)
+        let slope = reference.slope.asArray(Float.self)
+        #expect(depth.filter { $0 > 0 }.count > samples / 2)
+        let weights = depth.indices.map { depth[$0] > 0 ? Float(1 + $0 % 3) : 0 }
+        let shared: [MTLBuffer] = [
+            dev.buffer(reference.frames.asArray(Float.self)), dev.buffer(reference.extents.asArray(Float.self)),
+            dev.buffer(cache.depths.asArray(Float.self)), dev.buffer(cache.opacities.asArray(Float.self)),
+            dev.buffer(cache.means2d.reshaped([count * 2]).asArray(Float.self)),
+            dev.buffer(cache.conics.reshaped([count * 3]).asArray(Float.self)),
+            dev.buffer(cache.bin.flattenIds.asArray(Int32.self)), dev.buffer(offsets),
+            dev.buffer([Int32(w), Int32(h), Int32(camera.tileSize), Int32(cache.bin.numTilesX), Int32(iterations),
+                        Int32(stride)]),
+            dev.buffer(camera.viewmat.asArray(Float.self) + camera.intrinsics.asArray(Float.self)),
+            dev.buffer(reference.depthParams.asArray(Float.self))]
+        let list = dev.buffer(UInt32.self, count: samples * 18)
+        /// Runs `kernel` with gof_depth.slang's buffers from index 7 (gof_depth_native.slang's: from 8, its list
+        /// at 0) and `extra` behind them.
+        func run(_ kernel: String, native: Bool, grid: (Int, Int), group: (Int, Int), extra: [MTLBuffer]) throws {
+            let commands = dev.queue.makeCommandBuffer()!
+            let e = commands.makeComputeCommandEncoder()!
+            if native { e.setBuffer(list, offset: 0, index: 0) }
+            for (i, b) in (shared + extra).enumerated() { e.setBuffer(b, offset: 0, index: (native ? 8 : 7) + i) }
+            e.setComputePipelineState(try kernels.pipeline(kernel))
+            e.dispatchThreads(MTLSize(width: grid.0, height: grid.1, depth: 1),
+                              threadsPerThreadgroup: MTLSize(width: group.0, height: group.1, depth: 1))
+            e.endEncoding()
+            commands.commit()
+            commands.waitUntilCompleted()
+            #expect(commands.error == nil)
+        }
+        func floats(_ b: MTLBuffer, _ n: Int) -> [Float] {
+            Array(UnsafeBufferPointer(start: b.contents().assumingMemoryBound(to: Float.self), count: n))
+        }
+        func relative(_ a: [Float], _ b: [Float]) -> Double {
+            var difference = 0.0, norm = 0.0
+            for i in a.indices {
+                difference += Double(a[i] - b[i]) * Double(a[i] - b[i])
+                norm += Double(b[i]) * Double(b[i])
+            }
+            return (difference / Swift.max(norm, 1e-300)).squareRoot()
+        }
+        /// The backward's sums (frames, opacity) from the reference's depth and slope.
+        func backward(_ kernel: String, native: Bool, grid: (Int, Int), group: (Int, Int)) throws -> ([Float], [Float]) {
+            let vFrames = dev.buffer(Float.self, count: count * 12), vOpacity = dev.buffer(Float.self, count: count)
+            memset(vFrames.contents(), 0, count * 48)
+            memset(vOpacity.contents(), 0, count * 4)
+            try run(kernel, native: native, grid: grid, group: group, extra: [
+                dev.buffer(Float.self, count: samples), dev.buffer(Float.self, count: samples),
+                dev.buffer(depth), dev.buffer(slope), dev.buffer(weights), vFrames, vOpacity])
+            return (floats(vFrames, count * 12), floats(vOpacity, count))
+        }
+        if stride > 1 {
+            let nativeDepth = dev.buffer(Float.self, count: samples), nativeSlope = dev.buffer(Float.self, count: samples)
+            try run("gof_depth_coop_listed", native: true, grid: (ws * 32, hs), group: (32, 1),
+                    extra: [nativeDepth, nativeSlope])
+            let d = floats(nativeDepth, samples), s = floats(nativeSlope, samples)
+            #expect(d.indices.allSatisfy { d[$0].bitPattern == depth[$0].bitPattern }, "stride \(stride): depth")
+            #expect(s.indices.allSatisfy { s[$0].bitPattern == slope[$0].bitPattern }, "stride \(stride): slope")
+            let a = try backward("gof_depth_bwd_coop", native: false, grid: (ws * 32, hs), group: (32, 4))
+            let b = try backward("gof_depth_bwd_coop", native: false, grid: (ws * 32, hs), group: (32, 4))
+            let c = try backward("gof_depth_bwd_coop_listed", native: true, grid: (ws * 32, hs), group: (32, 1))
+            #expect(a.0.contains { $0 != 0 })
+            #expect(relative(c.0, a.0) <= Swift.max(1e-5, 4 * relative(b.0, a.0)), "stride \(stride): frames")
+            #expect(relative(c.1, a.1) <= Swift.max(1e-5, 4 * relative(b.1, a.1)), "stride \(stride): opacity")
+        } else {
+            let a = try backward("gof_depth_bwd", native: false, grid: (ws, hs), group: (16, 16))
+            let b = try backward("gof_depth_bwd", native: false, grid: (ws, hs), group: (16, 16))
+            let c = try backward("gof_depth_bwd_tile", native: true, grid: (ws, hs), group: (8, 4))
+            #expect(a.0.contains { $0 != 0 })
+            #expect(relative(c.0, a.0) <= Swift.max(1e-5, 4 * relative(b.0, a.0)), "stride 1: frames")
+            #expect(relative(c.1, a.1) <= Swift.max(1e-5, 4 * relative(b.1, a.1)), "stride 1: opacity")
+        }
+    }
+}

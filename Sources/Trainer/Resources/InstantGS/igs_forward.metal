@@ -10,7 +10,7 @@
 
 // ---- projection.cuh -------------------------------------------------------------------------------
 
-// The near plane: upstream's 0.2, or the app variant's when function constant 5 is set.
+// The near plane: upstream's 0.2, or the app variant's (InstantGSVariant.nearPlane) when function constant 5 is set.
 constant float kNearPlaneValue [[function_constant(5)]];
 constant float kNearPlane = is_function_constant_defined(kNearPlaneValue) ? kNearPlaneValue : 0.2f;
 constant constexpr float kFilterVariance = 0.1f;
