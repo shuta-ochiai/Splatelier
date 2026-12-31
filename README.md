@@ -263,7 +263,7 @@ Tests/                     unit and GPU tests
 Splatelier is built on [mlx-swift](https://github.com/ml-explore/mlx-swift) (MIT) and
 [Slang](https://github.com/shader-slang/slang), and its viewer is a modified copy of
 [MetalSplatter](https://github.com/scier/MetalSplatter) (MIT, see
-[VENDORED.md](Vendor/MetalSplatter/VENDORED.md)).
+[VENDORED.md](Vendor/MetalSplatter/VENDORED.md)). Our changes to it are under the AGPL-3.0 like the rest of the app.
 
 The app's trainer is a port of [InstantGS](https://github.com/jonggul2/InstantGS) by Jongyoon Kim and
 Jungdam Won (Apache-2.0, [license text](App/Splatelier/Licenses/InstantGS.txt)) from its Python, C++ and
