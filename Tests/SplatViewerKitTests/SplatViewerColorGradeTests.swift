@@ -12,10 +12,7 @@ import simd
 
 private func point(sRGB: SIMD3<Float>, opacity: Float = 0.5, extraBands: [SIMD3<Float>] = []) -> SplatPoint {
     let dc = (sRGB - 0.5) * SplatPoint.Color.INV_SH_C0
-    return SplatPoint(
-        position: .zero, color: .sphericalHarmonicFloat([dc] + extraBands),
-        opacity: .linearFloat(opacity), scale: .linearFloat(SIMD3(repeating: 0.01)),
-        rotation: simd_quatf(ix: 0, iy: 0, iz: 0, r: 1))
+    return splat(color: .sphericalHarmonicFloat([dc] + extraBands), opacity: opacity)
 }
 
 private func srgb(_ point: SplatPoint) -> SIMD3<Float> { point.color.asSRGBFloat }
