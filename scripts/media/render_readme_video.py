@@ -1,0 +1,531 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""The video at the top of the README, from a capture, its trained splats and its mesh.
+
+  launch  : the end of the launch animation (render_launch.py)
+  capture : the capture screen in a phone frame, filling in with splats (the CLI's live-mvs-replay)
+  splats  : the trained splats, the camera swinging along the scene (the CLI's render-path)
+  mesh    : back along the same path, the mesh in its colors, then in gray (render-path)
+  end     : logo, tagline and address
+
+usage: python3 render_readme_video.py --cli CLI --capture C.valset --model M.ply --mesh M.obj --out V.mp4
+       [--config C.json] [--cameras M.cams.json] [--work DIR] [--only SCENE] [--draft]
+Run it through build_readme_video.sh, which checks what it needs.
+"""
+import argparse, json, math, os, re, shutil, subprocess, sys, tempfile
+from functools import lru_cache
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCENES = ["launch", "capture", "splats", "mesh", "end"]
+W, H = 1280, 800                         # the layout; --draft draws it at half the size
+BG = (22, 27, 70)                        # launch-screen colour #161B46
+DARK = (22, 22, 46)                      # behind the mesh, and the caption pills
+BEZEL = (8, 11, 24); LAV = (198, 187, 255); WHITE = (255, 255, 255); URL = (169, 171, 229)
+RED = (235, 67, 57); LABEL = (90, 92, 96); BLACK = (8, 9, 12)
+MATERIAL = (244, 0.52)                   # iOS's blurred panels: this gray at this opacity over the blur
+# The capture screen's text is the system's, as are the captions (macOS has both files).
+HELVETICA = "/System/Library/Fonts/Helvetica.ttc"
+MONO = "/System/Library/Fonts/SFNSMono.ttf"
+
+
+def fail(message):
+    sys.exit(f"render_readme_video: {message}")
+
+
+def smooth(x):
+    x = min(1.0, max(0.0, x))
+    return x * x * (3 - 2 * x)
+
+
+# ---- configuration -------------------------------------------------------
+def merged(base, over, where=""):
+    """`over` laid over `base`; a name `base` does not have is a mistake."""
+    out = dict(base)
+    for k, v in over.items():
+        if k not in base:
+            fail(f"unknown setting {where}{k} in the config (known: {', '.join(base)})")
+        out[k] = merged(base[k], v, f"{where}{k}.") if isinstance(base[k], dict) else v
+    return out
+
+
+def load_config(path):
+    with open(os.path.join(HERE, "readme_video.json")) as f:
+        config = json.load(f)
+    if path:
+        try:
+            with open(path) as f:
+                config = merged(config, json.load(f))
+        except (OSError, ValueError) as e:
+            fail(f"cannot read the config {path}: {e}")
+    return config
+
+
+# ---- cameras -------------------------------------------------------------
+def training_cameras(capture, model, cameras):
+    """Training cameras in time order: the model's cams.json, or else the poses in the capture."""
+    for path in [cameras] if cameras else [os.path.splitext(p)[0] + ".cams.json" for p in (model, capture)]:
+        if os.path.exists(path):
+            with open(path) as f:
+                entries = json.load(f)
+            break
+        if cameras:
+            fail(f"no such file: {path}")
+    else:
+        with open(os.path.join(capture, "manifest.json")) as f:
+            entries = json.load(f)["frames"]
+    entries.sort(key=lambda e: e["timestamp"])
+    m = np.array([e["viewmat"] for e in entries], float).reshape(-1, 4, 4)
+    eyes = -np.einsum("nji,nj->ni", m[:, :3, :3], m[:, :3, 3])
+    return eyes, m[:, 2, :3]
+
+
+def mesh_vertices(path):
+    with open(path) as f:
+        rows = [line.split(None, 4)[1:4] for line in f if line.startswith("v ")]
+    if not rows:
+        fail(f"no vertices in {path}")
+    return np.array(rows, float)
+
+
+def surface_depths(eyes, forwards, vertices):
+    """Distance to the mesh along each camera's axis: the nearest vertices within 2 degrees of it (nan: none)."""
+    v = vertices[:: max(1, len(vertices) // 60000)]
+    out = np.full(len(eyes), np.nan)
+    for i, (eye, forward) in enumerate(zip(eyes, forwards)):
+        d = v - eye
+        z = d @ forward
+        near = (z > 0.05) & (np.linalg.norm(d - z[:, None] * forward, axis=1) < z * math.tan(math.radians(2)))
+        if near.sum() >= 3:
+            out[i] = np.percentile(z[near], 10)
+    return out
+
+
+def derived_keys(eyes, forwards, depths):
+    """Two training cameras to swing between: level, well back from what the capture looked at, both facing
+    it, a good step apart, and with other training cameras near the way from one to the other."""
+    ok = np.isfinite(depths)
+    if ok.sum() < 2:
+        fail("the mesh is not where the cameras look: is it of this capture? (or set swing.keys in the config)")
+    points = eyes + forwards * np.nan_to_num(depths)[:, None]
+    centre = np.median(points[ok], axis=0)
+    reach = np.median(np.linalg.norm(points[ok] - centre, axis=1))
+    usual = np.median(depths[ok])
+    level = np.abs(np.degrees(np.arcsin(np.clip(forwards[:, 1], -1, 1)))) < 35
+    good = np.where(ok & level & (np.linalg.norm(points - centre, axis=1) < 3 * reach + 1e-6))[0]
+    if len(good) < 2:
+        good = np.where(ok)[0]
+    good = good[:: max(1, len(good) // 150)]
+    yaw = np.arctan2(forwards[:, 0], -forwards[:, 2])
+    best = None
+    for a, i in enumerate(good):
+        for j in good[a + 1:]:
+            step = np.linalg.norm(eyes[i] - eyes[j]) / usual
+            turn = abs(math.degrees((yaw[i] - yaw[j] + math.pi) % (2 * math.pi) - math.pi))
+            middle = swing_camera([key_of(eyes[i], points[i]), key_of(eyes[j], points[j])], 0.5)[0]
+            stray = np.linalg.norm(eyes - middle, axis=1).min() / usual
+            score = (min(step, 1.5) + 0.8 * min(depths[i] / usual, 1.6) + 0.8 * min(depths[j] / usual, 1.6)
+                     - 0.02 * max(0, turn - 60) - 2 * stray - abs(eyes[i][1] - eyes[j][1]) / usual)
+            if best is None or score > best[0]:
+                best = (score, i, j)
+    _, i, j = best
+    print(f"swing: from training camera {i} to {j} of {len(eyes)}")
+    return [key_of(eyes[i], points[i]), key_of(eyes[j], points[j])]
+
+
+def key_of(eye, target):
+    """Target, heading, pitch and distance: what the swing interpolates, so that it goes around its target."""
+    d = np.asarray(target, float) - np.asarray(eye, float)
+    r = np.linalg.norm(d)
+    if r < 1e-6:
+        fail("a swing key whose eye and target are the same point")
+    return np.array([*target, math.atan2(d[0], -d[2]), math.asin(d[1] / r), r])
+
+
+def swing_keys(config, capture, model, mesh, cameras):
+    keys = config["swing"]["keys"]
+    if len(keys) == 1:
+        fail("swing.keys needs two cameras or more (or none, to derive them)")
+    if keys and all("eye" in k and "target" in k for k in keys):
+        return [key_of(k["eye"], k["target"]) for k in keys]
+    eyes, forwards = training_cameras(capture, model, cameras)
+    depths = surface_depths(eyes, forwards, mesh_vertices(mesh))
+    if not keys:
+        return derived_keys(eyes, forwards, depths)
+    out, usual = [], np.nanmedian(depths)
+    for k in keys:
+        if "eye" in k and "target" in k:
+            out.append(key_of(k["eye"], k["target"]))
+        elif isinstance(k.get("camera"), int) and 0 <= k["camera"] < len(eyes):
+            i = k["camera"]
+            depth = depths[i] if np.isfinite(depths[i]) else usual
+            out.append(key_of(eyes[i], eyes[i] + forwards[i] * depth))
+        else:
+            fail(f'a swing key is {{"eye": [x, y, z], "target": [x, y, z]}} or {{"camera": 0...{len(eyes) - 1}}}, not {k}')
+    return out
+
+
+def swing_camera(keys, u):
+    """Eye and target at u (0...1) of the way: a Catmull-Rom spline through the keys."""
+    keys = np.array(keys)
+    keys[:, 3] = np.unwrap(keys[:, 3])
+    n = len(keys) - 1
+    i = min(int(u * n), n - 1)
+    t = u * n - i
+    p = keys[i], keys[i + 1]
+    m = [(keys[min(k + 1, n)] - keys[max(k - 1, 0)]) / (min(k + 1, n) - max(k - 1, 0)) for k in (i, i + 1)]
+    k = ((2 * t**3 - 3 * t**2 + 1) * p[0] + (t**3 - 2 * t**2 + t) * m[0]
+         + (3 * t**2 - 2 * t**3) * p[1] + (t**3 - t**2) * m[1])
+    direction = np.array([math.sin(k[3]) * math.cos(k[4]), math.sin(k[4]), -math.cos(k[3]) * math.cos(k[4])])
+    return k[:3] - direction * k[5], k[:3]
+
+
+def camera_entry(eye, target, fov, w, h):
+    """An entry of a cams.json: level, row-major OpenCV world-to-camera."""
+    f = (target - eye) / np.linalg.norm(target - eye)
+    right = np.cross(f, (0, 1, 0)); right /= np.linalg.norm(right)
+    r = np.stack([right, np.cross(f, right), f])
+    m = np.eye(4); m[:3, :3] = r; m[:3, 3] = -r @ eye
+    focal = w / 2 / math.tan(math.radians(fov) / 2)
+    return dict(viewmat=m.ravel().tolist(), intrinsics=[focal, focal, w / 2, h / 2], width=w, height=h)
+
+
+# ---- pictures from the other tools ----------------------------------------
+class Sources:
+    """Renders what the scenes are put together from, into the work folder."""
+
+    def __init__(self, args, config, k, fps):
+        self.args, self.config, self.k, self.fps = args, config, k, fps
+        self.work = args.work
+
+    def folder(self, name):
+        return os.path.join(self.work, name)
+
+    def fresh(self, name):
+        shutil.rmtree(self.folder(name), ignore_errors=True)
+        os.makedirs(self.folder(name))
+        return self.folder(name)
+
+    def run(self, command, log, **env):
+        path = os.path.join(self.work, log)
+        with open(path, "w") as f:
+            code = subprocess.run(command, stdout=f, stderr=subprocess.STDOUT, env={**os.environ, **env}).returncode
+        with open(path) as f:
+            text = f.read()
+        if code != 0:
+            fail(f"{' '.join(command[:2])} failed:\n" + "\n".join(text.splitlines()[-15:]))
+        return text
+
+    def launch(self):
+        out = self.fresh("launch")
+        w = int(640 * self.k)
+        self.run([sys.executable, os.path.join(HERE, "render_launch.py"), out, "--w", str(w),
+                  "--h", str(round(w * 16 / 9)), "--fps", str(self.fps)], "launch.log")
+
+    def capture(self):
+        """The replayed stretch alone, so that the view starts empty: a capture folder with only its frames."""
+        c, out = self.config["capture"], self.fresh("capture")
+        with open(os.path.join(self.args.capture, "manifest.json")) as f:
+            manifest = json.load(f)
+        frames = manifest["frames"][c["first"]:c["first"] + c["keyframes"]]
+        if len(frames) < 2:
+            fail(f"the capture has {len(manifest['frames'])} frames: capture.first and capture.keyframes leave none")
+        manifest["frames"] = frames
+        stretch = os.path.join(out, "stretch.valset")
+        os.makedirs(stretch)
+        for name in os.listdir(self.args.capture):
+            if name != "manifest.json":
+                os.symlink(os.path.join(self.args.capture, name), os.path.join(stretch, name))
+        with open(os.path.join(stretch, "manifest.json"), "w") as f:
+            json.dump(manifest, f)
+        longest = max(frames[0]["width"], frames[0]["height"])
+        text = self.run([self.args.cli, "live-mvs-replay", stretch, out], "capture.log", REPLAY_MODES="surfel",
+                        SURFEL_VIDEO="1", SURFEL_SHOTS="1", SURFEL_RENDER=str(longest if self.k == 1 else longest // 2))
+        splats = {int(a): int(b) for a, b in re.findall(r"\[surfel\] frame (\d+)/\d+: (\d+) surfels", text)}
+        seconds = [f["timestamp"] - frames[0]["timestamp"] for f in frames]
+        # Quarter turns clockwise that stand the pictures up: where the world's up points in the first.
+        x, y = frames[0]["viewmat"][1], frames[0]["viewmat"][5]
+        turns = (1 if x < 0 else 3) if abs(x) > abs(y) else (0 if y < 0 else 2)
+        info = dict(turns=turns, keyframes=[dict(seconds=s, splats=splats.get(i + 1, 0)) for i, s in enumerate(seconds)])
+        with open(os.path.join(out, "info.json"), "w") as f:
+            json.dump(info, f)
+
+    def path(self, counts, layers):
+        """The splats on the way out, or the mesh on the way back."""
+        a, w, h = self.args, int(W * self.k), int(H * self.k)
+        keys = swing_keys(self.config, a.capture, a.model, a.mesh, a.cameras)
+        fov = self.config["swing"]["horizontal_fov"]
+        for layer in layers:
+            self.fresh(os.path.join("path", layer))
+        back = "splats" not in layers
+        n = counts["mesh" if back else "splats"]
+        us = [smooth(i / n) for i in range(n + 1 if back else n)]
+        cameras = [camera_entry(*swing_camera(keys, 1 - u if back else u), fov, w, h) for u in us]
+        name = "mesh" if back else "splats"
+        with open(os.path.join(self.work, f"{name}_path.json"), "w") as f:
+            json.dump(cameras, f)
+        files = dict(splats=a.model, mesh=a.mesh, shaded=a.mesh)
+        self.run([a.cli, "render-path", os.path.join(self.work, f"{name}_path.json"), self.folder("path")]
+                 + [f"{layer}={files[layer]}" for layer in layers], f"{name}.log",
+                 PATH_BACKGROUND="%02x%02x%02x" % DARK)
+
+    def make(self, scene, counts):
+        if scene in ("launch", "end"): self.launch()
+        elif scene == "capture": self.capture()
+        elif scene == "splats": self.path(counts, ["splats"])
+        else: self.path(counts, ["mesh", "shaded"])
+
+
+# ---- drawing ---------------------------------------------------------------
+class Composer:
+    def __init__(self, work, config, k, fps):
+        self.work, self.config, self.k, self.fps = work, config, k, fps
+        self.text = config["captions"]
+        s = config["seconds"]
+        self.n = {name: max(1, round(v * fps)) for name, v in s.items()}
+        self.launch_frames = self.pictures("launch")
+        info = os.path.join(work, "capture", "info.json")
+        self.info = json.load(open(info)) if os.path.exists(info) else None
+        keyframes = len(self.info["keyframes"]) if self.info else 1
+        self.n["capture"] = self.n["capture_hold"] + self.n["keyframe"] * (keyframes - 1)
+        self.length = {scene: self.n[scene] for scene in SCENES}
+
+    def pictures(self, name):
+        folder = os.path.join(self.work, name)
+        return sorted(os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".png")) \
+            if os.path.isdir(folder) else []
+
+    def has(self, scene):
+        return bool({"launch": self.launch_frames, "end": self.launch_frames, "capture": self.info,
+                     "splats": len(self.pictures("path/splats")) == self.n["splats"],
+                     "mesh": len(self.pictures("path/shaded")) == self.n["mesh"] + 1}[scene])
+
+    @lru_cache(None)
+    def font(self, size, index=0, path=HELVETICA):
+        return ImageFont.truetype(path, size * self.k, index=index)
+
+    def px(self, *v):
+        return [x * self.k for x in v]
+
+    def blank(self, colour=BG):
+        return Image.new("RGB", (int(W * self.k), int(H * self.k)), colour)
+
+    def mask(self, box, radius, size):
+        """An antialiased rounded rectangle."""
+        q = 4
+        x0, y0, x1, y1 = self.px(*box)
+        bx, by = math.floor(x0), math.floor(y0)
+        w, h = math.ceil(x1) - bx, math.ceil(y1) - by
+        m = Image.new("L", (w * q, h * q), 0)
+        ImageDraw.Draw(m).rounded_rectangle(
+            [(x0 - bx) * q, (y0 - by) * q, (x1 - bx) * q - 1, (y1 - by) * q - 1], radius * self.k * q, fill=255)
+        full = Image.new("L", size, 0)
+        full.paste(m.resize((w, h), Image.LANCZOS), (bx, by))
+        return full
+
+    def rounded(self, im, box, radius, colour):
+        im.paste(colour, (0, 0), self.cached_mask(box, radius, im.size))
+
+    @lru_cache(None)
+    def cached_mask(self, box, radius, size):
+        return self.mask(box, radius, size)
+
+    def words(self, im, x, y, text, font, colour, anchor="ls"):
+        ImageDraw.Draw(im).text(self.px(x, y), text, font=font, fill=colour, anchor=anchor)
+
+    def pill(self, im, text):
+        font = self.font(22)
+        self.rounded(im, (24, 736, 56 + font.getlength(text) / self.k, 777), 20.5, DARK)
+        self.words(im, 40, 763, text, font, WHITE)
+
+    # scenes: the picture at frame i of the scene (past its end: held)
+    def launch(self, i):
+        im = self.blank()
+        shown = self.launch_frames[-(self.n["launch"] + 1):]
+        logo = Image.open(shown[min(i, len(shown) - 1)]).convert("RGB")
+        im.paste(logo, (round(W / 2 * self.k) - logo.width // 2, round(-123 * self.k)))
+        return im
+
+    def end(self, i):
+        im = self.blank()
+        logo = Image.open(self.launch_frames[-1]).convert("RGB")
+        w = round(558 * self.k)
+        logo = logo.resize((w, round(w * logo.height / logo.width)), Image.LANCZOS)
+        im.paste(logo, (round(W / 2 * self.k) - w // 2, round(-220 * self.k)))
+        a = min(1.0, max(0.0, (i - self.n["tagline_after"]) / self.n["tagline_fade"]))
+        if a > 0:
+            over = im.copy()
+            self.words(over, W / 2, 650, self.text["tagline"], self.font(26), (241, 245, 255), "ms")
+            self.words(over, W / 2, 707, self.text["address"], self.font(20, 0, MONO), URL, "ms")
+            im = Image.blend(im, over, a)
+        return im
+
+    def capture(self, i):
+        k = 0 if i < self.n["capture_hold"] else 1 + (i - self.n["capture_hold"]) // self.n["keyframe"]
+        return self.capture_screen(min(k, len(self.info["keyframes"]) - 1))
+
+    @lru_cache(2)
+    def capture_screen(self, k):
+        im = self.blank()
+        self.rounded(im, (610, 30, 1170, 770), 52, BEZEL)
+        # The replay's row is camera image | the capture screen's view | a fixed viewpoint.
+        row = Image.open(os.path.join(self.work, "capture", "frames", f"{k:04d}.png")).convert("RGB")
+        w = row.width // 3
+        view = row.crop((w, 0, 2 * w, row.height)).rotate(-90 * self.info["turns"], expand=True)
+        box = self.px(620, 40, 1160, 760)
+        size = (round(box[2] - box[0]), round(box[3] - box[1]))
+        fill = max(size[0] / view.width, size[1] / view.height)
+        cw, ch = size[0] / fill, size[1] / fill
+        x, y = (view.width - cw) / 2, (view.height - ch) / 2
+        screen = im.copy()
+        screen.paste(view.resize(size, Image.LANCZOS, box=(x, y, x + cw, y + ch)), (round(box[0]), round(box[1])))
+        gray, opacity = MATERIAL
+        glass = Image.blend(screen.filter(ImageFilter.GaussianBlur(12 * self.k)), self.blank((gray,) * 3), opacity)
+        key, limit = self.info["keyframes"][k], self.config["capture"]["frame_limit"]
+        seconds = int(key["seconds"])
+        columns = [("Tracking", "normal"), ("Frames", f"{k + 1}/{limit}"),
+                   ("Time", f"{seconds // 60}:{seconds % 60:02d}"), ("Splats", str(key["splats"]))]
+        label, value = self.font(18.6), self.font(20.2, 1)
+        widths = [max(label.getlength(a), value.getlength(b)) / self.k for a, b in columns]
+        total = sum(widths) + 22 * (len(columns) - 1)
+        x = 890 - total / 2
+        screen.paste(glass, (0, 0), self.mask((x - 20, 57, x + total + 20, 126), 32, im.size))
+        for (a, b), w in zip(columns, widths):
+            self.words(screen, x + w / 2, 83, a, label, LABEL, "ms")
+            self.words(screen, x + w / 2, 105, b, value, BLACK, "ms")
+            x += w + 22
+        screen.paste(glass, (0, 0), self.cached_mask((641, 623, 1139, 739), 26, im.size))
+        self.rounded(screen, (661, 643, 1120, 720), 18, RED)
+        self.rounded(screen, (839, 667, 869, 697), 15, WHITE)
+        self.rounded(screen, (848, 676, 860, 688), 1.5, RED)
+        self.words(screen, 877, 692, "Stop", self.font(28.4, 1), WHITE)
+        im.paste(screen, (0, 0), self.cached_mask((620, 40, 1160, 760), 42, im.size))
+        return im
+
+    def splats(self, i):
+        shown = self.pictures("path/splats")
+        return Image.open(shown[min(i, len(shown) - 1)]).convert("RGB")
+
+    def mesh(self, i):
+        def picture(layer):
+            return Image.open(os.path.join(self.work, "path", layer, f"{min(i, self.n['mesh']):04d}.png")).convert("RGB")
+        a = (i - self.n["gray_after"]) / self.n["gray_fade"]
+        return picture("mesh") if a <= 0 else picture("shaded") if a >= 1 else Image.blend(picture("mesh"), picture("shaded"), a)
+
+    def caption(self, im, scene, i):
+        """Captions stay out of the fades: each stands at full strength until the next takes its place."""
+        if scene == "capture":
+            self.words(im, 130, 360, self.text["capture_title"], self.font(29.6, 1), LAV)
+            for n, line in enumerate(self.text["capture_text"].split("\n")):
+                self.words(im, 130, 409 + 42 * n, line, self.font(29.6), WHITE)
+        elif scene == "splats":
+            self.pill(im, self.text["splats"])
+        elif scene == "mesh":
+            self.pill(im, self.text["mesh" if i <= self.n["gray_after"] else "gray"])
+
+    def frames(self, scenes):
+        """The frames of the scenes one after the other; the first ones of a scene fade in over the held last
+        picture of the one before (the mesh takes over from the splats at once)."""
+        fades = dict(capture=self.n["capture_fade"], splats=self.n["splats_fade"], end=self.n["end_fade"])
+        before = None
+        for scene in scenes:
+            draw = getattr(self, scene)
+            for i in range(self.length[scene]):
+                im = draw(i)
+                fade = fades.get(scene, 0) if before else 0
+                named = scene, i
+                if i < fade:
+                    held = self.length[before] + i
+                    im = Image.blend(getattr(self, before)(held), im, i / fade)
+                    named = (before, held) if i < fade / 2 else named
+                im = im.copy()           # some pictures are kept for the next frame
+                self.caption(im, *named)
+                yield im
+            before = scene
+
+
+# ---- encoding --------------------------------------------------------------
+def encode(frames, size, fps, work, out, limit):
+    """H.264, no audio, BT.709; compressed harder until the file is under `limit` megabytes."""
+    master = os.path.join(work, "master.mkv")
+    pipe = subprocess.Popen(
+        ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}",
+         "-framerate", str(fps), "-i", "-", "-vf",
+         "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p",
+         "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", master], stdin=subprocess.PIPE)
+    count = 0
+    try:
+        for im in frames:
+            pipe.stdin.write(im.tobytes()); count += 1
+        pipe.stdin.close()
+    except BrokenPipeError:
+        pass
+    if pipe.wait() != 0:
+        fail("ffmpeg could not write the frames")
+    for crf in range(20, 36, 2):
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-i", master, "-an", "-c:v", "libx264", "-preset", "slow", "-crf", str(crf),
+             "-vf", "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709,format=yuv420p",
+             "-movflags", "+faststart", out], check=True)
+        megabytes = os.path.getsize(out) / 1e6
+        if megabytes <= limit:
+            break
+    else:
+        fail(f"{out} is still {megabytes:.1f} MB, more than max_megabytes")
+    print(f"wrote {out}: {count / fps:.1f} s, {size[0]}x{size[1]}, {megabytes:.1f} MB (crf {crf})")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="build_readme_video.sh")
+    ap.add_argument("--cli", required=True, help=argparse.SUPPRESS)
+    ap.add_argument("--capture", required=True, help="the capture (.valset folder)")
+    ap.add_argument("--model", required=True, help="its trained splats (.ply)")
+    ap.add_argument("--mesh", required=True, help="its mesh (.obj)")
+    ap.add_argument("--out", required=True, help="the video to write (.mp4)")
+    ap.add_argument("--config", help="settings that differ from readme_video.json")
+    ap.add_argument("--cameras", help="training cameras (default: <model>.cams.json, <capture>.cams.json, the capture's poses)")
+    ap.add_argument("--only", choices=SCENES, help="render this scene only: a video of it alone, or with the --work "
+                                                   "folder of an earlier run the whole video again")
+    ap.add_argument("--work", help="keep the rendered pictures in this folder (default: a temporary one)")
+    ap.add_argument("--draft", action="store_true", help="half the size and a third of the frames")
+    args = ap.parse_args()
+    for name, kind in (("capture", os.path.isdir), ("model", os.path.isfile), ("mesh", os.path.isfile)):
+        path = os.path.abspath(os.path.expanduser(getattr(args, name)))
+        if not kind(path):
+            fail(f"--{name}: no such {'folder' if kind is os.path.isdir else 'file'}: {path}")
+        setattr(args, name, path)
+    if not os.path.isfile(os.path.join(args.capture, "manifest.json")):
+        fail(f"--capture: {args.capture} has no manifest.json (unzip the .valset.zip first)")
+    if not args.mesh.lower().endswith(".obj"):
+        fail("--mesh: an OBJ, as the app exports it")
+    for path in (HELVETICA, MONO):
+        if not os.path.exists(path):
+            fail(f"missing font {path} (it comes with macOS)")
+    out = os.path.abspath(args.out)
+    if not os.path.isdir(os.path.dirname(out)):
+        fail(f"--out: no such folder: {os.path.dirname(out)}")
+    config = load_config(args.config)
+    k, fps = (0.5, 10) if args.draft else (1, 30)
+    temporary = None if args.work else tempfile.mkdtemp(prefix="readme_video_")
+    args.work = os.path.abspath(args.work) if args.work else temporary
+    os.makedirs(args.work, exist_ok=True)
+    try:
+        sources = Sources(args, config, k, fps)
+        counts = Composer(args.work, config, k, fps).n
+        for scene in [args.only] if args.only else ["launch", "capture", "splats", "mesh"]:
+            print(f"rendering: {scene}", flush=True)
+            sources.make(scene, counts)
+        composer = Composer(args.work, config, k, fps)
+        whole = all(composer.has(s) for s in SCENES)
+        if not whole and not args.only:
+            fail(f"pictures are missing: see the logs with --work <folder> ({args.work})")
+        frames = composer.frames(SCENES if whole else [args.only])
+        encode(frames, (int(W * k), int(H * k)), fps, args.work, out, config["max_megabytes"])
+    finally:
+        if temporary:
+            shutil.rmtree(temporary, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
