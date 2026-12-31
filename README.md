@@ -35,8 +35,8 @@ written in Swift on [MLX-Swift](https://github.com/ml-explore/mlx-swift) with ke
 
 - **Guided capture**: ARKit images and poses for about two minutes of walking, a live preview that shows
   which parts of the scene are covered, and motion-blurred frames left out of training. Before training,
-  the app shows the capture's cameras and points in 3D, how the preparation works on them, and how many frames
-  pass the check.
+  the app shows how many frames pass the check, and the capture's cameras and points in 3D while it prepares
+  them.
 - **On-device training**: bundle adjustment refines the ARKit poses and the lens, multi-view stereo
   provides depth maps and dense seed points, and the Gaussians are trained on the iPhone's GPU while a
   preview shows the model. Differences in exposure and white balance between the photos are evened out,
