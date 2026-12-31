@@ -109,7 +109,7 @@ public enum ORBPipeline {
         var level = luma
         var scale: Float = 1   // level pixels per pixel of `luma`
         for area in areas {
-            level = TrainingDriver.resampleRational(level.expandedDimensions(axis: 2), num: 2, den: 3)
+            level = AreaResampling.resample(level.expandedDimensions(axis: 2), num: 2, den: 3)
                 .squeezed(axis: 2)
             scale *= Float(2) / 3
             guard level.shape[0] > 40, level.shape[1] > 40 else { break }

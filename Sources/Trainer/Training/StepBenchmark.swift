@@ -26,7 +26,7 @@ extension TrainingDriver {
             let base = r.num >= r.den ? v.camera : coarseCameraScaled(v.camera, num: r.num, den: r.den)
             let cam = Camera(viewmat: base.viewmat, intrinsics: base.intrinsics, width: base.width,
                              height: base.height, tileSize: tile, background: base.background)
-            let target = r.num >= r.den ? v.imageFloat : resampleRational(v.image, num: r.num, den: r.den)
+            let target = r.num >= r.den ? v.imageFloat : AreaResampling.resample(v.image, num: r.num, den: r.den)
             eval(target)
             return (cam, target)
         }
