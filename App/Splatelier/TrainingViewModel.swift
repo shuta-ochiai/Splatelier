@@ -458,6 +458,8 @@ final class TrainingViewModel: ObservableObject {
                     variant: instantGS.variant,
                     // SPLATELIER_TONE=0 (unattended A/B runs): the model as trained, without the tone finish.
                     toneFinish: ToneFinish.isOn(setting: AppFeatures.developerEnvironment["SPLATELIER_TONE"]),
+                    // SPLATELIER_HAZE=0: the model with its haze splats.
+                    removeHaze: HazeSplats.isOn(setting: AppFeatures.developerEnvironment["SPLATELIER_HAZE"]),
                     tileSize: CaptureTraining.AppPreset.tileSize,
                     // Start from 5/6 of the cap (actual init = min(seed point count, that));
                     // densification grows it to the cap.

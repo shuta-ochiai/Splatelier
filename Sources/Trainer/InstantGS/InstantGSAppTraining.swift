@@ -342,20 +342,26 @@ extension TrainingDriver {
     /// (`sceneAxesTurned`), with `PLYWriter.versionComment`, `PLYAxes.turnedComment` and
     /// `InstantGSRendererConventions.plyComment`; no background sidecar, as there is no background) and the thumbnail
     /// as `runTrainingLoop` picks it from `views` (the capture's world). With `finish` the PLY (which says so in its
-    /// header) and the thumbnail have it. Returns the
+    /// header) and the thumbnail have it. `haze` says which splats of the model in the capture's world are haze
+    /// (`HazeSplats`; nil: none): the PLY (which says how many) and the thumbnail are without them. Returns the whole
     /// model in the capture's world before the finish, for scores against the photos and for the mesh, and how many
     /// splats were saved.
     @discardableResult
     public static func exportInstantGS(
         _ parameters: InstantGSParameters, sceneAxesTurned: Bool = true, views: [TrainView],
         outputPLY: URL?, thumbnailPNG: URL?, nearPlane: Float? = nil, finish: ToneFinish? = nil,
-        log: (String) -> Void
+        haze: (SplatTable) -> [Bool]? = { _ in nil }, log: (String) -> Void
     ) throws -> (trained: GaussianModel, stats: PLYWriter.CullStats, saved: Int) {
         var (table, stats) = SplatTable.fromInstantGS(parameters)
         func model(of table: SplatTable) -> GaussianModel {
             (sceneAxesTurned ? table.turnedAboutZ() : table).gaussianModel()
         }
         let trained = model(of: table)
+        var hazeCount = 0
+        if let isHaze = haze(sceneAxesTurned ? table.turnedAboutZ() : table), isHaze.count == table.count {
+            hazeCount = isHaze.reduce(0) { $0 + ($1 ? 1 : 0) }
+            if hazeCount > 0 { table = table.keeping(isHaze.map { !$0 }) }
+        }
         if let finish {
             let start = Date()
             table.apply(finish)
@@ -367,6 +373,7 @@ extension TrainingDriver {
             if sceneAxesTurned { comments.append(PLYAxes.turnedComment) }
             comments.append(InstantGSRendererConventions.plyComment(nearPlane: nearPlane))
             if let finish { comments.append(finish.plyComment) }
+            if hazeCount > 0 { comments.append(HazeSplats.plyComment(removed: hazeCount)) }
             try PLYWriter.write(table, to: outputPLY, comments: comments)
             log("wrote \(table.count) gaussians to \(outputPLY.path) (InstantGS, its renderer conventions in the header)")
             do {
@@ -384,7 +391,7 @@ extension TrainingDriver {
             let renderer = try GaussianRenderer()
             // Each view's render allocates buffers of its own sizes; MLX would keep them all for reuse (GBs with a
             // million Gaussians over a hundred views).
-            withMLXCacheLimit { writeThumbnail(model: trained, finished: finish == nil ? nil : model(of: table), renderer: renderer,
+            withMLXCacheLimit { writeThumbnail(model: trained, finished: finish == nil && hazeCount == 0 ? nil : model(of: table), renderer: renderer,
                                                views: views, to: thumbnailPNG, log: log) }
         }
         return (trained, stats, table.count)

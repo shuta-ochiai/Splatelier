@@ -581,6 +581,9 @@ case "render":
         print("render failed: \(error)"); exit(1)
     }
 
+case "haze-splats":   // which splats of a trained PLY are haze (HazeSplats)
+    HazeCommand.run(Array(args.dropFirst(2)))
+
 case "render-poses":
     // Renders a trained PLY from the poses of a POSE_DUMP json (the BA poses training used) at the
     // given frames of the dump (0-based, time order), to compare with the frames' photos.

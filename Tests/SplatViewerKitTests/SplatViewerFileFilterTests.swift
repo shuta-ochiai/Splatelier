@@ -64,12 +64,13 @@ func editedPLYKeepsTheFilter() async throws {
     let points = (0..<3).map { splat(SIMD3(Float($0), 0, 0), color: .sphericalHarmonicFloat([SIMD3(repeating: 0.1)])) }
     let comment = InstantGSRendererConventions.plyComment(nearPlane: 0.01)
     let tone = ToneFinish(black: 0.05, white: 1, pivot: 0.546, slope: 1.133)
+    let haze = HazeSplats.plyComment(removed: 12)
     let source = FileManager.default.temporaryDirectory.appendingPathComponent("filter-\(UUID().uuidString).ply")
     defer { try? FileManager.default.removeItem(at: source) }
-    let header = ["ply", PLYWriter.versionComment, comment, tone.plyComment, "end_header"].joined(separator: "\n")
+    let header = ["ply", PLYWriter.versionComment, comment, tone.plyComment, haze, "end_header"].joined(separator: "\n")
     try Data((header + "\n").utf8).write(to: source)
     let comments = SplatViewerFileFilter.keptComments(forSplatsAt: source)
-    #expect(comments == [comment, tone.plyComment])
+    #expect(comments == [comment, tone.plyComment, haze])
     let kept = try await writeEditedPLY(points, name: "filter-\(UUID().uuidString)", comments: comments)
     defer { try? FileManager.default.removeItem(at: kept) }
     #expect(SplatViewerFileFilter.filter(forSplatsAt: kept) == instantGS(minAlpha: 1.0 / 256))

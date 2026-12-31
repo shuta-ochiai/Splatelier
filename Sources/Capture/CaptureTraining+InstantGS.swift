@@ -85,11 +85,11 @@ extension CaptureTraining {
     /// upstream) and its `geometry`, the regularization runs on the geometry stage's MVS depth and the result's
     /// `meshSource` carries the model for the mesh; otherwise the mesh falls back to the MVS depth.
     /// With `variant` and `toneFinish` the model leaves with the tone finish of the training photos (`ToneFinish`): in
-    /// the PLY, the thumbnail and the mesh's colours. The scores and the mesh's geometry are
-    /// those of the model before it.
+    /// the PLY, the thumbnail and the mesh's colours. With `variant` and `removeHaze` the PLY and the thumbnail are without
+    /// the haze splats (`HazeSplats`). The scores and the mesh's geometry are those of the model before both.
     static func trainInstantGS(
         geometry: CaptureGeometry, trainingFrames: [CapturedFrame], heldOutFrames: [CapturedFrame],
-        options: InstantGSOptions, variant: InstantGSVariant? = nil, toneFinish: Bool, maxInitGaussians: Int?,
+        options: InstantGSOptions, variant: InstantGSVariant? = nil, toneFinish: Bool, removeHaze: Bool, maxInitGaussians: Int?,
         tileSize: Int, outputPLY: URL?, thumbnailPNG: URL?,
         seedInspectionPLY: URL?, preTrainingStart: Date, onThermalThrottle: ((ThermalThrottleState) -> Void)?,
         onPreview: ((TrainingPreviewFrame) -> Void)?, log: (String) -> Void
@@ -146,7 +146,12 @@ extension CaptureTraining {
         let finish = variant != nil && toneFinish ? Self.toneFinish(trainingFrames: trainingFrames, views: views, log: log) : nil
         let (trained, _, saved) = try TrainingDriver.exportInstantGS(
             run.parameters, views: views, outputPLY: outputPLY, thumbnailPNG: thumbnailPNG,
-            nearPlane: variant?.nearPlane, finish: finish, log: log)
+            nearPlane: variant?.nearPlane, finish: finish,
+            haze: { table in
+                variant != nil && removeHaze
+                    ? hazeSplats(table, geometry: geometry, trainingFrames: trainingFrames, log: log) : nil
+            },
+            log: log)
         ProcessMemoryProbe.mark("export", log: log)
         if !heldOut.isEmpty {
             try scoreInstantGSRun(run, model: trained, heldOut: heldOut, heldOutCameras: heldOutCameras, trainingViews: views,
@@ -177,6 +182,27 @@ extension CaptureTraining {
                    $0.black, $0.white, $0.pivot, $0.slope, photos.count, ms)
         } ?? "[tone] no finish: too few photos, or no contrast in them")
         return finish
+    }
+
+    /// The haze among the finished splats (in the capture's world), judged from every captured frame and its MVS depth. nil,
+    /// with a line in the log, when there is nothing to judge by: the model is then saved whole.
+    static func hazeSplats(_ table: SplatTable, geometry: CaptureGeometry, trainingFrames: [CapturedFrame],
+                           log: (String) -> Void) -> [Bool]? {
+        MLX.Memory.clearCache()
+        let memory = MemoryFootprintSampler(interval: 0.02, resetMLXPeak: false)
+        defer { log(memory.stageLine("haze")) }
+        do {
+            guard let maps = try geometry.depthMapReader() else { throw HazeSplats.Unusable.noDepth }
+            let training = Set(trainingFrames.map(\.timestamp))
+            let views = geometry.scene.frames.map { f in
+                HazeSplats.View(viewmat: f.viewmat, intrinsics: f.intrinsics, width: f.width, height: f.height,
+                                isTraining: training.contains(f.timestamp), depth: maps.depth(viewmat: f.viewmat))
+            }
+            return try autoreleasepool { try HazeSplats.find(HazeSplats.Splats(table), views: views, log: log).isHaze }
+        } catch {
+            log("[haze] nothing removed: \(error)")
+            return nil
+        }
     }
 
     /// The variant's MVS depth targets by scene view (the views are sorted by name, "NNNN" = training index): each

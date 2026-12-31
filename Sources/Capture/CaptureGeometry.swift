@@ -42,6 +42,9 @@ public final class CaptureGeometry: @unchecked Sendable {
         return try depthMaps.read()
     }
 
+    /// Reads single MVS depth maps from the file; nil without one.
+    func depthMapReader() throws -> DepthMapFile.Reader? { try depthMaps.map { try DepthMapFile.Reader($0) } }
+
     /// The MVS seed point cloud, handed over once: training only needs it for initialization, so
     /// it is not kept (millions of points) once taken.
     func takeSeedCloud() -> CaptureTraining.SeedCloud? {
@@ -108,6 +111,57 @@ final class DepthMapFile: @unchecked Sendable {
     }
 
     private static let headerBytes = 8 + 20 * 4
+
+    /// The depth maps one at a time, by the pose of their frame.
+    final class Reader {
+        private struct Entry { var width: Int, height: Int, offset: UInt64, intrinsics: [Float] }
+        private let file: DepthMapFile   // the file goes with it
+        private let handle: FileHandle
+        private var entries: [[Float]: Entry] = [:]
+
+        init(_ file: DepthMapFile) throws {
+            self.file = file
+            handle = try FileHandle(forReadingFrom: file.url)
+            var offset: UInt64 = 0
+            for _ in 0..<file.count {
+                let header = try read(DepthMapFile.headerBytes, at: offset)
+                let size = header.withUnsafeBytes {
+                    ($0.loadUnaligned(fromByteOffset: 0, as: Int32.self), $0.loadUnaligned(fromByteOffset: 4, as: Int32.self))
+                }
+                let camera = header.withUnsafeBytes { raw in
+                    (0..<20).map { raw.loadUnaligned(fromByteOffset: 8 + 4 * $0, as: Float.self) }
+                }
+                offset += UInt64(DepthMapFile.headerBytes)
+                entries[Array(camera[0..<16])] = Entry(width: Int(size.0), height: Int(size.1), offset: offset,
+                                                       intrinsics: Array(camera[16...]))
+                offset += UInt64(size.0) * UInt64(size.1) * 7
+            }
+        }
+
+        deinit { try? handle.close() }
+
+        private func read(_ n: Int, at offset: UInt64) throws -> Data {
+            try handle.seek(toOffset: offset)
+            guard let data = try handle.read(upToCount: n), data.count == n else { throw FileError.truncated }
+            return data
+        }
+
+        /// Reads the map of the frame with this pose; nil when it has none.
+        func depth(viewmat: [Float]) -> (() throws -> HazeSplats.Depth?)? {
+            guard let e = entries[viewmat] else { return nil }
+            return { [self] in
+                try autoreleasepool {
+                    let data = try read(e.width * e.height * 4, at: e.offset)
+                    let values = [Float](unsafeUninitializedCapacity: e.width * e.height) { buffer, n in
+                        n = data.copyBytes(to: buffer) / 4
+                    }
+                    let k = e.intrinsics
+                    return HazeSplats.Depth(width: e.width, height: e.height, values: values,
+                                            intrinsics: (fx: k[0], fy: k[1], cx: k[2], cy: k[3]))
+                }
+            }
+        }
+    }
 
     func read() throws -> [CostVolumeMVS.DepthView] {
         let handle = try FileHandle(forReadingFrom: url)

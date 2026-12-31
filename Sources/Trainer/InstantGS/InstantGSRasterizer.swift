@@ -361,7 +361,7 @@ public final class InstantGSRasterizer {
         public var renderFP16 = false
         /// The app variant's near plane (InstantGSVariant.nearPlane); nil: upstream's 0.2.
         public var nearPlane: Float? = nil
-        /// Stops after the tiles' sorted splat lists; only with `keepOpen`.
+        /// Stops after the tiles' sorted splat lists (HazeWeights); only with `keepOpen`.
         public var listsOnly = false
     }
 
