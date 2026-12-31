@@ -75,10 +75,6 @@ private let C0: Float = 0.28209479177387814
 
 // MARK: - Fused kernel (BackgroundSHKernels) vs pure MLX oracle
 
-private func maxAbsDiff(_ a: MLXArray, _ b: MLXArray) -> Float {
-    MLX.abs(a - b).max().item(Float.self)
-}
-
 // viewmat with a 90° rotation about y (row-major 4×4) so that R matters.
 private let rotVM: [Float] = [
     0, 0, 1, 0,

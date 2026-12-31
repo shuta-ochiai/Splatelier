@@ -279,12 +279,7 @@ private func slangBwdCoop(
     )
 }
 
-private func maxAbsDiff(_ a: MLXArray, _ b: MLXArray) -> Float {
-    let d = MLX.abs(a - b).max().asArray(Float.self)[0]
-    return d
-}
-
-private func maxRelDiff(_ a: MLXArray, _ b: MLXArray) -> Float {
+private func maxRelDiffPerValue(_ a: MLXArray, _ b: MLXArray) -> Float {
     let ah = a.asArray(Float.self)
     let bh = b.asArray(Float.self)
     var worst: Float = 0
@@ -371,10 +366,10 @@ func rasterizeBwdCoopMatchesPerPixelMultiTile() throws {
                                 lastIds: lastIds, vRenderColor: cotColor, vRenderAlpha: cotAlpha)
 
     // atomic add order differs, so compare with a tolerance.
-    #expect(maxRelDiff(ref.vColors, coop.vColors) < 2e-3, "v_colors rel mismatch \(maxRelDiff(ref.vColors, coop.vColors))")
-    #expect(maxRelDiff(ref.vConics, coop.vConics) < 2e-3, "v_conics rel mismatch \(maxRelDiff(ref.vConics, coop.vConics))")
-    #expect(maxRelDiff(ref.vMeans2d, coop.vMeans2d) < 2e-3, "v_means2d rel mismatch \(maxRelDiff(ref.vMeans2d, coop.vMeans2d))")
-    #expect(maxRelDiff(ref.vOpacities, coop.vOpacities) < 2e-3, "v_opacities rel mismatch \(maxRelDiff(ref.vOpacities, coop.vOpacities))")
+    #expect(maxRelDiffPerValue(ref.vColors, coop.vColors) < 2e-3, "v_colors rel mismatch \(maxRelDiffPerValue(ref.vColors, coop.vColors))")
+    #expect(maxRelDiffPerValue(ref.vConics, coop.vConics) < 2e-3, "v_conics rel mismatch \(maxRelDiffPerValue(ref.vConics, coop.vConics))")
+    #expect(maxRelDiffPerValue(ref.vMeans2d, coop.vMeans2d) < 2e-3, "v_means2d rel mismatch \(maxRelDiffPerValue(ref.vMeans2d, coop.vMeans2d))")
+    #expect(maxRelDiffPerValue(ref.vOpacities, coop.vOpacities) < 2e-3, "v_opacities rel mismatch \(maxRelDiffPerValue(ref.vOpacities, coop.vOpacities))")
 }
 
 /// Bench comparing median ms of per-pixel `rasterize_bwd` and coop `rasterize_bwd_coop` (relative

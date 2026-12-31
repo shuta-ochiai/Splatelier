@@ -12,29 +12,17 @@ import Testing
 
 @Suite struct BundleAdjustmentPointQRTests {
 
-    struct LCG {
-        var state: UInt64
-        mutating func next() -> Float {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Float(state >> 40) / Float(1 << 24)
-        }
-        mutating func uniform(_ lo: Float, _ hi: Float) -> Float { lo + (hi - lo) * next() }
-    }
-
     static let k: Intrinsics = (fx: 900, fy: 900, cx: 540, cy: 405)
 
     /// 12 cameras on an arc looking at a box of points, with `farFraction` of the points placed
     /// 60 m away (almost no parallax), perturbed poses and points, and distorted observations.
     static func scene(points nPt: Int, farFraction: Float, distortion: RadialDistortion)
         -> (state: BundleAdjustment.State, observations: [BundleAdjustment.Observation]) {
-        var rng = LCG(state: 3)
+        var rng = TestLCG64(seed: 3)
         let viewmats: [[Float]] = (0..<12).map { i in
             let a = Float(i - 6) * 0.04
-            let R = simd_float3x3(simd_quatf(angle: -a, axis: SIMD3(0, 1, 0)))
-            let center = SIMD3<Float>(sin(a) * 2, 0.02 * Float(i % 3), 2 - cos(a) * 2)
-            let t = -(R * center)
-            return [R[0][0], R[1][0], R[2][0], t.x, R[0][1], R[1][1], R[2][1], t.y,
-                    R[0][2], R[1][2], R[2][2], t.z, 0, 0, 0, 1]
+            return viewmat(simd_float3x3(simd_quatf(angle: -a, axis: SIMD3(0, 1, 0))),
+                           center: SIMD3(sin(a) * 2, 0.02 * Float(i % 3), 2 - cos(a) * 2))
         }
         let truthPoints: [SIMD3<Float>] = (0..<nPt).map { j in
             if Float(j) < farFraction * Float(nPt) {
@@ -45,11 +33,9 @@ import Testing
         var obs: [BundleAdjustment.Observation] = []
         for (c, vm) in viewmats.enumerated() {
             for (j, p) in truthPoints.enumerated() where rng.next() < 0.5 {
-                let x = vm[0] * p.x + vm[1] * p.y + vm[2] * p.z + vm[3]
-                let y = vm[4] * p.x + vm[5] * p.y + vm[6] * p.z + vm[7]
-                let z = vm[8] * p.x + vm[9] * p.y + vm[10] * p.z + vm[11]
-                guard z > 0.1 else { continue }
-                let pd = distortion.distort(SIMD2(x / z, y / z))
+                let c3 = toCamera(p, vm)
+                guard c3.z > 0.1 else { continue }
+                let pd = distortion.distort(SIMD2(c3.x, c3.y) / c3.z)
                 let uv = SIMD2(k.fx * pd.x + k.cx + rng.uniform(-0.5, 0.5), k.fy * pd.y + k.cy + rng.uniform(-0.5, 0.5))
                 guard uv.x >= 0, uv.y >= 0, uv.x < 1080, uv.y < 810 else { continue }
                 obs.append(BundleAdjustment.Observation(cameraIndex: c, pointIndex: j, pixel: uv))
@@ -58,11 +44,17 @@ import Testing
         var vms = viewmats
         for i in 1..<vms.count {
             vms[i] = BundleAdjustment.applyLeftSE3Perturbation(
-                viewmat: vms[i], omega: SIMD3(rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1)) * 0.002,
-                v: SIMD3(rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1)) * 0.003)
+                viewmat: vms[i], omega: rng.vector() * 0.002, v: rng.vector() * 0.003)
         }
-        let pts = truthPoints.map { $0 + SIMD3(rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1)) * 0.005 }
+        let pts = truthPoints.map { $0 + rng.vector() * 0.005 }
         return (BundleAdjustment.State(viewmats: vms, points: pts), obs)
+    }
+
+    /// RMS difference relative to the RMS of `b`.
+    static func relErr(_ a: [Float], _ b: [Float]) -> Float {
+        var num: Float = 0, den: Float = 0
+        for i in a.indices { num += (a[i] - b[i]) * (a[i] - b[i]); den += b[i] * b[i] }
+        return (num / max(den, 1e-30)).squareRoot()
     }
 
     /// The GPU reduction and back-substitution match the double-precision CPU version.
@@ -76,11 +68,7 @@ import Testing
         let pdata = BundleAdjustment.pointQRCPU(lin: lin, layout: layout, lambda: 1e-3)
         let cpu = BundleAdjustment.pointReduceCPU(lin: lin, pdata: pdata, layout: layout, firstFree: 1, estimateDistortion: true)
 
-        func relErr(_ a: [Float], _ b: [Float]) -> Float {
-            var num: Float = 0, den: Float = 0
-            for i in a.indices { num += (a[i] - b[i]) * (a[i] - b[i]); den += b[i] * b[i] }
-            return (num / max(den, 1e-30)).squareRoot()
-        }
+        let relErr = Self.relErr
         #expect(relErr(gpu.system.lhs, cpu.lhs) < 1e-4)
         #expect(relErr(gpu.system.rhs, cpu.rhs) < 1e-3)
         #expect(relErr(gpu.system.camDiag, cpu.camDiag) < 1e-5)
@@ -120,7 +108,7 @@ import Testing
         let s = Self.scene(points: 3000, farFraction: 0.05, distortion: truth)
         var p = BundleAdjustment.Parameters(
             iterations: 15, freezeFirstCamera: true, scaleAwareGauge: true, huberThreshold: 2,
-            lmInitialDamping: 1e-3, adaptiveLM: true, dampingMode: .marquardt)
+            lmInitialDamping: 1e-3)
         p.estimateDistortion = true
         let result = BundleAdjustment.refine(
             state: s.state, intrinsics: Array(repeating: Self.k, count: s.state.viewmats.count),

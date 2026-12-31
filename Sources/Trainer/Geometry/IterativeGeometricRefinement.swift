@@ -24,6 +24,10 @@ public enum IterativeGeometricRefinement {
         public var baIterationsPerRound: Int
         /// Observations with reprojection error (px) above this are dropped.
         public var reprojectionThresholdPx: Float
+        /// The threshold (px) of the first round, halved every round down to `reprojectionThresholdPx`; the rounds until
+        /// then come on top of `maxRounds`. For poses that start many pixels off, whose true matches a tight first
+        /// threshold would drop before the cameras have moved. nil: `reprojectionThresholdPx` from the start.
+        public var firstReprojectionThresholdPx: Float? = nil
         /// Points whose max triangulation angle (rad) is below this are dropped (no paper value).
         public var minTriangulationAngleRadians: Float
         public var baParameters: BundleAdjustment.Parameters
@@ -36,8 +40,7 @@ public enum IterativeGeometricRefinement {
             baParameters: BundleAdjustment.Parameters = .init(
                 iterations: 10, freezeFirstCamera: true,
                 scaleAwareGauge: true, huberThreshold: 2.0,
-                lmInitialDamping: 1e-3, lmDecay: 0.5,
-                adaptiveLM: true, dampingMode: .marquardt,
+                lmInitialDamping: 1e-3,
                 // Constraints toward the ARKit poses (pixel σ 1 px equivalent), which keep cameras
                 // with few observations from moving the wrong way and the gauge (global rotation /
                 // scale) from drifting. ARKit's own loop closure re-anchors stretches of the
@@ -86,11 +89,20 @@ public enum IterativeGeometricRefinement {
         parameters: Parameters = Parameters(),
         log: (String) -> Void = { print($0) }
     ) -> Result {
+        precondition(parameters.baParameters.principalPointSigmaPx == nil,
+                     "the rounds keep the principal points fixed; free them in a BundleAdjustment.refine after them")
         var state = initialState
         var observations = initialObservations
         var rounds: [Result.RoundRecord] = []
 
-        for round in 0..<parameters.maxRounds {
+        // The rounds' thresholds: the halving ones, then the final one `maxRounds` times.
+        let final = parameters.reprojectionThresholdPx
+        var thresholds: [Float] = []
+        var wide = parameters.firstReprojectionThresholdPx ?? final
+        while wide > final { thresholds.append(wide); wide /= 2 }
+        let wideRounds = thresholds.count
+        thresholds += [Float](repeating: final, count: parameters.maxRounds)
+        for (round, threshold) in thresholds.enumerated() {
             if observations.isEmpty {
                 log("iter-refine: ran out of observations before round \(round), stopping")
                 break
@@ -120,7 +132,7 @@ public enum IterativeGeometricRefinement {
                                               distortion: state.distortion),
                 intrinsics: intrinsics,
                 observations: observations,
-                thresholdPx: parameters.reprojectionThresholdPx
+                thresholdPx: threshold
             )
             observations = filteredObs
             let droppedRepro = beforeRepro - observations.count
@@ -150,7 +162,7 @@ public enum IterativeGeometricRefinement {
                 baResidualPx: baResidual
             ))
 
-            if droppedBehind == 0 && droppedRepro == 0 && droppedAngle == 0 {
+            if round >= wideRounds, droppedBehind == 0 && droppedRepro == 0 && droppedAngle == 0 {
                 log("iter-refine: converged at round \(round)")
                 break
             }
@@ -254,7 +266,7 @@ public enum IterativeGeometricRefinement {
         )
         let outArr = outputs[0]
         eval(outArr)
-        let outHost = outArr.asArray(Float.self)
+        let outHost = outArr.hostValues(Float.self)
 
         var result: [SIMD3<Float>] = []
         result.reserveCapacity(n)
@@ -282,7 +294,7 @@ public enum IterativeGeometricRefinement {
         let sqMag = (res2 * res2).sum(axis: 1)
         let mask = (zCam .> Float(1e-3)) .&& (sqMag .<= t2)
         eval(mask)
-        let maskHost = mask.asArray(Bool.self)
+        let maskHost = mask.hostValues(Bool.self)
         var kept: [BundleAdjustment.Observation] = []
         kept.reserveCapacity(observations.count)
         for (i, obs) in observations.enumerated() where maskHost[i] {

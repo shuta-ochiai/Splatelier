@@ -66,7 +66,7 @@ extension CaptureTraining {
         opticalFlowDiagnostics: CaptureOpticalFlow.Parameters,
         flowSoftWeight: CaptureOpticalFlow.WeightParameters,
         log: (String) -> Void
-    ) -> IntakeResult {
+    ) throws -> IntakeResult {
         // If frames with abnormal translation (1e6+ m) from e.g. ARKit loop closure misfires slip
         // in, the scene scale blows up and breaks everything downstream, so exclude them before BA.
         let cleanScene = filterPoseOutliers(scene: scene, log: log)
@@ -79,6 +79,7 @@ extension CaptureTraining {
             parameters: frameQualityFilter,
             log: log
         )
+        try GPUStage.check()
         if qualityScene.frames.count < cleanScene.frames.count {
             log("CapturedScene after quality filter: \(qualityScene.frames.count) frames")
         }
@@ -115,15 +116,24 @@ extension CaptureTraining {
         orbFastThreshold: Float, orbMaxKeypointsPerFrame: Int, useARKitTracks: Bool,
         lensDistortion: LensDistortionEstimation.Parameters = .disabled,
         wideLoopModels: URL? = nil,
+        guidedTracks: Bool = false,
+        principalPointSigma: Float? = nil,
+        focalSigma: Float? = nil,
+        sparseFeatures: CaptureBA.SparseFeatureParameters? = nil,
         log: (String) -> Void
-    ) -> CapturedScene {
-        let refined = CaptureBA.refine(
+    ) throws -> CapturedScene {
+        let refined = try CaptureBA.refine(
             scene: scene,
             fastThreshold: orbFastThreshold,
             maxKeypointsPerFrame: orbMaxKeypointsPerFrame,
             useARKitTracks: useARKitTracks,
             lensDistortion: lensDistortion,
             wideLoopModels: wideLoopModels,
+            guidedTracks: guidedTracks ? .init() : nil,
+            principalPointSigma: principalPointSigma,
+            focalSigma: focalSigma,
+            sparseFeatures: sparseFeatures,
+            heldOutTimestamps: fixedEvaluationSplit?.heldOut ?? [],
             log: log
         )
         let postBaScale = sceneScale(refined.frames)
@@ -187,7 +197,7 @@ extension CaptureTraining {
 
     /// A training / held-out split by frame timestamp to use instead of selecting one, so runs whose
     /// BA poses differ slightly (and would pick other views) are evaluated on the same views
-    /// (experimental, CLI EVAL_SPLIT with EVAL_HOLDOUT).
+    /// (CLI EVAL_SPLIT with EVAL_HOLDOUT).
     public nonisolated(unsafe) static var fixedEvaluationSplit: (training: Set<TimeInterval>, heldOut: Set<TimeInterval>)?
 
     static func selectTrainingFrames(

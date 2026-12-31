@@ -254,7 +254,7 @@ extension TrainingDriver {
                 stepToFullRes = Float(cf)
             } else if fine.num < fine.den {
                 stepCamera = coarseCameraScaled(v.camera, num: fine.num, den: fine.den)
-                stepTarget = resampleRational(v.image, num: fine.num, den: fine.den)
+                stepTarget = AreaResampling.resample(v.image, num: fine.num, den: fine.den)
                 stepToFullRes = Float(fine.den) / Float(fine.num)
             } else {
                 stepCamera = v.camera

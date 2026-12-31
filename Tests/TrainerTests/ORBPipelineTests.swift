@@ -8,94 +8,36 @@ import MLX
 import Testing
 @testable import Trainer
 
-/// Extracting the same image twice self-matches every keypoint at Hamming distance 0.
-@Test
-func orbPipelineSameImageMatchesAllKeypoints() {
-    let h = 64, w = 64
-    // Random texture with a fixed seed
-    var lcg = TestLCG(seed: 31)
-    var pixels = [Float](repeating: 0, count: h * w)
-    for i in 0..<(h * w) { pixels[i] = lcg.next() }
-    let luma = MLXArray(pixels, [h, w])
-
-    let f1 = ORBPipeline.extract(luma: luma, fastThreshold: 0.05, maxKeypoints: 200)
-    let f2 = ORBPipeline.extract(luma: luma, fastThreshold: 0.05, maxKeypoints: 200)
-
-    #expect(f1.coords.count > 0, "should detect at least 1 keypoint")
-    #expect(f1.coords.count == f2.coords.count, "deterministic extraction")
-
-    let matches = ORBPipeline.match(a: f1, b: f2, loweRatio: 0.8)
-    // d1=0, d2>0, so it always passes the Lowe ratio, and the symmetric check passes trivially.
-    #expect(matches.count == f1.coords.count, "all keypoints should match self with d=0")
-    for m in matches {
-        #expect(m.distance == 0,
-            "self-match should have Hamming distance 0, got \(m.distance)")
-        #expect(m.queryIdx == m.trainIdx,
-            "self-match queryIdx==trainIdx; got \(m.queryIdx) vs \(m.trainIdx)")
-    }
+private func features(_ luma: MLXArray, keypoints: Int = 200) -> ORBPipeline.FrameFeatures {
+    ORBPipeline.extract(luma: luma, fastThreshold: 0.05, maxKeypoints: keypoints)
 }
 
-/// Two different random textures barely match.
+private func match(_ a: ORBPipeline.FrameFeatures, _ b: ORBPipeline.FrameFeatures) -> [ORBPipeline.Match] {
+    ORBPipeline.matchBatch([(a: a, b: b, epipolar: nil)], loweRatio: 0.8)[0]
+}
+
+/// Two different random textures barely match (at most 30% of the keypoints).
 @Test
 func orbPipelineRandomImagesFewMatches() {
-    let h = 64, w = 64
-    func makeRandom(seed: UInt32) -> [Float] {
-        var lcg = TestLCG(seed: seed)
-        return (0..<(h * w)).map { _ in lcg.next() }
-    }
-    let lumaA = MLXArray(makeRandom(seed: 11), [h, w])
-    let lumaB = MLXArray(makeRandom(seed: 99), [h, w])
-
-    let fA = ORBPipeline.extract(luma: lumaA, fastThreshold: 0.05, maxKeypoints: 200)
-    let fB = ORBPipeline.extract(luma: lumaB, fastThreshold: 0.05, maxKeypoints: 200)
-    let matches = ORBPipeline.match(a: fA, b: fB, loweRatio: 0.8)
-    // Loosely require "at most 30% of the keypoint count" (stable with a fixed seed).
-    let cap = max(fA.coords.count, fB.coords.count) * 30 / 100
-    #expect(matches.count <= cap,
-        "random images should yield few matches: got \(matches.count) of \(fA.coords.count)/\(fB.coords.count)")
+    let a = features(randomTexture(width: 64, height: 64, seed: 11))
+    let b = features(randomTexture(width: 64, height: 64, seed: 99))
+    #expect(a.coords.count > 0 && b.coords.count > 0)
+    let matches = match(a, b)
+    #expect(matches.count * 100 <= max(a.coords.count, b.coords.count) * 30,
+            "\(matches.count) matches of \(a.coords.count)/\(b.coords.count) keypoints")
 }
 
-/// For a purely translated image, correspondences come out mostly correct.
+/// Two crops of a texture 4 px apart: most matches are 4 px apart.
 @Test
 func orbPipelineTranslationMatches() {
-    let h = 64, w = 64
-    // Crop 2 images offset by 4 px from a shared canvas.
-    var lcg = TestLCG(seed: 31)
-    var canvas = [Float](repeating: 0, count: h * (w + 8))
-    for i in 0..<(h * (w + 8)) { canvas[i] = lcg.next() }
-    var slabA = [Float](repeating: 0, count: h * w)
-    var slabB = [Float](repeating: 0, count: h * w)
-    for y in 0..<h {
-        for x in 0..<w {
-            slabA[y * w + x] = canvas[y * (w + 8) + x]
-            slabB[y * w + x] = canvas[y * (w + 8) + x + 4]
-        }
-    }
-    let lumaA = MLXArray(slabA, [h, w])
-    let lumaB = MLXArray(slabB, [h, w])
-    let fA = ORBPipeline.extract(luma: lumaA, fastThreshold: 0.05, maxKeypoints: 200)
-    let fB = ORBPipeline.extract(luma: lumaB, fastThreshold: 0.05, maxKeypoints: 200)
-    let matches = ORBPipeline.match(a: fA, b: fB, loweRatio: 0.8)
-
-    // Correspondences satisfy (xA, yA) ≈ (xB + 4, yB), so the mean dx is close to 4.
-    var dxSum = 0
-    var dxCount = 0
-    for m in matches {
-        let pa = fA.coords[m.queryIdx]
-        let pb = fB.coords[m.trainIdx]
-        let dy = pa.y - pb.y
-        // There is no y offset, so only use matches with |dy| ≤ 2.
-        if abs(dy) <= 2 {
-            dxSum += (pa.x - pb.x)
-            dxCount += 1
-        }
-    }
-    #expect(dxCount > 0, "should have at least 1 dy-consistent match")
-    if dxCount > 0 {
-        let meanDx = Double(dxSum) / Double(dxCount)
-        #expect(abs(meanDx - 4) < 2,
-            "expected mean dx ≈ 4 (translation), got \(meanDx) over \(dxCount) matches")
-    }
+    let canvas = randomTexture(width: 72, height: 64, seed: 31)
+    let a = features(canvas[0..., 0..<64]), b = features(canvas[0..., 4..<68])
+    let matches = match(a, b)
+    let shifted = matches.filter {
+        let p = a.coords[$0.queryIdx], q = b.coords[$0.trainIdx]
+        return p.x == q.x + 4 && p.y == q.y
+    }.count
+    #expect(shifted >= 10 && shifted * 10 >= matches.count * 8, "\(shifted) of \(matches.count) matches")
 }
 
 /// Rotation invariance (steered BRIEF). An image rotated exactly 90° by index remap matches
@@ -103,9 +45,8 @@ func orbPipelineTranslationMatches() {
 @Test
 func orbPipelineRotationInvariance() {
     let n = 64
-    var lcg = TestLCG(seed: 71)
-    var a = [Float](repeating: 0, count: n * n)
-    for i in 0..<(n * n) { a[i] = lcg.next() }
+    let texture = randomTexture(width: n, height: n, seed: 71)
+    let a = texture.asArray(Float.self)
     // B = A rotated 90° clockwise: B[r'][c'] = A[N-1-c'][r'], i.e. A's (x, y) → B's (N-1-y, x).
     var b = [Float](repeating: 0, count: n * n)
     for rp in 0..<n {
@@ -113,9 +54,8 @@ func orbPipelineRotationInvariance() {
             b[rp * n + cp] = a[(n - 1 - cp) * n + rp]
         }
     }
-    let fA = ORBPipeline.extract(luma: MLXArray(a, [n, n]), fastThreshold: 0.05, maxKeypoints: 300)
-    let fB = ORBPipeline.extract(luma: MLXArray(b, [n, n]), fastThreshold: 0.05, maxKeypoints: 300)
-    let matches = ORBPipeline.match(a: fA, b: fB, loweRatio: 0.8)
+    let fA = features(texture, keypoints: 300), fB = features(MLXArray(b, [n, n]), keypoints: 300)
+    let matches = match(fA, fB)
 
     // Count matches consistent with (xB, yB) ≈ (N-1-yA, xA).
     var consistent = 0
@@ -131,28 +71,25 @@ func orbPipelineRotationInvariance() {
         "rotation-invariant matches expected; got \(consistent) consistent of \(matches.count) matches")
 }
 
-/// matchBatch returns the same results as per-pair matching, in pair order (covering pairs with and
-/// without a band, pairs with no keypoints, and more pairs than fit in one evaluation).
+/// The matches do not depend on how many pairs are evaluated together (covering pairs with and
+/// without a band, pairs with no keypoints, and more pairs than fit in one evaluation), and an image
+/// matches itself at every keypoint with distance 0.
 @Test
 func orbPipelineMatchBatchEqualsPerPairMatch() {
-    let h = 64, w = 64
-    var lcg = TestLCG(seed: 97)
-    let frames: [ORBPipeline.FrameFeatures] = (0..<4).map { _ in
-        ORBPipeline.extract(luma: MLXArray((0..<(h * w)).map { _ in lcg.next() }, [h, w]),
-                            fastThreshold: 0.05, maxKeypoints: 150)
-    }
+    let frames = (0..<4).map { features(randomTexture(width: 64, height: 64, seed: 97 + $0), keypoints: 150) }
     let empty = ORBPipeline.FrameFeatures(coords: [], descriptors: MLXArray.zeros([0, 8], dtype: .int32))
     let guide = ORBPipeline.EpipolarGuide(fundamentalAB: [0, 0, 0, 0, 0, -1, 0, 1, 0], bandPx: 6)
     var pairs: [(a: ORBPipeline.FrameFeatures, b: ORBPipeline.FrameFeatures, epipolar: ORBPipeline.EpipolarGuide?)] = []
     for i in 0..<4 { for j in 0..<4 { pairs.append((frames[i], frames[j], (i + j) % 2 == 0 ? guide : nil)) } }
     pairs.append((frames[0], empty, nil))
     let batched = ORBPipeline.matchBatch(pairs, loweRatio: 0.8, pairsPerEval: 5)
-    #expect(batched.count == pairs.count)
-    for (p, b) in zip(pairs, batched) {
-        #expect(ORBPipeline.match(a: p.a, b: p.b, loweRatio: 0.8, epipolar: p.epipolar) == b)
-    }
-    #expect(batched[0].count == frames[0].coords.count, "an image matched against itself matches every keypoint")
+    #expect(batched == pairs.map { ORBPipeline.matchBatch([$0], loweRatio: 0.8)[0] })
+    #expect(batched[0].map(\.queryIdx) == Array(frames[0].coords.indices))
+    #expect(batched[0].allSatisfy { $0.trainIdx == $0.queryIdx && $0.distance == 0 })
     #expect(batched.last!.isEmpty)
+    // Mutual: with every nearest neighbor let through, no keypoint is matched twice.
+    let mutual = ORBPipeline.matchBatch([(frames[0], frames[1], nil)], loweRatio: 1)[0]
+    #expect(mutual.count > 10 && Set(mutual.map(\.trainIdx)).count == mutual.count)
 }
 
 /// A texture shot 1.5× larger matches the original through the coarse pyramid level, and the
@@ -183,7 +120,7 @@ func orbCoarseLevelsMatchAcrossScale() {
     #expect(b.coords.allSatisfy { $0.x >= 0 && $0.x < 240 && $0.y >= 0 && $0.y < 240 },
             "coarse keypoints are in the large image's coordinates")
 
-    let matches = ORBPipeline.match(a: a, b: b, loweRatio: 0.8)
+    let matches = match(a, b)
     // The same texture point: (index + 0.5) × 1.5 − 0.5 in the large image.
     let errors = matches.map { m -> Float in
         let p = a.coords[m.queryIdx], q = b.coords[m.trainIdx]

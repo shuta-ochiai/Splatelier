@@ -41,7 +41,7 @@ struct TrainingSettingsRecord: Codable {
     let enableAnchorReg: Bool
     let enableMVS: Bool?
     let opticalFlowWeighting: Bool?
-    /// Experimental wide-angle loop closure with FlexGlue. nil in records from before it was added.
+    /// Wide-angle loop closure with FlexGlue. nil in records from before it was added.
     let wideLoopClosure: Bool?
     let maxShDegree: Int?
     /// App version that trained it, e.g. "0.1.0" ("0.1.0 (1)" in older records, with the build
@@ -78,7 +78,7 @@ struct TrainingSettingsRecord: Codable {
                 ("Exclude sparse", onOff(!includeSparse)),
                 ("Frame quality filter", onOff(frameQualityFilter)),
                 ("Optical flow weighting", opticalFlowWeighting.map(onOff) ?? "-"),
-                ("Wide-angle loop closure (experimental)", wideLoopClosure.map(onOff) ?? "-"),
+                ("Wide-angle loop closure", wideLoopClosure.map(onOff) ?? "-"),
             ]),
             ("Advanced", [
                 ("MCMC densification", onOff(mcmcDensification)),
@@ -275,8 +275,6 @@ final class TrainingViewModel: ObservableObject {
         CaptureMetadataName.save(captureName, for: url)
     }
 
-    /// UserDefaults key of the experimental wide-angle loop closure switch (CaptureView).
-    static let wideLoopClosureKey = "training.wideLoopClosure"
     /// The FlexGlue models bundled with the app (built in only when they were there at build time).
     static var bundledWideLoopModels: URL? {
         guard AppFeatures.wideLoopClosure,
@@ -284,9 +282,10 @@ final class TrainingViewModel: ObservableObject {
               FlexGlueMatcher.modelsPresent(in: dir) else { return nil }
         return dir
     }
-    /// The model folder when the experimental wide-angle loop closure is switched on.
+    /// The models for the wide-angle loop closure, nil when they are not in the build.
+    /// `SPLATELIER_WIDE_LOOP=0` leaves it out of an unattended run.
     static var wideLoopModels: URL? {
-        UserDefaults.standard.bool(forKey: wideLoopClosureKey) ? bundledWideLoopModels : nil
+        AppFeatures.developerEnvironment["SPLATELIER_WIDE_LOOP"] == "0" ? nil : bundledWideLoopModels
     }
 
     /// Launched for an unattended run (`SPLATELIER_AUTOTRAIN`): no naming popup; the capture is
@@ -444,12 +443,12 @@ final class TrainingViewModel: ObservableObject {
                 logHandler("[MVS mode] MVS dense seed (cost mode m=5, 3-view consistency "
                     + "+ depth averaging, voxel 3mm, window 1), "
                     + "disc-init uncapped, coarse 1/\(CaptureTraining.AppPreset.coarseToFineFactor), strategy Hybrid")
-                if wideLoopModels != nil { logHandler("[wide-angle loop closure] FlexGlue (experimental): on") }
+                if wideLoopModels != nil { logHandler("[wide-angle loop closure] FlexGlue: on") }
                 // SPLATELIER_MVS_LEGACY=1 (unattended A/B runs): the former MVS (one pass at 1/4)
                 // and MVS depth loss (weight 0.05, no truncation).
                 let legacyMVS = AppFeatures.developerEnvironment["SPLATELIER_MVS_LEGACY"] == "1"
                 if legacyMVS { logHandler("[MVS mode] legacy: one pass at 1/4, MVS depth weight 0.05") }
-                let geometry = legacyMVS
+                let geometry = try legacyMVS
                     ? CaptureTraining.prepareGeometry(
                         scene: captured, wideLoopModels: wideLoopModels,
                         mvsParameters: CaptureTraining.MVSMode.liveParameters, mvsDownscale: 4, log: logHandler)

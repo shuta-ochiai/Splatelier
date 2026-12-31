@@ -156,7 +156,7 @@ targets:
         # Read by `AppFeatures` (App/Splatelier/AppFeatures.swift).
         AppStore:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: APP_STORE
-    # Experimental wide-angle loop closure: bundle the FlexGlue models when App/FlexGlueModels holds
+    # Wide-angle loop closure: bundle the FlexGlue models when App/FlexGlueModels holds
     # them (made by scripts/flexglue/export_models.py). They are not in the repository (about 230 MB,
     # and the descriptor's weights are under the DINOv3 License); without them the app builds as
     # usual and does not offer the switch. The packages are compiled here so the app loads them
@@ -176,11 +176,16 @@ targets:
           mkdir -p "$DST"
           KEY="$SRC/flexglue.mlmodelkey"
           for m in "$SRC"/*.mlpackage; do
+            [ -d "$m" ] || continue
             if [ -f "$KEY" ]; then
               xcrun coremlcompiler compile "$m" "$DST" --encrypt "$KEY" > /dev/null || exit 1
             else
               xcrun coremlcompiler compile "$m" "$DST" > /dev/null || exit 1
             fi
+          done
+          # Models already compiled (.mlmodelc) go in as they are.
+          for m in "$SRC"/*.mlmodelc; do
+            [ -d "$m" ] && cp -R "$m" "$DST"/
           done
           cp "$SRC"/*.safetensors "$DST"/
     # The build number is the number of commits up to HEAD, which grows with every merge, so each

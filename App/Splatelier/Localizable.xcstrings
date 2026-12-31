@@ -2608,16 +2608,6 @@
         }
       }
     },
-    "Wide-angle loop closure (experimental)" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "広角ループクロージャ（実験的な機能）"
-          }
-        }
-      }
-    },
     "Working" : {
       "localizations" : {
         "ja" : {

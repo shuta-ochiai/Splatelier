@@ -481,9 +481,9 @@ public enum LensDistortionEstimation {
         sizes: [(width: Int, height: Int)],
         observations: [BundleAdjustment.Observation],
         parameters: Parameters,
-        solve: ([BundleAdjustment.Observation]) -> IterativeGeometricRefinement.Result,
+        solve: ([BundleAdjustment.Observation]) throws -> IterativeGeometricRefinement.Result,
         log: (String) -> Void
-    ) -> (result: IterativeGeometricRefinement.Result, distortion: RadialDistortion) {
+    ) rethrows -> (result: IterativeGeometricRefinement.Result, distortion: RadialDistortion) {
         guard parameters.enabled else { return (initial, .none) }
         var result = initial
         var applied = RadialDistortion.none
@@ -520,7 +520,7 @@ public enum LensDistortionEstimation {
             let dropped = observations.count - undistorted.count
             log("lens distortion: re-running BA on undistorted observations"
                 + (dropped > 0 ? " (\(dropped) obs dropped: undistortion did not converge)" : ""))
-            result = solve(undistorted)
+            result = try solve(undistorted)
         }
         if !applied.isNone {
             log(String(format: "lens distortion applied: k1=%+.5f k2=%+.5f; residual by radius (corrected): ",

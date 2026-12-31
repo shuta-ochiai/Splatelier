@@ -31,8 +31,8 @@ enum AppFeatures {
     static let trainingSettings = false
     /// The links to the GitHub repository and its issues in About. The licenses stay.
     static let projectLinks = false
-    /// The experimental wide-angle loop closure with FlexGlue. The AppStore configuration doesn't
-    /// bundle its models either (App/project.yml), so the switch never shows there.
+    /// The wide-angle loop closure with FlexGlue. The AppStore configuration doesn't
+    /// bundle its models either (App/project.yml).
     static let wideLoopClosure = false
     #else
     static let meshGeneration = true

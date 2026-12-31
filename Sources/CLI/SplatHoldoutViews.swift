@@ -17,7 +17,7 @@ func runHoldoutViews(valsetURL: URL, outDir: URL, plyURLs: [URL], log: (String) 
     let env = ProcessInfo.processInfo.environment
     try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
     let scene = try CaptureDatasetStore.load(from: valsetURL)
-    let geometry = CaptureTraining.prepareGeometry(scene: scene, log: { _ in })
+    let geometry = try prepareTrainingGeometry(scene: scene, log: { _ in })
     let frames = try EvaluationSplit.frames(
         geometry: geometry, defaultEvery: env["EVAL_HOLDOUT"].flatMap { Int($0) } ?? 8)?.heldOut ?? []
     let models = try plyURLs.map { try PLYReader.readGaussianPLY(url: $0) }

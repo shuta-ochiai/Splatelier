@@ -56,8 +56,21 @@ func usage() {
     print("         POSE_SOURCE=arkit trains on the ARKit poses instead of the BA poses (BA still runs);")
     print("           POSE_SOURCE=capture starts BA from ARKit's streamed capture-time poses instead of the anchors'")
     print("           final ones (datasets saved since they were recorded)")
-    print("         WIDE_LOOP_MODELS=<folder> turns on the experimental wide-angle loop closure (FlexGlue models")
+    print("         WIDE_LOOP_MODELS=<folder> turns on the wide-angle loop closure (FlexGlue models")
     print("           made by scripts/flexglue/export_models.py), as the app's switch does")
+    print("         BA_GUIDED_TRACKS=1 or 0 measures tracks across wide view angles from a first BA and solves again with")
+    print("           them, or leaves them out (default: only with WIDE_LOOP_MODELS); the commands that redo the BA for a")
+    print("           trained model read both")
+    print("         BA_SPARSE=0 solves the poses of captures with few corners like those of all others; by default, as in the")
+    print("           app, more carefully (all: every capture that way); read by the same commands")
+    print("         BA_PRINCIPAL_POINT=0 keeps ARKit's principal points; by default, as in the app, a last BA solves each")
+    print("           frame's, held near ARKit's (<sigma> of that prior as a fraction of the longer side, default 0.002).")
+    print("           With EVAL_SPLIT the held-out frames follow the others' mean; with EVAL_HOLDOUT alone they are")
+    print("           solved like the others. The commands that redo the BA for a trained model (mesh-eval, gs-mesh,")
+    print("           ...) read it too: give them the value it was trained with")
+    print("         BA_FOCAL=0 keeps ARKit's focal lengths; by default, as in the app, that BA also solves one scale of them")
+    print("           (<sigma> of its prior, default 0.01) and the lens distortion, together with the poses; read by the")
+    print("           same commands")
     print("         SEED_ALLOC=confidence keeps MVS or LiDAR per cell by confidence and caps per cell")
     print("           (cells SEED_CELL_PX=<pixels across at the seen depth>, default 16; SEED_LIDAR_WEIGHT=<w>, default 1)")
     print("         LIDAR_COLOR=0 leaves the LiDAR seed points mid-grey instead of colored from the images")
@@ -154,6 +167,27 @@ func parseReplayCache(_ token: String) -> Bool {
         exit(2)
     }
 }
+
+/// The prior σ of the frames' principal points in BA that `BA_PRINCIPAL_POINT` asks for: the app's when
+/// unset, nil (ARKit's principal points) for 0.
+func principalPointSigmaSetting() -> Float? {
+    CaptureBA.principalPointSigma(setting: ProcessInfo.processInfo.environment["BA_PRINCIPAL_POINT"])
+}
+
+/// What `BA_SPARSE` asks for at captures with few corners: the app's pose stage for them when unset, nil (the usual one) for 0.
+func sparseFeaturesSetting() -> CaptureBA.SparseFeatureParameters? {
+    CaptureBA.sparseFeatures(setting: ProcessInfo.processInfo.environment["BA_SPARSE"])
+}
+
+/// The prior σ of the focal lengths' scale in BA that `BA_FOCAL` asks for: the app's when unset, nil
+/// (ARKit's focal lengths) for 0.
+func focalSigmaSetting() -> Float? {
+    CaptureBA.focalSigma(setting: ProcessInfo.processInfo.environment["BA_FOCAL"])
+}
+
+/// Whether BA measures guided tracks and solves again with them (`BA_GUIDED_TRACKS`: 1 on, 0 off); nil when unset, which
+/// means with the wide-angle loop closure only.
+func guidedTracksSetting() -> Bool? { ProcessInfo.processInfo.environment["BA_GUIDED_TRACKS"].map { $0 != "0" } }
 
 /// Value of `MVS_COVIS`: "off" etc. gives nil (pick references by camera position only); a number
 /// is the lower bound on covisibility (0...1).
@@ -398,13 +432,21 @@ case "train-capture":
             }
         }()
         let logErr: (String) -> Void = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
-        let geometry = CaptureTraining.prepareGeometry(
+        let geometry = try CaptureTraining.prepareGeometry(
             scene: scene,
             // UNDISTORT_MIN_TRACK=2 also uses points seen in only 2 views for distortion estimation
             // (default 3; for checking when it is rejected for lack of edge observations).
             lensDistortion: .init(minTrackLength: env["UNDISTORT_MIN_TRACK"].flatMap { Int($0) } ?? 3),
-            // WIDE_LOOP_MODELS=<folder> turns on the experimental wide-angle loop closure
+            // WIDE_LOOP_MODELS=<folder> turns on the wide-angle loop closure
             wideLoopModels: env["WIDE_LOOP_MODELS"].map { URL(fileURLWithPath: $0) },
+            // BA_GUIDED_TRACKS=1 or 0 sets the tracks BA measures itself (default: with WIDE_LOOP_MODELS only)
+            guidedTracks: guidedTracksSetting(),
+            // BA_PRINCIPAL_POINT=0 keeps ARKit's principal points (solved in a last BA by default)
+            principalPointSigma: principalPointSigmaSetting(),
+            // BA_FOCAL=0 keeps ARKit's focal lengths (solved with the distortion in that BA by default)
+            focalSigma: focalSigmaSetting(),
+            // BA_SPARSE=0 solves captures with few corners like all others
+            sparseFeatures: sparseFeaturesSetting(),
             // MOTION_BLUR_MAX=<px> overrides the motion blur gate (0 = image-based gates only);
             // FQ_LOG_ALL=1 lists every dropped frame.
             frameQualityFilter: {
@@ -686,7 +728,7 @@ case "dump-sparse":
         let scene = try CaptureDatasetStore.load(from: valsetURL)
         logErr("loaded \(scene.frames.count) frames, \(scene.sparsePoints.count) raw sparse points")
         // Same BA as training.
-        let refined = CaptureBA.refine(scene: scene, log: logErr)
+        let refined = try CaptureBA.refine(scene: scene, log: logErr)
         let pts: [SIMD3<Float>] = (refined.baRefinedPoints?.isEmpty == false)
             ? refined.baRefinedPoints! : scene.sparsePoints
         guard !pts.isEmpty else { print("dump-sparse: no sparse points"); exit(1) }

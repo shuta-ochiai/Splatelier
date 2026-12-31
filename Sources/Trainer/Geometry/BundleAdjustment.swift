@@ -39,6 +39,11 @@ public enum BundleAdjustment {
         public var viewmats: [[Float]]
         public var points: [SIMD3<Float>]
         public var distortion: RadialDistortion
+        /// Per-camera offset (px) from the given principal point, set by a refinement with
+        /// `Parameters.principalPointSigmaPx` (empty: none).
+        public var principalPointOffsets: [SIMD2<Float>] = []
+        /// Scale of the given focal lengths, set by a refinement with `Parameters.focalSigma`.
+        public var focalScale: Float = 1
         public init(viewmats: [[Float]], points: [SIMD3<Float>], distortion: RadialDistortion = .none) {
             self.viewmats = viewmats
             self.points = points
@@ -55,21 +60,12 @@ public enum BundleAdjustment {
         public var scaleAwareGauge: Bool
         /// Huber threshold (px). nil means L2. The paper does not disclose the value.
         public var huberThreshold: Float?
-        /// Initial LM damping λ (added to the reduced system's diagonal; 0 is pure GN). When not
-        /// adaptive, multiplied by `lmDecay` each iteration.
+        /// Initial LM damping λ (0 is pure GN), which scales the diagonals of H_tt and H_pp by
+        /// (1+λ) (Marquardt), so it does not depend on the problem's scale. A step is accepted if
+        /// the actual objective drops (Huber cost, with a penalty for observations that end up
+        /// behind the camera), which divides λ by 3; otherwise λ is multiplied by 4 (simplified
+        /// Triggs sec. 4.6 / Madsen-Nielsen eq. 3.36).
         public var lmInitialDamping: Float
-        public var lmDecay: Float
-        /// If the residual drops, accept and λ /= 3; if it rises, reject and λ *= 2 (simplified
-        /// Triggs sec. 4.6 / Madsen-Nielsen eq. 3.36). Fixed decay tends to diverge on small
-        /// systems with outliers.
-        public var adaptiveLM: Bool
-        /// How damping is applied. `.absolute` is the old scheme that adds λ directly to the
-        /// diagonal of the reduced camera system (the right λ depends on the problem's scale).
-        /// `.marquardt` scales the diagonals of H_tt and H_pp by (1+λ), making λ a dimensionless
-        /// relative value. With `.marquardt` and `adaptiveLM`, steps are accepted or rejected on
-        /// the actual objective (Huber cost, with a penalty for observations that end up behind the
-        /// camera).
-        public var dampingMode: DampingMode
         /// Weak constraint toward prior poses (`refine(priorViewmats:)`). Given an orientation σ
         /// (degrees) and position σ (m), adds 0.5·(σpx/σθ)²·|Log(R_priorᵀR)|² + 0.5·(σpx/σp)²·|O −
         /// O_prior|² to the cost (σpx = `priorPixelSigma`, same scale as the pixel residuals).
@@ -89,8 +85,18 @@ public enum BundleAdjustment {
         /// Estimate `State.distortion` (k1, k2) together with the poses and points. Otherwise it
         /// stays fixed (still used in the projection).
         public var estimateDistortion: Bool = false
-
-        public enum DampingMode: Sendable { case absolute, marquardt }
+        /// Also estimate each camera's principal point, as an offset from the given one with a Gaussian
+        /// prior of this σ in px (`State.principalPointOffsets`). nil keeps them fixed. Not together with
+        /// `estimateDistortion`.
+        public var principalPointSigmaPx: Float? = nil
+        /// Cameras whose principal point stays at the state's offset while the others' are estimated.
+        public var fixedPrincipalPoints: Set<Int> = []
+        /// Also estimate the lens all cameras share (self-calibration): one scale of the given focal lengths with
+        /// a Gaussian prior of this σ around 1 (`State.focalScale`), and k1, k2. nil keeps them fixed. Not together
+        /// with `estimateDistortion`.
+        public var focalSigma: Float? = nil
+        /// Stop once an accepted step lowers the cost by less than this fraction (0: take all `iterations`).
+        public var relativeTolerance: Float = 0
 
         public init(
             iterations: Int = 5,
@@ -98,9 +104,6 @@ public enum BundleAdjustment {
             scaleAwareGauge: Bool = false,
             huberThreshold: Float? = nil,
             lmInitialDamping: Float = 0,
-            lmDecay: Float = 0.5,
-            adaptiveLM: Bool = false,
-            dampingMode: DampingMode = .absolute,
             priorRotationSigmaDeg: Float? = nil,
             priorPositionSigma: Float? = nil,
             relativePriorRotationSigmaDeg: Float? = nil,
@@ -110,15 +113,11 @@ public enum BundleAdjustment {
         ) {
             precondition(iterations > 0)
             precondition(lmInitialDamping >= 0)
-            precondition(lmDecay > 0)
             self.iterations = iterations
             self.freezeFirstCamera = freezeFirstCamera
             self.scaleAwareGauge = scaleAwareGauge
             self.huberThreshold = huberThreshold
             self.lmInitialDamping = lmInitialDamping
-            self.lmDecay = lmDecay
-            self.adaptiveLM = adaptiveLM
-            self.dampingMode = dampingMode
             self.priorRotationSigmaDeg = priorRotationSigmaDeg
             self.priorPositionSigma = priorPositionSigma
             self.relativePriorRotationSigmaDeg = relativePriorRotationSigmaDeg
@@ -147,16 +146,28 @@ public enum BundleAdjustment {
         precondition(!observations.isEmpty)
 
         var current = state
+        let principalPointWeight = principalPointWeight(parameters)
+        if parameters.principalPointSigmaPx != nil {
+            precondition(!parameters.estimateDistortion, "principal points and distortion are not estimated together")
+            if current.principalPointOffsets.isEmpty {
+                current.principalPointOffsets = Array(repeating: SIMD2(0, 0), count: state.viewmats.count)
+            }
+        }
+        let focalWeight = focalWeight(parameters)
+        precondition(focalWeight == 0 || !parameters.estimateDistortion, "the shared lens already has the distortion")
+        func priorCost(_ s: State) -> Float {
+            (prior?.cost(s) ?? 0) + principalPointCost(s, weight: principalPointWeight) + focalCost(s, weight: focalWeight)
+        }
         var residualNorms: [Float] = []
         var lambda = parameters.lmInitialDamping
         residualNorms.append(residualNorm(state: current, intrinsics: intrinsics, observations: observations))
-        let marquardt = parameters.dampingMode == .marquardt
         let prior = PosePrior(parameters: parameters, viewmats: priorViewmats)
         let layout = ObservationLayout(intrinsics: intrinsics, observations: observations, nPt: state.points.count)
-        var currentCost = marquardt
-            ? robustCost(state: current, intrinsics: intrinsics, observations: observations,
-                         huberThreshold: parameters.huberThreshold) + (prior?.cost(current) ?? 0)
-            : 0
+        func cost(_ s: State) -> Float {
+            robustCost(state: s, intrinsics: intrinsics, observations: observations,
+                       huberThreshold: parameters.huberThreshold) + priorCost(s)
+        }
+        var currentCost = cost(current)
         for _ in 0..<parameters.iterations {
             let candidate = singleGaussNewtonStep(
                 state: current, intrinsics: intrinsics,
@@ -166,43 +177,24 @@ public enum BundleAdjustment {
                 scaleAwareGauge: parameters.scaleAwareGauge,
                 huberThreshold: parameters.huberThreshold,
                 lmDamping: lambda,
-                dampingMode: parameters.dampingMode,
                 estimateDistortion: parameters.estimateDistortion,
-                prior: prior
+                prior: prior,
+                principalPointWeight: principalPointWeight,
+                fixedPrincipalPoints: parameters.fixedPrincipalPoints,
+                focalWeight: focalWeight
             )
-            if marquardt && parameters.adaptiveLM {
-                // Accept/reject on the objective (Huber cost). Accept: λ/3; reject: λ×4.
-                let candCost = robustCost(
-                    state: candidate, intrinsics: intrinsics, observations: observations,
-                    huberThreshold: parameters.huberThreshold) + (prior?.cost(candidate) ?? 0)
-                if candCost < currentCost {
-                    current = candidate
-                    currentCost = candCost
-                    residualNorms.append(residualNorm(state: current, intrinsics: intrinsics, observations: observations))
-                    lambda = max(lambda / 3, 1e-9)
-                } else {
-                    residualNorms.append(residualNorms.last ?? 0)
-                    lambda *= 4
-                    if lambda > 1e6 { break }   // more damping won't lower it = converged
-                }
-            } else if parameters.adaptiveLM {
-                // Accept/reject on RMS residual (simple Madsen-Nielsen). Accept: λ/3; reject: λ×2.
-                let beforeRes = residualNorms.last ?? Float.infinity
-                let afterRes = residualNorm(state: candidate, intrinsics: intrinsics, observations: observations)
-                if afterRes < beforeRes {
-                    current = candidate
-                    residualNorms.append(afterRes)
-                    lambda = max(lambda * (1.0 / 3.0), 1e-8)
-                } else {
-                    // Reject and leave the state unchanged
-                    residualNorms.append(beforeRes)
-                    lambda = lambda > 0 ? lambda * 2.0 : 1e-4
-                    if lambda > 1e10 { break }
-                }
-            } else {
+            let candidateCost = cost(candidate)
+            if candidateCost < currentCost {
+                let converged = currentCost - candidateCost < parameters.relativeTolerance * currentCost
                 current = candidate
+                currentCost = candidateCost
                 residualNorms.append(residualNorm(state: current, intrinsics: intrinsics, observations: observations))
-                lambda *= parameters.lmDecay
+                lambda = max(lambda / 3, 1e-9)
+                if converged { break }
+            } else {
+                residualNorms.append(residualNorms.last ?? 0)
+                lambda *= 4
+                if lambda > 1e6 { break }   // more damping won't lower it = converged
             }
         }
         return Result(state: current, residualNorms: residualNorms)
@@ -226,38 +218,97 @@ public enum BundleAdjustment {
         scaleAwareGauge: Bool = false,
         huberThreshold: Float? = nil,
         lmDamping: Float = 0,
-        dampingMode: Parameters.DampingMode = .absolute,
         estimateDistortion: Bool = false,
-        prior: PosePrior? = nil
+        prior: PosePrior? = nil,
+        principalPointWeight: Float = 0,
+        fixedPrincipalPoints: Set<Int> = [],
+        focalWeight: Float = 0
     ) -> State {
         let nCam = state.viewmats.count
         let nPt = state.points.count
         let firstFree = freezeFirstCamera ? 1 : 0
         let nFree = nCam - firstFree
-        guard nFree > 0 || estimateDistortion else { return state }
+        let estimatePrincipalPoints = principalPointWeight > 0
+        let estimateLens = focalWeight > 0
+        guard nFree > 0 || estimateDistortion || estimatePrincipalPoints || estimateLens else { return state }
         let layout = layout ?? ObservationLayout(intrinsics: intrinsics, observations: observations, nPt: nPt)
-        let marquardt = dampingMode == .marquardt && lmDamping > 0
-        let D = 6 * nFree + (estimateDistortion ? 2 : 0)
+        let nOffsets = estimatePrincipalPoints ? 2 * nCam : 0
+        let nLens = estimateLens ? sharedCameraUnknowns : 0
+        let D = 6 * nFree + (estimateDistortion ? 2 : 0) + nOffsets + nLens
         let kOff = 6 * nFree
+        let pOff = D - nOffsets - nLens
+        let solvedIntrinsics = solvedIntrinsics(intrinsics, state)
 
-        // --- 1. Linearize and eliminate the points (Marquardt damps the point blocks too, which
-        // keeps low-parallax points from blowing up) ---
-        let pointDamping = marquardt ? lmDamping : 0
+        // --- 1. Linearize and eliminate the points (the damping of the point blocks keeps
+        // low-parallax points from blowing up) ---
         var system: ReducedSystem
         var gpu: (lin: MLXArray, pdata: MLXArray)?
         var cpu: (lin: [Double], pdata: [Double])?
         if nPt >= gpuMinPoints {
             let r = reduceGPU(state: state, layout: layout, huberThreshold: huberThreshold,
-                              pointDamping: pointDamping, firstFree: firstFree,
-                              estimateDistortion: estimateDistortion)
+                              pointDamping: lmDamping, firstFree: firstFree,
+                              estimateDistortion: estimateDistortion, appendedRows: nOffsets + nLens)
             system = r.system
             gpu = (r.lin, r.pdata)
         } else {
-            let lin = linearizeCPU(state: state, intrinsics: intrinsics, layout: layout, huberThreshold: huberThreshold)
-            let pdata = pointQRCPU(lin: lin, layout: layout, lambda: Double(pointDamping))
+            let lin = linearizeCPU(state: state, intrinsics: solvedIntrinsics,
+                                   layout: layout, huberThreshold: huberThreshold)
+            let pdata = pointQRCPU(lin: lin, layout: layout, lambda: Double(lmDamping))
             system = pointReduceCPU(lin: lin, pdata: pdata, layout: layout, firstFree: firstFree,
-                                    estimateDistortion: estimateDistortion)
+                                    estimateDistortion: estimateDistortion, appendedRows: nOffsets + nLens)
             cpu = (lin, pdata)
+        }
+        // The principal point offsets' rows, from the same linearization and point elimination
+        var gpuHost: (lin: [Float], pdata: [Float])?
+        if estimatePrincipalPoints || estimateLens, let gpu {
+            gpuHost = (lin: gpu.lin.hostValues(Float.self), pdata: gpu.pdata.hostValues(Float.self))
+        }
+        if estimatePrincipalPoints {
+            let diagonal: [Float]
+            if let host = gpuHost {
+                diagonal = reducePrincipalPoints(
+                    lin: host.lin, pdata: host.pdata, layout: layout, huberThreshold: huberThreshold, firstFree: firstFree,
+                    first: pOff, dimension: D, lhs: &system.lhs, rhs: &system.rhs)
+            } else {
+                diagonal = reducePrincipalPoints(
+                    lin: cpu!.lin, pdata: cpu!.pdata, layout: layout, huberThreshold: huberThreshold, firstFree: firstFree,
+                    first: pOff, dimension: D, lhs: &system.lhs, rhs: &system.rhs)
+            }
+            for cam in 0..<nCam {
+                for axis in 0..<2 {
+                    let i = pOff + 2 * cam + axis
+                    system.rhs[i] -= principalPointWeight * state.principalPointOffsets[cam][axis]
+                    system.lhs[i * (D + 1)] += principalPointWeight
+                        + lmDamping * (diagonal[cam] + principalPointWeight) + 1e-9
+                }
+            }
+        }
+        if estimateLens {
+            // `system` as an argument: a captured one could not give its parts to the prior below (exclusive access).
+            func reduce<T: BinaryFloatingPoint & SIMDScalar>(_ lin: [T], _ pdata: [T], _ system: inout ReducedSystem) -> SIMD3<Double> {
+                reduceSharedCamera(lin: lin, pdata: pdata, layout: layout, intrinsics: solvedIntrinsics, focalScale: state.focalScale,
+                                   huberThreshold: huberThreshold, firstFree: firstFree, offsets: estimatePrincipalPoints ? pOff : nil,
+                                   dimension: D, system: &system)
+            }
+            var diagonal: SIMD3<Double>
+            if let host = gpuHost { diagonal = reduce(host.lin, host.pdata, &system) } else { diagonal = reduce(cpu!.lin, cpu!.pdata, &system) }
+            diagonal.x += Double(focalWeight)
+            system.rhs[D - nLens] -= focalWeight * (state.focalScale - 1)
+            system.lhs[(D - nLens) * (D + 1)] += focalWeight
+            for a in 0..<nLens { system.lhs[(D - nLens + a) * (D + 1)] += lmDamping * Float(diagonal[a]) + 1e-9 }
+        }
+        if estimatePrincipalPoints {
+            // A fixed offset's row becomes `1·δ = 0`.
+            for cam in fixedPrincipalPoints {
+                for i in (pOff + 2 * cam)..<(pOff + 2 * cam + 2) {
+                    for j in 0..<D {
+                        system.lhs[i * D + j] = 0
+                        system.lhs[j * D + i] = 0
+                    }
+                    system.lhs[i * (D + 1)] = 1
+                    system.rhs[i] = 0
+                }
+            }
         }
 
         // --- 2. Prior-pose constraint and damping on the reduced diagonal ---
@@ -268,23 +319,14 @@ public enum BundleAdjustment {
             let fI = camI - firstFree
             for r in 0..<6 {
                 let i = (fI * 6 + r) * (D + 1)
-                if marquardt {
-                    // Marquardt: scale the undamped diagonal by (1+λ); a small floor keeps
-                    // unobserved components non-singular.
-                    system.lhs[i] += lmDamping * (system.camDiag[camI * 6 + r] + priorDiag[camI * 6 + r]) + 1e-9
-                } else if lmDamping > 0 {
-                    system.lhs[i] += lmDamping
-                }
+                // Scale the undamped diagonal by (1+λ); a small floor keeps unobserved components
+                // non-singular.
+                system.lhs[i] += lmDamping * (system.camDiag[camI * 6 + r] + priorDiag[camI * 6 + r]) + 1e-9
             }
         }
         if estimateDistortion {
             for a in 0..<2 {
-                let i = (kOff + a) * (D + 1)
-                if marquardt {
-                    system.lhs[i] += lmDamping * system.kDiag[a] + 1e-9
-                } else if lmDamping > 0 {
-                    system.lhs[i] += lmDamping
-                }
+                system.lhs[(kOff + a) * (D + 1)] += lmDamping * system.kDiag[a] + 1e-9
             }
         }
 
@@ -327,7 +369,7 @@ public enum BundleAdjustment {
         }
 
         // --- 5. Back-substitute the points ---
-        let deltaPt: [Float]
+        var deltaPt: [Float]
         if let gpu {
             deltaPt = backSubstituteGPU(lin: gpu.lin, pdata: gpu.pdata, layout: layout,
                                         deltaCam: deltaCam, deltaK: deltaK)
@@ -336,6 +378,26 @@ public enum BundleAdjustment {
                                         deltaCam: deltaCam, deltaK: deltaK)
         } else {
             deltaPt = [Float](repeating: 0, count: nPt * 3)
+        }
+
+        let deltaOffsets = estimatePrincipalPoints
+            ? (0..<nCam).map { SIMD2(solution[pOff + 2 * $0], solution[pOff + 2 * $0 + 1]) } : []
+        if let host = gpuHost {
+            backSubstitutePrincipalPoints(lin: host.lin, pdata: host.pdata, layout: layout, huberThreshold: huberThreshold,
+                                          delta: deltaOffsets, deltaPt: &deltaPt)
+        } else if estimatePrincipalPoints, let cpu {
+            backSubstitutePrincipalPoints(lin: cpu.lin, pdata: cpu.pdata, layout: layout, huberThreshold: huberThreshold,
+                                          delta: deltaOffsets, deltaPt: &deltaPt)
+        }
+
+        let deltaLens = estimateLens
+            ? SIMD3<Double>(Double(solution[D - 3]), Double(solution[D - 2]), Double(solution[D - 1])) : SIMD3<Double>(repeating: 0)
+        if estimateLens {
+            func substitute<T: BinaryFloatingPoint & SIMDScalar>(_ lin: [T], _ pdata: [T]) {
+                backSubstituteSharedCamera(lin: lin, pdata: pdata, layout: layout, intrinsics: solvedIntrinsics, focalScale: state.focalScale,
+                                           huberThreshold: huberThreshold, delta: deltaLens, deltaPt: &deltaPt)
+            }
+            if let host = gpuHost { substitute(host.lin, host.pdata) } else if let cpu { substitute(cpu.lin, cpu.pdata) }
         }
 
         // --- 6. Update state ---
@@ -358,9 +420,13 @@ public enum BundleAdjustment {
             newPoints[j].z += deltaPt[j * 3 + 2]
         }
         var distortion = state.distortion
-        distortion.k1 += deltaK.x
-        distortion.k2 += deltaK.y
-        return State(viewmats: newViewmats, points: newPoints, distortion: distortion)
+        distortion.k1 += deltaK.x + Float(deltaLens.y)
+        distortion.k2 += deltaK.y + Float(deltaLens.z)
+        var next = State(viewmats: newViewmats, points: newPoints, distortion: distortion)
+        next.principalPointOffsets = estimatePrincipalPoints
+            ? zip(state.principalPointOffsets, deltaOffsets).map { $0 + $1 } : state.principalPointOffsets
+        next.focalScale = state.focalScale + Float(deltaLens.x)
+        return next
     }
 
     /// Solves the reduced camera system `lhs · x = rhs` (`lhs` row-major `dimension²`) with
@@ -411,7 +477,7 @@ public enum BundleAdjustment {
         let per = MLX.which(valid, rho(mag), penalty)
         let total = per.sum()
         eval(total)
-        return total.item(Float.self)
+        return total.hostValues(Float.self)[0]
     }
 
     /// Prior-pose constraint term. With the left perturbation (R' = exp(ω)R, t' = exp(ω)t + v):
@@ -617,8 +683,8 @@ public enum BundleAdjustment {
         let sumSq = (sqMag * valid).sum()
         let count = valid.sum()
         eval(sumSq, count)
-        let cs = count.item(Float.self)
+        let cs = count.hostValues(Float.self)[0]
         if cs <= 0 { return 0 }
-        return (sumSq.item(Float.self) / cs).squareRoot()
+        return (sumSq.hostValues(Float.self)[0] / cs).squareRoot()
     }
 }

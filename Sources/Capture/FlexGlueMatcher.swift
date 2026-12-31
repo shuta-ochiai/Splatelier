@@ -149,7 +149,7 @@ public final class FlexGlueMatcher: @unchecked Sendable {
     /// that runs the MLX work.
     public func descriptorInput(_ image: MLXArray) throws -> MLMultiArray {
         let h = Self.inputHeight, w = Self.inputWidth
-        let values = Self.resize(image.asType(.float32), h: h, w: w).transposed(2, 0, 1).asArray(Float.self)
+        let values = Self.resize(image.asType(.float32), h: h, w: w).transposed(2, 0, 1).hostValues(Float.self)
         let a = try MLMultiArray(shape: [1, 3, NSNumber(value: h), NSNumber(value: w)], dataType: .float32)
         values.withUnsafeBufferPointer { src in
             a.dataPointer.bindMemory(to: Float.self, capacity: values.count).update(from: src.baseAddress!, count: values.count)
@@ -312,7 +312,7 @@ public final class FlexGlueMatcher: @unchecked Sendable {
             let valid = inside .&& (err .< maxCyclePx) .&& (confidence .> filterThreshold)
             let pj = (p + 1) / 2 * MLXArray([sizes[j].x, sizes[j].y])
             eval(valid, pj, confidence)
-            let v = valid.asArray(Bool.self), q = pj.asArray(Float.self), cc = confidence.asArray(Float.self)
+            let v = valid.hostValues(Bool.self), q = pj.hostValues(Float.self), cc = confidence.hostValues(Float.self)
             for (m, ok) in v.enumerated() where ok {
                 let a = kps[i][m], b = SIMD2<Float>(q[2 * m], q[2 * m + 1])
                 if i == 0 { pa.append(a); pb.append(b) } else { pa.append(b); pb.append(a) }

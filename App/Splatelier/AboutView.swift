@@ -45,7 +45,7 @@ private let licenseEntries: [LicenseEntry] = [
     LicenseEntry(name: "spz-swift", license: "MIT", file: "spz-swift"),
     LicenseEntry(name: "MetalSplatter", license: "MIT", file: "MetalSplatter"),
     LicenseEntry(name: "cadmpeg", license: "Apache-2.0", file: "cadmpeg"),
-    // The experimental wide-angle loop closure: its matcher is built in.
+    // The wide-angle loop closure: its matcher is built in.
     LicenseEntry(name: "FlexGlue", license: "MIT", file: "FlexGlue"),
 ]
 

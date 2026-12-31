@@ -235,7 +235,7 @@ public enum CaptureOpticalFlow {
         let flat = frame.imageFloat
             .take(MLXArray(rows), axis: 0)
             .take(MLXArray(cols), axis: 1)
-            .asArray(Float.self)   // [h, w, 3]
+            .hostValues(Float.self)   // [h, w, 3]
         var luma = [Float](repeating: 0, count: w * h)
         for i in 0..<(w * h) {
             let off = i * 3

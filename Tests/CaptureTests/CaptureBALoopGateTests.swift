@@ -15,11 +15,7 @@ private let gateK = (fx: Float(500), fy: Float(500), cx: Float(320), cy: Float(2
 
 /// Camera with identity rotation and center (x, 0, 0) (+Z forward).
 private func gateFrame(x: Float) -> CapturedFrame {
-    CapturedFrame(
-        image: MLXArray.zeros([2, 2, 3]),
-        viewmat: [1, 0, 0, -x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-        intrinsics: gateK, width: 640, height: 480, timestamp: 0
-    )
+    poseOnlyFrame(viewmat: viewmat(center: SIMD3(x, 0, 0)), intrinsics: gateK, width: 640, height: 480)
 }
 
 /// Integer keypoint of a point projected into the camera centered at (cx, 0, 0) (pixel center +0.5

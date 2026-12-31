@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Splatelier contributors
+//
+// `GPUStage`: the stages around training that run on MLX go on after the system aborted one of their command buffers.
+// Without it MLX ends the process.
+
+import Foundation
+import MLX
+import simd
+import Testing
+@testable import Capture
+@testable import Trainer
+
+@Suite(.serialized)
+struct GPUStageAbortTests {
+    /// The log lines a stage's GPU work lies between.
+    private static let lines = [
+        "intake": ("CapturedScene:", "pre-BA scene scale"),
+        "poses": ("pre-BA scene scale", "post-BA scene scale"),
+    ]
+
+    /// Prepares the plane's geometry with the `chosen` command buffers of `stage` aborted, in its first `attempts`
+    /// attempts. Returns also how many the stage committed (in its last attempt), how many were aborted, and the retries logged.
+    private func prepare(_ stage: String, aborting chosen: Set<Int>, attempts: Int = 1, code: Int = 14) throws
+        -> (geometry: CaptureGeometry, committed: Int, aborted: Int, retries: Int) {
+        let (first, last) = Self.lines[stage]!
+        var started = 0, committed = 0, aborted = 0, retries = 0
+        defer { MetalAborts.disarm() }
+        let geometry = try Stream.withNewDefaultStream {
+            try CaptureTraining.prepareGeometry(scene: planeScene(), mvsDownscale: 1) { line in
+                if line.contains("running the stage again") { retries += 1; aborted += MetalAborts.disarm().aborted }
+                if line.hasPrefix(last) {
+                    let counts = MetalAborts.disarm()
+                    committed = counts.committed
+                    aborted += counts.aborted
+                }
+                if line.hasPrefix(first) || (started > 0 && retries == started) {
+                    started += 1
+                    MetalAborts.arm(started <= attempts ? chosen : [], code: code)
+                }
+            }
+        }
+        return (geometry, committed, aborted, retries)
+    }
+
+    /// The first, a middle and the last command buffer of each stage: it is run again, and the geometry comes out as
+    /// without the abort.
+    @Test(arguments: ["intake", "poses"])
+    func geometryStageRunsAgain(stage: String) throws {
+        let plain = try prepare(stage, aborting: [])
+        #expect(plain.committed > 2 && plain.retries == 0)
+        let truth = planeScene().frames.map { FrameSubsampler.cameraCenter(viewmat: $0.viewmat) }
+        for chosen in sweep(plain.committed) {
+            let (geometry, _, aborted, retries) = try prepare(stage, aborting: [chosen])
+            // Bundle adjustment does not take the same number of steps every time: the last ones may not come.
+            #expect(retries == aborted && (aborted == 1 || chosen > plain.committed / 2), "command buffer \(chosen) of \(plain.committed)")
+            let centers = geometry.scene.frames.map { FrameSubsampler.cameraCenter(viewmat: $0.viewmat) }
+            #expect(centers.count == truth.count && zip(centers, truth).allSatisfy { simd_distance($0, $1) < 0.01 })
+            let depths = try geometry.depthViews()
+            #expect(depths.count == truth.count)
+            let median = try #require(GaussianOpacityField.medianDepth(depths))
+            #expect(abs(median - 2) < 0.02, "depth \(median)")
+        }
+    }
+
+    /// An abort in every attempt ends in an error the app shows, after two more attempts; a GPU error that is no abort
+    /// (8: out of memory) at once.
+    @Test
+    func geometryStageGivesUp() throws {
+        for (code, retried) in [(3, true), (8, false)] {
+            let error = #expect(throws: GPUStage.Failure.self) {
+                try prepare("poses", aborting: [2], attempts: 3, code: code)
+            }
+            #expect(error?.stage == "poses" && (error?.abort != nil) == retried)
+        }
+        #expect(try prepare("poses", aborting: [2], attempts: 2).retries == 2)
+    }
+
+    private func sweep(_ committed: Int) -> [Int] {
+        if ProcessInfo.processInfo.environment["ABORT_SWEEP"] != nil { print("SWEEP \(committed)"); return Array(1...committed) }
+        return [1, committed / 2, committed]
+    }
+}
+
+/// 14 cameras in a row, 4 px of parallax apart, in front of a textured plane at 2 m.
+func planeScene() -> CapturedScene {
+    let w = 160, h = 120, n = 14, shift = 4, f: Float = 150, depth: Float = 2
+    let wide = w + shift * (n - 1)
+    var rng = SplitMix64(seed: 5)
+    var cells = [UInt8](repeating: 0, count: (wide / 4 + 1) * (h / 4 + 1))
+    for i in cells.indices { cells[i] = UInt8(truncatingIfNeeded: rng.next()) }
+    let frames = (0..<n).map { i -> CapturedFrame in
+        var rgb = [UInt8](repeating: 0, count: w * h * 3)
+        for y in 0..<h { for x in 0..<w {
+            let v = cells[y / 4 * (wide / 4 + 1) + (x + shift * i) / 4]
+            for c in 0..<3 { rgb[(y * w + x) * 3 + c] = v }
+        } }
+        let image = MLXArray(rgb, [h, w, 3])
+        return CapturedFrame(
+            image: image, viewmat: viewmat(center: SIMD3(Float(i * shift) * depth / f, 0, 0)),
+            intrinsics: (f, f, Float(w) / 2, Float(h) / 2), width: w, height: h, timestamp: Double(i))
+    }
+    var points: [SIMD3<Float>] = []
+    for x in 0..<24 { for y in 0..<12 { points.append(SIMD3(Float(x) * 0.08 - 0.7, Float(y) * 0.1 - 0.55, depth)) } }
+    return CapturedScene(frames: frames, sparsePoints: points)
+}
