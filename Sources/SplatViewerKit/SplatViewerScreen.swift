@@ -347,7 +347,7 @@ public struct SplatViewerScreen: View {
             hintRow("arrow.up.left.and.arrow.down.right", "Zoom", "Pinch")
             hintRow("scope", "Focus", "Double-tap a point to zoom in and orbit around it")
             hintRow("ruler", "Measure", "Turn on Measure, then tap 2 points")
-            hintRow("crop", "Crop", "Edit, then Crop, then drag a handle of the box or sphere")
+            hintRow("crop", "Crop", "Edit, then Crop, then drag a handle of the box or sphere, or pick Lasso and draw a loop around what to crop")
             hintRow("aqi.medium", "Floaters", "Edit, then Floaters, then tap a floater or Auto Detect")
             hintRow("rotate.3d", "Orient", "Display, then Orient, then turn the model until it stands upright")
             if model.hasCAD {
@@ -358,7 +358,7 @@ public struct SplatViewerScreen: View {
             hintRow("arrow.up.left.and.arrow.down.right", "Zoom", "Pinch or scroll")
             hintRow("scope", "Focus", "Double-click a point to zoom in and orbit around it")
             hintRow("ruler", "Measure", "Turn on Measure, then click 2 points")
-            hintRow("crop", "Crop", "Edit, then Crop, then drag a handle of the box or sphere")
+            hintRow("crop", "Crop", "Edit, then Crop, then drag a handle of the box or sphere, or pick Lasso and draw a loop around what to crop")
             hintRow("aqi.medium", "Floaters", "Edit, then Floaters, then click a floater or Auto Detect")
             hintRow("rotate.3d", "Orient", "Display, then Orient, then turn the model until it stands upright")
             if model.hasCAD {

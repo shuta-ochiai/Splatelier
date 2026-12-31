@@ -795,12 +795,12 @@
         }
       }
     },
-    "Edit, then Crop, then drag a handle of the box or sphere" : {
+    "Edit, then Crop, then drag a handle of the box or sphere, or pick Lasso and draw a loop around what to crop" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「編集」→「切り抜き」の順に選び、ボックスか球のハンドルをドラッグします"
+            "value" : "「編集」→「切り抜き」の順に選び、ボックスか球のハンドルをドラッグするか、「なげなわ」で切り抜く範囲を囲みます"
           }
         }
       }
