@@ -222,6 +222,11 @@ func runSurfelPreviewReplay(
             metricShots += 1
         }
         guard isShot || isVideo else { continue }
+        let levelHist = (0..<map.levelCount).map { l in surfels.filter { $0.level == l }.count }
+        print(String(format: "[surfel] frame %d/%d: %d surfels shown (by level %@), cells %d",
+                     k + 1, frames.count, surfels.count,
+                     levelHist.map(String.init).joined(separator: "/") as NSString,
+                     map.cellCounts.reduce(0, +)))
         let (fixed, _) = render(model, fixedView)
         let washed = (1 - nowAlpha.expandedDimensions(axis: 2)) * ((1 - wash) * camCrop + wash)
         let overlay = now + washed
@@ -270,11 +275,6 @@ func runSurfelPreviewReplay(
             sceneKitRows.append(MLX.concatenated([overlay, sk], axis: 1))
         }
         #endif
-        let levelHist = (0..<map.levelCount).map { l in surfels.filter { $0.level == l }.count }
-        print(String(format: "[surfel] frame %d/%d: %d surfels shown (by level %@), cells %d",
-                     k + 1, frames.count, surfels.count,
-                     levelHist.map(String.init).joined(separator: "/") as NSString,
-                     map.cellCounts.reduce(0, +)))
         if k == frames.count - 1, let model {
             try PLYWriter.writeGaussianPLY(model: model, to: outDir.appendingPathComponent("surfel.ply"), yUpWorld: true)
         }

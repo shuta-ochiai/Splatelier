@@ -32,4 +32,12 @@ if [ ! -f "$REL_BIN/mlx.metallib" ]; then
     fi
 fi
 
+# The viewer's renderer (render-path, view) loads its shaders from MetalSplatter's bundle, where some of
+# SwiftPM's build systems leave them uncompiled.
+SPLAT_BUNDLE="$REL_BIN/MetalSplatter_MetalSplatter.bundle"
+if [ -f "$SPLAT_BUNDLE/SplatProcessing.metal" ] && [ ! -f "$SPLAT_BUNDLE/default.metallib" ]; then
+    echo "[run-release] compiling the viewer's shaders…" >&2
+    (cd "$SPLAT_BUNDLE" && xcrun metal -I . ./*.metal -o default.metallib >&2)
+fi
+
 exec "$REL_BIN/splatelier" "$@"
