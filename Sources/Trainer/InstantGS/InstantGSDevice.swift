@@ -26,6 +26,7 @@ public final class InstantGSDevice: @unchecked Sendable {
     static let sourceOrder = [
         "igs_common", "igs_forward", "igs_binning", "igs_tile_lists", "igs_render", "igs_loss", "igs_backward", "igs_step",
         "igs_storage", "igs_statistics", "igs_structure_tensor", "igs_densification", "igs_knn", "igs_init",
+        "igs_geometry", "igs_multiview", "igs_variant", "igs_geometry_view",
     ]
 
     public let device: MTLDevice

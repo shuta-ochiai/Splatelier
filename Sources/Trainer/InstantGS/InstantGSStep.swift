@@ -50,7 +50,7 @@ public struct InstantGSStepSettings {
     /// Whether the densification statistics are bound to the Adam step (bindStep: only while the storage retains
     /// them); `collectDensificationStats` alone selects the abs-gradient backward variant.
     public var densificationStatsBound = true
-    /// The app variant's near plane; nil: upstream's 0.2.
+    /// The app variant's near plane (InstantGSVariant.nearPlane); nil: upstream's 0.2.
     public var nearPlane: Float? = nil
 }
 

@@ -264,7 +264,7 @@ public final class InstantGSRasterizer {
         replay = InstantGSPairReplay(device: device)
     }
 
-    /// A second rasterizer for draws between the training steps: `other`'s work buffers, which hold
+    /// A second rasterizer for draws between the training steps (InstantGSPreview): `other`'s work buffers, which hold
     /// nothing from one draw to the next, with pair capacities, an overflow flag and readback slots of its own.
     init(sharingStateOf other: InstantGSRasterizer) {
         dev = other.dev
@@ -359,7 +359,7 @@ public final class InstantGSRasterizer {
         public var storeCov2D = false
         public var training = true
         public var renderFP16 = false
-        /// The app variant's near plane; nil: upstream's 0.2.
+        /// The app variant's near plane (InstantGSVariant.nearPlane); nil: upstream's 0.2.
         public var nearPlane: Float? = nil
         /// Stops after the tiles' sorted splat lists; only with `keepOpen`.
         public var listsOnly = false
