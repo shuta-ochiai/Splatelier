@@ -26,7 +26,7 @@ func geometryKeepsDepthMapsOnDiskExactly() throws {
     let url = file!.url
     let empty = CapturedScene(frames: [], sparsePoints: [])
     var geometry: CaptureGeometry? = CaptureGeometry(
-        capturedFrameCount: 0, scene: empty, weightByTimestamp: nil, sceneScale: 1, mvsVoxelSize: nil,
+        capturedFrameCount: 0, scene: empty, sceneScale: 1, mvsVoxelSize: nil,
         seedCloud: nil, depthMaps: file)
     file = nil
 

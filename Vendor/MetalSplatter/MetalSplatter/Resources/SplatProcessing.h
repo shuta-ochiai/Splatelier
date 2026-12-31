@@ -35,9 +35,10 @@ float3 calcCovariance2D(float3 viewPos,
                         float focalX,
                         float focalY,
                         float tanHalfFovX,
-                        float tanHalfFovY);
+                        float tanHalfFovY,
+                        float filterVariance);
 
-void decomposeCovariance(float3 cov2D, thread float2 &v1, thread float2 &v2);
+void decomposeCovariance(float3 cov2D, float minHalfGap, thread float2 &v1, thread float2 &v2);
 
 // MARK: - Vertex Processing
 
@@ -49,6 +50,7 @@ FragmentIn splatVertex(Splat splat,
                        uint relativeVertexIndex,
                        device const half* shCoefficients,
                        SHDegree shDegree,
+                       ScreenFilter filter,
                        uint splatIndex);
 
 // MARK: - Fragment Processing

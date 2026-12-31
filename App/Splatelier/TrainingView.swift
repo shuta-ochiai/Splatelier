@@ -69,7 +69,7 @@ private struct TrainingHelp: Identifiable {
     static let cap = TrainingHelp(
         id: "cap",
         title: String(localized: "Gaussian cap"),
-        message: String(localized: "Maximum number of Gaussians. Training starts from 5/6 of it (initial points beyond that are thinned out) and grows to it by splitting along edges. Lower is lighter and runs cooler; higher keeps more detail.")
+        message: String(localized: "About how many Gaussians the model may have. Training starts from at most 5/6 of it (initial points beyond that are thinned out) and adds Gaussians where detail is missing until it reaches the cap; the result can end up somewhat above it. Lower is lighter and runs cooler; higher keeps more detail.")
     )
 }
 
@@ -206,8 +206,8 @@ struct TrainingView: View {
         }
     }
 
-    /// Viewer for the trained capture, with sharing and "Train more" wired to this model. Naming
-    /// can also be done with its rename button.
+    /// Viewer for the trained capture, with sharing wired to this model. Naming can also be done with
+    /// its rename button.
     private func viewerScreen(_ target: ViewerTarget) -> some View {
         var shareItems = [SplatExportShare.item(for: target.plyURL)]
         if let mesh = vm.meshOBJURL {
@@ -229,14 +229,6 @@ struct TrainingView: View {
             name: CaptureMetadataName.load(for: target.plyURL),
             shareItems: shareItems,
             cropExport: SplatExportShare.cropExport,
-            onTrainMore: vm.canContinueTraining && !vm.isGeneratingMesh ? {
-                // Back to this screen's log, then continue; the viewer opens again when it ends.
-                vm.viewerTarget = nil
-                vm.continueTraining()
-            } : nil,
-            trainMoreMessage: AppFeatures.meshGeneration
-                ? String(localized: "Trains \(TrainingViewModel.continueIterationCount) more iterations on this result, then rebuilds the mesh. It takes a minute or two, and the result is replaced.")
-                : String(localized: "Trains \(TrainingViewModel.continueIterationCount) more iterations on this result. It takes a minute or two, and the result is replaced."),
             onRename: { newName in
                 vm.captureName = newName
                 vm.saveCaptureName()
@@ -289,14 +281,13 @@ struct TrainingView: View {
         .accessibilityLabel("Preview of the model")
     }
 
-    /// Time and GPU memory in one small line under the progress. The peak turns red above the 3 GB
-    /// the PocketGS paper aims under. Builds without the developer info show the time alone.
+    /// Time and GPU memory in one small line under the progress. Builds without the developer info
+    /// show the time alone.
     private var metricsCard: some View {
         HStack(spacing: 12) {
             metricItem("Elapsed", formatElapsed(vm.elapsedSec))
             if AppFeatures.developerInfo {
-                metricItem("GPU peak", formatBytes(vm.peakMemoryBytes),
-                           isMet: vm.peakMemoryBytes < 3 * 1024 * 1024 * 1024)
+                metricItem("GPU peak", formatBytes(vm.peakMemoryBytes))
                 metricItem("GPU active", formatBytes(vm.activeMemoryBytes))
             }
         }
@@ -306,12 +297,10 @@ struct TrainingView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func metricItem(_ title: LocalizedStringKey, _ value: String, isMet: Bool = true) -> some View {
+    private func metricItem(_ title: LocalizedStringKey, _ value: String) -> some View {
         HStack(spacing: 4) {
             Text(title).foregroundStyle(.secondary)
-            // Ternary inference between HierarchicalShapeStyle and Color fails, so make Color
-            // explicit.
-            Text(value).foregroundStyle(isMet ? Color.primary : Color.red)
+            Text(value)
         }
     }
 
@@ -327,7 +316,6 @@ struct TrainingView: View {
         return String(format: "%.0f MB", mb)
     }
 
-    /// Iterations and the Gaussian cap in one card.
     /// Before training: the settings in one row, which opens them in a sheet (so the preview card
     /// keeps its room above).
     private var trainingSettingsRow: some View {
@@ -336,7 +324,7 @@ struct TrainingView: View {
                 Label("Training settings", systemImage: "gearshape")
                     .foregroundStyle(.primary)
                 Spacer()
-                Text("\(vm.iterations) · \(vm.gaussianCap / 1000)k")
+                Text("\(vm.gaussianCap / 1000)k")
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Image(systemName: "chevron.right")
@@ -349,15 +337,13 @@ struct TrainingView: View {
         }
         .buttonStyle(.plain)
         .cardBackground()
-        .accessibilityHint("Iterations and Gaussian cap")
+        .accessibilityHint("Gaussian cap")
     }
 
     private var trainingSettingsSheet: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    iterationControls
-                    Divider()
                     gaussianCapControls
                 }
                 .padding()
@@ -383,26 +369,6 @@ struct TrainingView: View {
             }
         }
         .presentationDetents([.medium, .large])
-    }
-
-    private var iterationControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Stepper(value: $vm.iterations, in: 50...5000, step: 50) {
-                HStack {
-                    Text("Iterations").foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(vm.iterations)").font(.body.monospacedDigit())
-                }
-            }
-            .disabled(!isIdle)
-            // More than the paper's §III-C 500 iters, because convergence needs it when the seed is
-            // sparser than the paper assumes.
-            HStack(spacing: 6) {
-                presetButton(label: "Draft", value: 1000)
-                presetButton(label: "Standard", value: 3000)
-                presetButton(label: "High", value: 5000)
-            }
-        }
     }
 
     private var gaussianCapControls: some View {
@@ -470,19 +436,6 @@ struct TrainingView: View {
         )
     }
 
-    @ViewBuilder
-    private func presetButton(label: LocalizedStringKey, value: Int) -> some View {
-        let button = Button(label) { vm.iterations = value }
-            .controlSize(.small)
-            .disabled(!isIdle)
-            .frame(maxWidth: .infinity)
-        if vm.iterations == value {
-            button.buttonStyle(.borderedProminent).tint(Color.kikyoFill)
-        } else {
-            button.buttonStyle(.bordered)
-        }
-    }
-
     private var phaseCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             if vm.isBusy {
@@ -495,11 +448,6 @@ struct TrainingView: View {
                         Text(vm.progressDetail).font(.body.monospacedDigit())
                     }
                     Spacer()
-                    if AppFeatures.developerInfo, case .running(_, let loss?) = vm.phase {
-                        Text("loss \(String(format: "%.4f", loss))")
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
                     Text("\(Int(vm.overallProgress * 100))%").font(.body.monospacedDigit())
                 }
             } else { switch vm.phase {
@@ -507,18 +455,14 @@ struct TrainingView: View {
                 EmptyView()
             case .running:
                 EmptyView()
-            case .completed(let url, _, let count, let finalLoss):
+            case .completed(let url, _, let count):
                 Label("Training complete", systemImage: "checkmark.seal.fill")
                     .font(.headline).foregroundStyle(.green)
-                // The Gaussian count, iterations, loss and file name are for development.
+                // The Gaussian count, iterations and file name are for development.
                 if AppFeatures.developerInfo {
                     Text("\(count) gaussians").font(.body.monospacedDigit())
-                    Text("Total \(vm.cumulativeIterations) iter").font(.caption.monospacedDigit())
+                    Text("\(TrainingViewModel.trainingIterations) iter").font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
-                    if let finalLoss {
-                        Text("final loss \(String(format: "%.4f", finalLoss))")
-                            .font(.body.monospacedDigit())
-                    }
                     Text(url.lastPathComponent).font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
@@ -542,9 +486,9 @@ struct TrainingView: View {
                 closeButton
             case .running:
                 ProgressView().frame(maxWidth: .infinity)
-            case .completed(let url, let logURL, _, _):
-                // Only View is left: sharing and "Train more" are in the viewer, and the mesh is
-                // generated automatically after training.
+            case .completed(let url, let logURL, _):
+                // Only View is left: sharing is in the viewer, and the mesh is generated
+                // automatically after training.
                 Button {
                     vm.viewerTarget = ViewerTarget(plyURL: url, logURL: logURL)
                 } label: {

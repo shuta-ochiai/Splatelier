@@ -89,6 +89,15 @@ typedef struct
     uint32_t splatIndex;
 } ChunkedSplatIndex;
 
+// LOCAL PATCH (see VENDORED.md): how a chunk's splats are filtered on screen.
+// Keep in sync with Swift: SplatRenderer.GPUScreenFilter
+typedef struct
+{
+    float variance;                // Added to the diagonal of the projected covariance, px²
+    float minAlpha;                // Splats and quad borders fainter than this are not drawn; 0 = draw all
+    uint32_t compensatesOpacity;   // Non-zero = opacity scaled by the footprint's growth from the filter
+} ScreenFilter;
+
 // Information about a single chunk, used in the chunk table
 typedef struct
 {
@@ -98,6 +107,7 @@ typedef struct
     SHDegree shDegree;             // Spherical harmonics degree for this chunk
     uint8_t enabled;               // Non-zero = enabled for rendering
     uint8_t _shPadding[2];         // Padding for alignment
+    ScreenFilter filter;           // LOCAL PATCH (see VENDORED.md)
 } ChunkInfo;
 
 typedef struct

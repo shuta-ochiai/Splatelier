@@ -485,12 +485,15 @@ public struct SplatViewerCropExport: Sendable {
     }
 }
 
-nonisolated func writeEditedPLY(_ points: [SplatPoint], name: String) async throws -> URL {
+/// `comments`: header lines to write (the source file's, `SplatViewerFileFilter.keptComments`).
+nonisolated func writeEditedPLY(_ points: [SplatPoint], name: String, comments: [String] = []) async throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(name)-edited.ply")
     try? FileManager.default.removeItem(at: url)
     let degree = points.first?.color.shDegree ?? .sh0
     let writer = try SplatPLYSceneWriter(toFileAtPath: url.path)
-    try await writer.start(sphericalHarmonicDegree: UInt(degree.rawValue), pointCount: points.count)
+    try await writer.start(
+        sphericalHarmonicDegree: UInt(degree.rawValue), comments: comments,
+        pointCount: points.count)
     try await writer.write(points)
     try await writer.close()
     return url

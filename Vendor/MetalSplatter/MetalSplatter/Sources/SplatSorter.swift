@@ -118,6 +118,8 @@ class SplatSorter: @unchecked Sendable {
     struct CameraPose: Equatable {
         var position: SIMD3<Float>
         var forward: SIMD3<Float>
+        /// LOCAL PATCH (see VENDORED.md): order along `forward` instead of by distance from `position`.
+        var sortsByViewDepth = !SplatRenderer.Constants.sortByDistance
     }
 
     // MARK: - State
@@ -331,8 +333,7 @@ class SplatSorter: @unchecked Sendable {
     /// LOCAL PATCH (see VENDORED.md): a sort is requested only when the pose actually changed.
     /// Upstream set `needsSort` on every call, and the renderer calls this every frame, so the
     /// CPU re-sorted all splats back to back even while the camera was still.
-    func updateCameraPose(position: SIMD3<Float>, forward: SIMD3<Float>) {
-        let pose = CameraPose(position: position, forward: forward)
+    func updateCameraPose(_ pose: CameraPose) {
         let changed = state.withLock { state -> Bool in
             guard state.cameraPose != pose else { return false }
             state.cameraPose = pose
@@ -629,7 +630,7 @@ class SplatSorter: @unchecked Sendable {
 
         // Compute depth for each splat across all chunks
         var tempIndex = 0
-        if SplatRenderer.Constants.sortByDistance {
+        if !cameraPose.sortsByViewDepth {  // LOCAL PATCH (see VENDORED.md)
             for chunk in chunks {
                 for i in 0..<chunk.buffer.count {
                     let position = chunk.buffer.values[i].position.simd

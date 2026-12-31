@@ -10,7 +10,7 @@
 # before exec'ing the CLI. Arguments and environment variables are passed through to the CLI unchanged.
 #
 # Usage:
-#   scripts/run-release.sh train-capture foo.valset /tmp/out.ply 1
+#   scripts/run-release.sh train-capture foo.valset /tmp/out.ply
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

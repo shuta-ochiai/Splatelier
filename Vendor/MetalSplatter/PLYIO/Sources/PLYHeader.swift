@@ -95,6 +95,8 @@ public struct PLYHeader: Equatable, Sendable {
     public var format: Format
     public var version: String
     public var elements: [Element]
+    /// LOCAL PATCH (see VENDORED.md): whole `comment …` lines to write. Reading skips comments.
+    public var comments: [String] = []
 
     public init(format: Format, version: String, elements: [Element]) {
         self.format = format

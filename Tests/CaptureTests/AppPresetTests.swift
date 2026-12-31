@@ -5,38 +5,19 @@ import Testing
 import Trainer
 @testable import Capture
 
-/// `CaptureTraining.AppPreset`: the app's Hybrid schedule (start 1/5, stop 3/4, 16 fires, at least
-/// 25 iterations apart).
+/// What the app trains with: InstantGS with upstream's options, in the app variant with the picker's cap.
 @Test
-func appPresetScheduleMatchesTheApp() {
-    // (iterations, start, stop, every, fires)
-    let cases = [
-        (200, 100, 150, 25, 2),
-        (500, 100, 375, 25, 11),
-        (1200, 240, 900, 41, 16),
-        (2400, 480, 1800, 82, 16),
-        (5000, 1000, 3750, 171, 16),
-    ]
-    for (iterations, start, stop, every, fires) in cases {
-        let s = CaptureTraining.AppPreset.schedule(iterations: iterations)
-        #expect(s.refineStartIter == start, "\(iterations) iters")
-        #expect(s.refineStopIter == stop, "\(iterations) iters")
-        #expect(s.refineEvery == every, "\(iterations) iters")
-        #expect(s.approximateFireCount == fires, "\(iterations) iters")
-    }
-}
-
-@Test
-func appPresetStrategyIsHybrid() {
-    let strategy = CaptureTraining.AppPreset.strategy(iterations: 1200, cap: 300_000)
-    #expect(strategy.capMax == 300_000)
-    #expect(strategy.refineStartIter == 240)
-    #expect(strategy.refineStopIter == 900)
-    #expect(strategy.refineEvery == 41)
-    #expect(strategy.minOpacity == 0.15)
-    #expect(strategy.pruneDeadGaussians)
-    #expect(strategy.bloatScaleMultiple == 100)
-    #expect(strategy.faintPruneScaleMultiple == 1)
+func appPresetTrainsWithTheInstantGSAppVariant() {
+    let (options, variant) = CaptureTraining.AppPreset.instantGS(gaussianCap: 150_000)
+    // The settings the app shows: 1000 iterations, SH degree 3, SSIM 0.2, black background.
+    #expect(options.iterations == 1000 && options.shDegreeIterations.count == 3)
+    #expect(options.lambdaDSSIM == 0.2 && !options.whiteBackground)
+    #expect(variant.gaussianCap == 150_000 && variant.iterations == nil)
+    // The geometric regularization keeps the trained model for the mesh (`Result.meshSource`).
+    #expect(variant.geometry?.mvsTruncation == CaptureTraining.AppPreset.geometryRegularization?.mvsTruncation)
+    #expect(variant.geometry != nil && variant.nearPlane == 0.01)
+    #expect(variant.photometricGains != nil && variant.freeSpace != nil)
+    #expect(CaptureTraining.AppPreset.instantGS().variant.gaussianCap == CaptureTraining.AppPreset.defaultGaussianCap)
 }
 
 /// The app makes the finest mesh, and the fine one where memory is short.

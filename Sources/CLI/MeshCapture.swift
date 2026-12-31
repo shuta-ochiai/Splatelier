@@ -3,7 +3,7 @@
 //
 // The mesh of `train-capture` with MESH_OBJ, as the app's automatic mesh (OBJ, vertex colors): after
 // training with the geometric regularization, the trained Gaussians' surface depth → TSDF fusion →
-// Marching Cubes; otherwise (GEO_REG=0, or `gs-mesh`) training's MVS depth.
+// Marching Cubes; otherwise (IGS_VARIANT_GEO=0, or `gs-mesh`) training's MVS depth.
 //
 // env:
 //   MESH_VOXEL=<m>            voxel edge length (default 0.005)
@@ -19,12 +19,12 @@ import MLX
 import Trainer
 import Capture
 
-/// Builds the mesh with the MESH_* env knobs and writes it as OBJ: from `session`'s Gaussians when
-/// it trained with the geometric regularization (as the app), else from `geometry`'s MVS depth maps
+/// Builds the mesh with the MESH_* env knobs and writes it as OBJ: from `meshSource`'s Gaussians when they
+/// were trained with the geometric regularization (as in the app), else from `geometry`'s MVS depth maps
 /// without those of the frames in `excluding` (view matrices; the views held out for evaluation).
 /// false if no surface remains.
 func writeCaptureMesh(
-    geometry: CaptureGeometry, session: TrainingDriver.ResumableTrainingSession? = nil, sourceName: String,
+    geometry: CaptureGeometry, meshSource: TrainingDriver.GaussianMeshSource? = nil, sourceName: String,
     to outputOBJ: URL, excluding: Set<[Float]> = [], log: (String) -> Void
 ) throws -> Bool {
     let parameters = appMeshParametersFromEnvironment()
@@ -32,10 +32,10 @@ func writeCaptureMesh(
     let t0 = Date()
     let source: String
     let built: TriangleMesh?
-    if let session, session.geometryRegularization != nil {
+    if let meshSource {
         source = "Gaussian surface depth"
         built = try CaptureMeshing.reconstruct(
-            model: session.trainer.model, cameras: session.views.map(\.camera), shDegree: session.maxShDegree,
+            model: meshSource.model, cameras: meshSource.cameras, shDegree: meshSource.shDegree,
             parameters: parameters, log: log)
     } else {
         source = "MVS depth"

@@ -68,7 +68,7 @@ vertex StochasticFragmentIn stochasticSplatVertexShader(uint vertexID [[vertex_i
     Splat splat = chunk.splats[idx.splatIndex];
 
     FragmentIn splatOut = splatVertex(splat, uniforms, vertexID % 4,
-                                      chunk.shCoefficients, chunk.shDegree,
+                                      chunk.shCoefficients, chunk.shDegree, chunk.filter,
                                       idx.splatIndex);
     out.position = splatOut.position;
     out.relativePosition = float2(splatOut.relativePosition);
