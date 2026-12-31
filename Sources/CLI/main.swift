@@ -123,6 +123,11 @@ func usage() {
     print("    Renders a trained PLY from the poses of a train-capture POSE_DUMP at the given frames (0-based,")
     print("    time order) to <outDir>/<frame>_render.png, to compare with the frames' photos.")
     print("")
+    print("  splatelier render-path <cameras.json> <outDir> [splats=<trained.ply>] [mesh=<mesh.obj>] [shaded=<mesh.obj>]")
+    print("    Draws the splats, the mesh in its colors and the mesh in gray as the app's viewer does, from every camera")
+    print("    of a <model>.cams.json, to <outDir>/<layer>/<camera>.png.")
+    print("    env: PATH_SUPERSAMPLE=<n> (antialiasing of the mesh, default 2), PATH_BACKGROUND=<rrggbb>")
+    print("")
     print("  splatelier view <ply>")
     print("    Open a window and render a .ply (or .splat/.spz) with MetalSplatter.")
     print("    Drag to orbit, scroll to zoom; close the window to quit.")
@@ -613,6 +618,31 @@ case "render-poses":
     } catch {
         print("render-poses failed: \(error)"); exit(1)
     }
+
+case "render-path":
+    // A trained model and its mesh along a camera path, as the app's viewer draws them (RenderPath.swift).
+    guard args.count >= 5 else {
+        print("usage: splatelier render-path <cameras.json> <outDir> [splats=<ply>] [mesh=<obj>] [shaded=<obj>]")
+        exit(1)
+    }
+    #if os(macOS)
+    Task { @MainActor in
+        do {
+            try await runRenderPath(
+                camerasURL: URL(fileURLWithPath: args[2]), outDir: URL(fileURLWithPath: args[3]),
+                layers: Array(args[4...]),
+                log: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
+            exit(0)
+        } catch {
+            print("render-path failed: \(error)")
+            exit(1)
+        }
+    }
+    RunLoop.main.run()
+    #else
+    print("render-path is only supported on macOS")
+    exit(1)
+    #endif
 
 case "stats":
     // Prints per-gaussian opacity / color / scale distributions of a PLY.
