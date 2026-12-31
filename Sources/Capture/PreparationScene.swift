@@ -70,6 +70,8 @@ public final class PreparationScene: @unchecked Sendable {
     public static let background = SIMD3<Float>(22, 27, 70) / 255
 
     private static let lavender = SIMD3<Float>(176, 156, 255) / 255, purple = SIMD3<Float>(124, 92, 230) / 255
+    /// ARKit's points come without a color: a gray, so that they stand apart from the lavender cameras.
+    private static let uncolored = SIMD3<Float>(206, 202, 194) / 255
     private static let white = SIMD3<Float>(0.96, 0.95, 1), amber = SIMD3<Float>(1, 0.68, 0.25), mint = SIMD3<Float>(0.45, 0.95, 0.85)
 
     private struct CameraState {
@@ -227,7 +229,7 @@ public final class PreparationScene: @unchecked Sendable {
         for k in LayerKind.allCases { change(k) { $0.vertices = [] } }
         frame(list)
         let reach = radius * Self.reach, c = centerGoal, born = again ? now - 10 : now
-        let packed = Self.packed(Self.lavender)
+        let packed = Self.packed(Self.uncolored)
         change(.captured) { l in
             l.vertices = points.filter { (p: SIMD3<Float>) -> Bool in simd_distance(p, c) < reach }
                 .map { (p: SIMD3<Float>) -> PointVertex in PointVertex(p, color: packed, birth: born) }
