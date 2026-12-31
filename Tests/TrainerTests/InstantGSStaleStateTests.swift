@@ -99,7 +99,10 @@ struct InstantGSStaleStateTests {
                 try restore()
                 used.installSpoilt(trainer, terms)
                 spoilt.append(try run())
-                #expect(trainer.stepper.raster.state.buffers["projected_grads"] === used.draw["projected_grads"])
+                // The run drew into the spoilt buffer, unless it ended with a few more Gaussians than that one holds.
+                let drawn = try #require(trainer.stepper.raster.state.buffers["projected_grads"])
+                let installed = try #require(used.draw["projected_grads"])
+                #expect(drawn === installed || drawn.length > installed.length)
             }
             // The closest pair: now and then the last bit of a sum decides whether a Gaussian splits, with new buffers
             // too. NaN that is read shows in every run.
