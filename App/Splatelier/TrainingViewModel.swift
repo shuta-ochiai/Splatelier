@@ -455,6 +455,18 @@ final class TrainingViewModel: ObservableObject {
                         mvsParameters: CaptureTraining.MVSMode.liveParameters, mvsDownscale: 4, log: logHandler)
                     : CaptureTraining.prepareGeometry(scene: captured, wideLoopModels: wideLoopModels, log: logHandler)
                 geometryCache.geometry = geometry
+                // The training views' cameras beside the PLY (`<capture>.cams.json`, the format of the CLI's
+                // MESH_CAMERAS_OUT). The viewer finds what the capture looked at from them, to turn about it
+                // (`SplatViewerSubject`), and a model trained on a device can be evaluated on a Mac from the
+                // poses it was trained with.
+                let cameras = CaptureTraining.evaluationSplit(geometry: geometry, holdoutEvery: 0).training.map { f in
+                    ExportedCamera(
+                        viewmat: f.viewmat,
+                        intrinsics: [f.intrinsics.fx, f.intrinsics.fy, f.intrinsics.cx, f.intrinsics.cy],
+                        width: f.width, height: f.height, timestamp: f.timestamp)
+                }
+                try? JSONEncoder().encode(cameras).write(
+                    to: plyURL.deletingPathExtension().appendingPathExtension("cams.json"))
                 // Unattended A/B runs launched with devicectl can override the resolution plan:
                 // SPLATELIER_FINAL_FRAC=<fraction> of the iterations at the captured resolution
                 // (0: none) and SPLATELIER_TILE=<px> for the rasterizer tiles.
@@ -1107,4 +1119,13 @@ final class TrainingViewModel: ObservableObject {
 /// Holder of a capture's `CaptureGeometry`, read and written only on the training queue.
 private final class GeometryCache: @unchecked Sendable {
     var geometry: CaptureGeometry?
+}
+
+/// One training view's camera as the CLI's `mesh-app` and `floater-eval` read it (MESH_CAMERAS_OUT's format).
+private struct ExportedCamera: Encodable {
+    let viewmat: [Float]
+    let intrinsics: [Float]
+    let width: Int
+    let height: Int
+    let timestamp: TimeInterval
 }

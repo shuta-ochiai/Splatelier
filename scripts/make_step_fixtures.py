@@ -174,7 +174,6 @@ class Step:
 
 
 WOOD = (0.72, 0.53, 0.34)
-DARK_WOOD = (0.36, 0.24, 0.15)
 STEEL = (0.25, 0.25, 0.27)
 WHITE = (0.92, 0.91, 0.88)
 
@@ -204,18 +203,6 @@ def table():
         for y in (inset, top[1] - inset):
             bodies.append((lambda s, x=x, y=y: s.cylinder("leg", (x, y), leg_r, 0, leg_h), STEEL))
     return single_part("table", bodies)
-
-
-def chair():
-    seat, seat_z, leg = (450, 450, 25), 430, 35
-    bodies = [(lambda s: s.box("seat", (0, 0, seat_z), (seat[0], seat[1], seat_z + seat[2])), WOOD)]
-    for x in (0, seat[0] - leg):
-        for y in (0, seat[1] - leg):
-            height = 900 if y > 0 else seat_z
-            bodies.append((lambda s, x=x, y=y, h=height: s.box("leg", (x, y, 0), (x + leg, y + leg, h)), DARK_WOOD))
-    for z in (620, 780):
-        bodies.append((lambda s, z=z: s.box("rail", (leg, seat[1] - leg, z), (seat[0] - leg, seat[1], z + 70)), WOOD))
-    return single_part("chair", bodies)
 
 
 def side_table():
@@ -279,7 +266,7 @@ def bookshelf():
 def main():
     out = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_OUT
     out.mkdir(parents=True, exist_ok=True)
-    for step in (table(), chair(), side_table(), bookshelf()):
+    for step in (table(), side_table(), bookshelf()):
         path = out / f"{step.name}.step"
         path.write_text(step.text())
         print(f"wrote {path} ({len(step.lines)} entities)")

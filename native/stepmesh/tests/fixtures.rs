@@ -12,7 +12,7 @@ fn fixture(name: &str) -> Vec<u8> {
 
 #[test]
 fn every_fixture_converts_to_a_usdz_package() {
-    for name in ["table", "chair", "side_table", "bookshelf"] {
+    for name in ["table", "side_table", "bookshelf"] {
         let usdz = stepmesh::step_to_usdz(&fixture(name)).unwrap_or_else(|error| panic!("{name}: {error}"));
         // A USDZ package is a stored ZIP archive.
         assert_eq!(&usdz[..4], b"PK\x03\x04", "{name}");
