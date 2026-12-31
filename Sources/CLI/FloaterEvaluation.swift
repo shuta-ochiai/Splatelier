@@ -373,16 +373,24 @@ enum FloaterEvaluation {
             return (r, -(r.transpose * SIMD3(v[3], v[7], v[11])))
         }
         let ref = pose(f.viewmat)
-        let scored = cams.filter { $0.timestamp == nil }.map { c -> (MeshCamera, Float, Float) in
+        // `score` ranks the cameras: a degree counts as much as a centimetre.
+        struct Candidate { var camera: MeshCamera; var metres: Float; var degrees: Float; var score: Float }
+        var candidates: [Candidate] = []
+        for c in cams where c.timestamp == nil {
             let p = pose(c.viewmat)
-            let q = p.r * ref.r.transpose
+            let q: simd_float3x3 = p.r * ref.r.transpose
             let trace: Float = q[0][0] + q[1][1] + q[2][2]
-            let cosA: Float = Swift.max(-1, Swift.min(1, (trace - 1) / 2))
-            return (c, simd_length(p.c - ref.c), acos(cosA) * 180 / .pi)
-        }.sorted { $0.1 + 0.01 * $0.2 < $1.1 + 0.01 * $1.2 }
-        guard let best = scored.first, best.1 < 0.05, best.2 < 2 else { return nil }
-        if scored.count > 1, scored[1].1 + 0.01 * scored[1].2 < 2 * (best.1 + 0.01 * best.2) { return nil }
-        return best.0
+            let halved: Float = (trace - 1) / 2
+            let cosA: Float = Swift.max(-1, Swift.min(1, halved))
+            let radians: Float = acos(cosA)
+            let degrees: Float = radians * 180 / Float.pi
+            let metres: Float = simd_length(p.c - ref.c)
+            candidates.append(Candidate(camera: c, metres: metres, degrees: degrees, score: metres + 0.01 * degrees))
+        }
+        candidates.sort { $0.score < $1.score }
+        guard let best = candidates.first, best.metres < 0.05, best.degrees < 2 else { return nil }
+        if candidates.count > 1, candidates[1].score < 2 * best.score { return nil }
+        return best.camera
     }
 
     /// The map's test depth: the nearest valid depth of each pixel's 5×5 neighbourhood, 0 where under half of it is
