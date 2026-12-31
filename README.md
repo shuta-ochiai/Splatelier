@@ -118,10 +118,7 @@ scripts/run-release.sh train-capture <dataset.valset> out.ply
 Main commands (run `splatelier` without arguments for the full usage):
 
 ```text
-train <colmap_scene_dir> <output.ply> [iterations] ...    train on a COLMAP scene
-instantgs-train <colmap_scene_dir> <output.ply> [--...]   train on a COLMAP scene with InstantGS
-export-colmap <dataset.valset> <outDir>                   write a capture as a COLMAP scene
-eval-holdout <exportDir> <model.ply>...                   score models on its held-out views
+train <colmap_scene_dir> <output.ply> [--<argument> ...]  train on a COLMAP scene (InstantGS's arguments)
 eval | compare | render                                   evaluate on a COLMAP scene
 train-capture <dataset.valset> <output.ply>               retrain an app capture as the app does
                                                           (MESH_OBJ=<path> also writes a mesh)
@@ -132,9 +129,8 @@ convert <in.ply> <out.ext> [shDegree]                     convert a PLY to compr
 ```
 
 - A capture can be saved from the app as a `.valset` dataset and shared to the Mac.
-- `instantgs-train` runs InstantGS as upstream has it, with upstream's arguments, on undistorted scenes
-  (SIMPLE_PINHOLE or PINHOLE cameras); `train-capture` adds the app's changes, unless `TRAINER=instantgs`
-  leaves them out.
+- `train` runs InstantGS as upstream has it, on undistorted scenes (SIMPLE_PINHOLE or PINHOLE
+  cameras); `train-capture` adds the app's changes, unless `TRAINER=instantgs` leaves them out.
 - `EVAL_HOLDOUT=N` with `train-capture` holds out every Nth frame and logs PSNR.
 - Train and measure with release builds. `scripts/run-release.sh` builds release, adds MLX's
   metallib and runs the tool.
@@ -146,8 +142,6 @@ convert <in.ply> <out.ext> [shDegree]                     convert a PLY to compr
   [cadmpeg](https://github.com/cadmpeg/cadmpeg), Apache-2.0). Build its `StepMesh.xcframework` once
   with `scripts/build-stepmesh.sh` before building the package or the app; it needs Rust 1.97.1 with
   the `aarch64-apple-ios` and `aarch64-apple-ios-sim` targets.
-- The COLMAP integration tests take a local scene:
-  `TEST_RUNNER_MST_COLMAP_DIR=$PWD/data/bear make test`.
 
 ## Development
 
@@ -247,7 +241,7 @@ run the tests, because most of them need a Metal GPU: run `make test` locally.
 
 ```text
 App/                       iOS app; project.yml is the source of truth
-Sources/Trainer/           renderer, trainer, densification, BA and MVS, PLY I/O
+Sources/Trainer/           the InstantGS port (InstantGS/), renderer, BA and MVS, meshing, PLY I/O
 Sources/Capture/           ARKit capture, training from captures, .valset storage
 Sources/SplatViewerKit/    SwiftUI + MetalKit viewer
 Sources/CLI/               command-line tool
@@ -277,9 +271,7 @@ correspondence head is ported to MLX, both from FlexGlue's code.
 We referred to the code of these projects while writing our own:
 
 - [gsplat](https://github.com/nerfstudio-project/gsplat) (Apache-2.0): the numerical reference for
-  the rasterizer, projection, spherical harmonics, Adam, MCMC densification and the PLY layout
-- [splatfacto-w](https://github.com/KevinXu02/splatfacto-w) (Apache-2.0): the directional SH
-  background and the alpha-loss mask
+  the rasterizer, projection, spherical harmonics and the PLY layout
 - [VkSplat](https://github.com/harry7557558/vksplat) (Apache-2.0): the 32-bit tile and depth sort key
 - [libSGM](https://github.com/fixstars/libSGM) (Apache-2.0): splitting SGM aggregation across a SIMD
   group, and the ratio of the default penalties
@@ -305,10 +297,7 @@ Main papers:
 - [InstantGS: Redesigning 3D Gaussian Splatting for Subsecond Training](https://arxiv.org/abs/2612.29510):
   the app's trainer
 - [PocketGS: On-Device Training of 3D Gaussian Splatting for High Perceptual Modeling](https://arxiv.org/abs/2601.17354):
-  disc-like initialization, replay cache, geometry prior
-- [3D Gaussian Splatting as Markov Chain Monte Carlo](https://arxiv.org/abs/2404.09591): densification
-- [ImprovedGS+](https://arxiv.org/abs/2603.08661): long-axis split
-- [Splatfacto-W](https://arxiv.org/abs/2407.12306): directional SH background
+  disc-like initialization, geometry prior
 - [PPISP: Physically-Plausible Compensation and Control of Photometric Variations in Radiance Field Reconstruction](https://arxiv.org/abs/2601.18336)
   ([code](https://github.com/nv-tlabs/ppisp), Apache-2.0): per-frame exposure and white balance gain
 - [Semi-Global Matching](https://doi.org/10.1109/TPAMI.2007.1166) and Mobile3DRecon (ISMAR 2020):
@@ -323,14 +312,11 @@ Main papers:
 | Method | Paper |
 |---|---|
 | 3D Gaussian Splatting | Kerbl et al. 2023, ACM TOG 42(4) |
-| 3D Gaussian Splatting as MCMC | Kheradmand et al. 2024 |
 | EWA splatting (viewer's 2D covariance) | Zwicker et al. 2001, IEEE Visualization |
 | SteadySplats (viewer's temporal accumulation while moving) | Windisch et al. 2026, arXiv 2610.05576 |
 | InstantGS (the app's trainer) | Kim & Won 2026, arXiv 2612.29510 |
 | PocketGS | arXiv 2601.17354 |
-| ImprovedGS+ | arXiv 2603.08661 |
 | Mobile3DRecon | Yang et al. 2020, ISMAR |
-| Splatfacto-W | Xu et al. 2024 |
 | PPISP (exposure and colour part) | arXiv 2601.18336 |
 | Space-sweep multi-view matching | Collins 1996 |
 | Semi-Global Matching | Hirschmüller 2005, 2008 |

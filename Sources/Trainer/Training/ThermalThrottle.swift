@@ -13,29 +13,6 @@ public enum ThermalThrottleState: Sendable, Equatable {
     case paused
 }
 
-/// How the PocketGS Operator T replay cache is used.
-///  - off: Always coop backward. Fast but runs hot.
-///  - on: Always replay backward. Slower but memory-bandwidth-bound, so lower
-///    power and less prone to thermal slowdown.
-public enum ReplayCacheMode: String, Sendable {
-    case off
-    case on
-
-    /// Sets up the renderer at training start and logs it.
-    func configure(_ renderer: GaussianRenderer, replayKMax: Int, log: (String) -> Void) {
-        renderer.replayKMax = replayKMax
-        switch self {
-        case .off:
-            renderer.useReplayCache = false
-            log("rasterizer: PocketGS Operator T replay cache disabled")
-        case .on:
-            renderer.useReplayCache = true
-            log("rasterizer: PocketGS Operator T replay cache enabled (K_max=\(replayKMax))")
-        }
-        log("binning: pairs sorted by \(TileBinning.sortMethod)")
-    }
-}
-
 /// Thermal guard before each training step (iOS). On critical, pauses until cooled and resumes
 /// automatically; on serious, sleeps for the previous step time × `seriousThrottleFactor` to lower
 /// the duty cycle, preventing critical / an OS thermal kill. No-op on macOS.
@@ -53,9 +30,6 @@ struct ThermalGovernor {
     private var thermalState: ProcessInfo.ThermalState {
         TrainingDriver.simulatedThermalState ?? ProcessInfo.processInfo.thermalState
     }
-
-    /// serious or critical: the device is shedding heat, so expensive work should wait.
-    var isHot: Bool { thermalState == .serious || thermalState == .critical }
 
     private mutating func notify(_ s: ThermalThrottleState) {
         guard s != notified else { return }

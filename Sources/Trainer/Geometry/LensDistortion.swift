@@ -576,56 +576,6 @@ public enum LensUndistortion {
 
     private static let kernel = SlangCompiledKernel.required("lens_undistort")
 
-    /// Samples `image` ([H, W, C] float) with Catmull-Rom bicubic at coordinates `x`, `y` ([N]) in
-    /// index space (pixel centers at integers) and returns [N, C]. Out-of-range taps are filled
-    /// with edge pixels. For evaluation (speed does not matter).
-    public static func sampleBicubic(_ image: MLXArray, x: MLXArray, y: MLXArray) -> MLXArray {
-        let h = image.shape[0], w = image.shape[1], c = image.shape[2]
-        let x0 = MLX.floor(x), y0 = MLX.floor(y)
-        func weights(_ t: MLXArray) -> [MLXArray] {
-            let t2 = t * t, t3 = t2 * t
-            return [0.5 * (-t3 + 2 * t2 - t),
-                    0.5 * (3 * t3 - 5 * t2 + 2),
-                    0.5 * (-3 * t3 + 4 * t2 + t),
-                    0.5 * (t3 - t2)]
-        }
-        let wx = weights(x - x0), wy = weights(y - y0)
-        let src = image.asType(.float32).reshaped([h * w, c])
-        var acc = MLXArray.zeros([x.shape[0], c], dtype: .float32)
-        for j in 0..<4 {
-            let yi = MLX.clip(y0 + Float(j - 1), min: 0, max: Float(h - 1))
-            for i in 0..<4 {
-                let xi = MLX.clip(x0 + Float(i - 1), min: 0, max: Float(w - 1))
-                let idx = (yi * Float(w) + xi).asType(.int32)
-                acc = acc + src.take(idx, axis: 0) * (wy[j] * wx[i]).reshaped([-1, 1])
-            }
-            eval(acc)
-        }
-        return acc
-    }
-
-    /// For each pixel center of the captured image (intrinsics `capture`, distortion `distortion`),
-    /// where it lands (index space, row-major [H·W]) in an image of the undistorted model
-    /// (intrinsics `model`) rendered at `scale` times the resolution. Pixels whose inverse cannot
-    /// be found use the position that ignores distortion.
-    public static func captureToModelCoordinates(
-        width: Int, height: Int, capture: Intrinsics, model: Intrinsics,
-        distortion: RadialDistortion, scale: Float
-    ) -> (x: [Float], y: [Float]) {
-        var xs = [Float](repeating: 0, count: width * height)
-        var ys = [Float](repeating: 0, count: width * height)
-        for y in 0..<height {
-            for x in 0..<width {
-                let pd = SIMD2((Float(x) + 0.5 - capture.cx) / capture.fx,
-                               (Float(y) + 0.5 - capture.cy) / capture.fy)
-                let p = distortion.undistort(pd) ?? pd
-                xs[y * width + x] = scale * (model.fx * p.x + model.cx) - 0.5
-                ys[y * width + x] = scale * (model.fy * p.y + model.cy) - 0.5
-            }
-        }
-        return (xs, ys)
-    }
-
     /// Resamples the distorted image `image` ([H, W, 3], uint8 or float [0,1]) into an undistorted
     /// image with intrinsics `target` using Catmull-Rom bicubic (`slang/lens_undistort.slang`).
     /// Output has the same dtype and size as the input. Out-of-range is filled with edge pixels.

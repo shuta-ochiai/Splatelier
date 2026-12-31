@@ -15,7 +15,7 @@ There are two layers. Keep them apart when you change something:
 All times are from an Apple M5 Mac unless noted. "Eight captures" are eight phone captures of 105 to 210 training
 views, with every 8th view held out. "Raw" PSNR compares the render with the photo as it is; "corrected" PSNR first
 fits a colour correction per image. GB means 2^30 bytes. "Splatelier's own trainer" is the one the app had before
-InstantGS; its results are kept here for comparison.
+InstantGS; its code is gone, and its results are kept here for comparison.
 
 Results on the eight captures (means):
 

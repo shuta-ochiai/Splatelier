@@ -13,7 +13,6 @@ struct BinaryReader {
         self.data = [UInt8](data)
     }
 
-    var isAtEnd: Bool { offset >= data.count }
     var remaining: Int { data.count - offset }
 
     enum Error: Swift.Error, CustomStringConvertible {
@@ -54,14 +53,6 @@ struct BinaryReader {
         for i in 0..<8 { v |= UInt64(data[offset + i]) << (8 * i) }
         offset += 8
         return v
-    }
-
-    mutating func readInt64() throws -> Int64 {
-        Int64(bitPattern: try readUInt64())
-    }
-
-    mutating func readFloat32() throws -> Float {
-        Float(bitPattern: try readUInt32())
     }
 
     mutating func readFloat64() throws -> Double {

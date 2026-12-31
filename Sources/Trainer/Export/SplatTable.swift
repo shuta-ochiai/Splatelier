@@ -323,11 +323,7 @@ extension SplatTable {
 
     /// `backgroundSplatCount` from the `<base>.background.json` next to `url`, or nil.
     static func readBackgroundSidecar(siblingOf url: URL) -> Int? {
-        let metaURL = url.deletingPathExtension().appendingPathExtension("background.json")
-        guard let data = try? Data(contentsOf: metaURL),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let count = obj["backgroundSplatCount"] as? Int, count > 0
-        else { return nil }
+        guard let count = try? PLYWriter.readBackgroundSidecar(siblingOf: url), count > 0 else { return nil }
         return count
     }
 }
