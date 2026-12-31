@@ -5,7 +5,9 @@
 // central differences of the forward depth.
 
 import Foundation
+import Metal
 import MLX
+import simd
 import Testing
 @testable import Trainer
 
@@ -163,6 +165,122 @@ func surfaceDepthGradientOfOnePixelMatchesReference() throws {
     }
 }
 
+/// A disc 0.1 mm thick seen from 0.65 m, as trained surfaces are made of: (distance / thickness)² is 4·10⁷, so a
+/// squared ray distance taken as the difference C - B² / A is off by several σ² in single precision.
+private struct ThinGaussian {
+    typealias V = SIMD3<Double>
+    static let size = 64, focal = 700.0
+    static let all = [ThinGaussian(quat: [0.95, 0.25, 0.1, 0.05], opacity: 0.93),
+                      ThinGaussian(quat: [0.9, -0.1, 0.4, 0.2], opacity: 0.7)]
+    let quat: [Float], opacity: Float
+    let mean: [Float] = [0.003, -0.002, 0.65]
+    let logScales = [log(Float(0.012)), log(Float(0.009)), log(Float(1e-4))]
+
+    var parameters: [Double] { (mean + quat + logScales + [logit(opacity)]).map(Double.init) }
+    var model: GaussianModel {
+        GaussianModel(
+            means: MLXArray(mean, [1, 3]), quats: MLXArray(quat, [1, 4]), logScales: MLXArray(logScales, [1, 3]),
+            logitOpacities: MLXArray([logit(opacity)], [1]),
+            sh0: MLXArray.zeros([1, 3]), shN: MLXArray.zeros([1, GaussianModel.shRestBands, 3]))
+    }
+    static var camera: Camera {
+        Camera(viewmat: MLXArray([Float(1), 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], [16]),
+               intrinsics: MLXArray([Float(focal), Float(focal), Float(size / 2), Float(size / 2)], [4]),
+               width: size, height: size, background: MLXArray.zeros([3]))
+    }
+
+    /// The stochastic solid's 0.5 crossing on pixel (x, y)'s ray in closed form and double precision (nil: never
+    /// reached), and the peak alpha, from [mean 3, quaternion 4, log scales 3, logit opacity].
+    static func crossing(_ p: [Double], _ x: Int, _ y: Int) -> (depth: Double?, peak: Double) {
+        let n = (p[3] * p[3] + p[4] * p[4] + p[5] * p[5] + p[6] * p[6]).squareRoot()
+        let (a, b, c, d) = (p[3] / n, p[4] / n, p[5] / n, p[6] / n)
+        let axes = [V(1 - 2 * (c * c + d * d), 2 * (b * c + a * d), 2 * (b * d - a * c)),
+                    V(2 * (b * c - a * d), 1 - 2 * (b * b + d * d), 2 * (c * d + a * b)),
+                    V(2 * (b * d + a * c), 2 * (c * d - a * b), 1 - 2 * (b * b + c * c))]
+        let half = Double(size) / 2, mean = V(p[0], p[1], p[2])
+        let ray = V((Double(x) + 0.5 - half) / focal, (Double(y) + 0.5 - half) / focal, 1)
+        var dg = V(), og = V()
+        for k in 0..<3 {
+            dg[k] = (axes[k] * ray).sum() / exp(p[7 + k])
+            og[k] = (axes[k] * mean).sum() / exp(p[7 + k])
+        }
+        let A = (dg * dg).sum(), tStar = (og * dg).sum() / A
+        let miss = og - tStar * dg
+        let peak = exp(-0.5 * (miss * miss).sum()) / (1 + exp(-p[10]))
+        guard peak > 0.5 else { return (nil, peak) }
+        let target = peak >= 0.75 ? 0.75 : 1 - 4 * (1 - peak) * (1 - peak)
+        let u = (2 * log(peak / target) / A).squareRoot()
+        return (peak >= 0.75 ? tStar - u : tStar + u, peak)
+    }
+}
+
+@Test
+func surfaceDepthOfAThinGaussianMatchesDoublePrecision() throws {
+    let renderer = try GaussianRenderer(), camera = ThinGaussian.camera, w = ThinGaussian.size
+    var checked = 0
+    for g in ThinGaussian.all {
+        let (_, _, cache) = renderer.forward(model: g.model, camera: camera, shDegree: 0)
+        for cooperative in [false, true] {
+            let depth = GaussianSurfaceDepth.render(
+                model: g.model, camera: camera, cache: cache,
+                parameters: .init(bisectionIterations: 36, cooperative: cooperative))!.depth.asArray(Float.self)
+            for y in 0..<w {
+                for x in 0..<w {
+                    let e = ThinGaussian.crossing(g.parameters, x, y)
+                    // Next to the contours where the crossing appears or changes sides it moves without bound.
+                    guard abs(e.peak - 0.5) > 0.01, abs(e.peak - 0.75) > 0.01 else { continue }
+                    let got = Double(depth[y * w + x])
+                    if let d = e.depth { #expect(abs(got - d) < 5e-6, "(\(x), \(y)): \(got) vs \(d)") } else { #expect(got < 0) }
+                    checked += 1
+                }
+            }
+        }
+    }
+    #expect(checked > 8000)
+}
+
+/// The gradient of one pixel's depth of a thin Gaussian against central differences of the closed form in double
+/// precision: written with o_g and d_g apart, the rotation's and the scales' lose most of their digits.
+@Test
+func surfaceDepthGradientOfAThinGaussianMatchesDoublePrecision() throws {
+    let renderer = try GaussianRenderer(), camera = ThinGaussian.camera, w = ThinGaussian.size
+    var checked = 0
+    for g in ThinGaussian.all {
+        let p = g.parameters
+        let (_, _, cache) = renderer.forward(model: g.model, camera: camera, shDegree: 0)
+        for cooperative in [false, true] {
+            let result = GaussianSurfaceDepth.render(
+                model: g.model, camera: camera, cache: cache,
+                parameters: .init(bisectionIterations: 36, cooperative: cooperative))!
+            for (x, y) in [(32, 32), (36, 29), (27, 33)] {
+                let e = ThinGaussian.crossing(p, x, y)
+                guard e.peak > 0.53, abs(e.peak - 0.75) > 0.03 else { continue }
+                var v = [Float](repeating: 0, count: w * w)
+                v[y * w + x] = 1
+                let d = GaussianSurfaceDepth.backward(
+                    result, model: g.model, camera: camera, cache: cache, vDepth: MLXArray(v, [w, w]))
+                let got = d.dMeans.asArray(Float.self) + d.dQuats.asArray(Float.self)
+                    + d.dLogScales.asArray(Float.self) + d.dLogitOpacities.asArray(Float.self)
+                let expected = p.indices.map { i in
+                    var (a, b) = (p, p)
+                    a[i] += 1e-7
+                    b[i] -= 1e-7
+                    return (ThinGaussian.crossing(a, x, y).depth! - ThinGaussian.crossing(b, x, y).depth!) / 2e-7
+                }
+                for kind in [0..<3, 3..<7, 7..<10, 10..<11] {
+                    let size = kind.map { abs(expected[$0]) }.max()!
+                    for i in kind {
+                        #expect(abs(Double(got[i]) - expected[i]) < 0.01 * size,
+                                "(\(x), \(y)) [\(i)]: \(got[i]) vs \(expected[i])")
+                    }
+                }
+                checked += 1
+            }
+        }
+    }
+    #expect(checked >= 8)
+}
+
 /// The normal map of the geometric regularization: dL/d(features) of `backwardFeatures` against
 /// central differences, and the parameter gradients through the alpha weights equal with and
 /// without the replay cache. (Those alpha-weight gradients
@@ -267,7 +385,8 @@ private func rotation(_ quats: MLXArray) -> [MLXArray] {
             2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]
 }
 
-/// The `gof_prepare` frame [N, 12] in MLX (rows of M = S⁻¹Rᵀ, then o_g = M (campos - μ)).
+/// The `gof_prepare` frame [N, 12] in MLX (rows of M = S⁻¹Rᵀ, then o_g = M (campos - μ)), where M is a constant in o_g:
+/// the cotangent of M that `gof_frame_bwd` takes holds what M moves through o_g.
 private func referenceFrames(campos: MLXArray) -> ([MLXArray]) -> [MLXArray] {
     { x in
         let r = rotation(x[1])
@@ -277,8 +396,9 @@ private func referenceFrames(campos: MLXArray) -> ([MLXArray]) -> [MLXArray] {
                  r[2] * inv[0..., 2], r[5] * inv[0..., 2], r[8] * inv[0..., 2]]
         let p = campos.reshaped([1, 3]) - x[0]
         let px = p[0..., 0], py = p[0..., 1], pz = p[0..., 2]
-        let og = [m[0] * px + m[1] * py + m[2] * pz, m[3] * px + m[4] * py + m[5] * pz,
-                  m[6] * px + m[7] * py + m[8] * pz]
+        let c = m.map { stopGradient($0) }
+        let og = [c[0] * px + c[1] * py + c[2] * pz, c[3] * px + c[4] * py + c[5] * pz,
+                  c[6] * px + c[7] * py + c[8] * pz]
         return [MLX.stacked(m + og, axis: 1)]
     }
 }
@@ -344,8 +464,7 @@ func geometryKernelsMatchMLXReference() throws {
     close(gk.dScales, gn[2], "normals d/dscales", tol: 1e-3)
 
     let vFrames = MLXArray((0 ..< n * 12).map { _ in next() }, [n, 12])
-    let fk = GaussianSurfaceDepth.frameBackward(
-        means: means, quats: quats, scales: scales, camera: camera, vFrames: vFrames)
+    let fk = GaussianSurfaceDepth.frameBackward(quats: quats, scales: scales, vFrames: vFrames)
     let (_, gfr) = vjp(referenceFrames(campos: campos), primals: [means, quats, scales], cotangents: [vFrames])
     close(fk.dMeans, gfr[0], "frame d/dmeans", tol: 1e-3)
     close(fk.dQuats, gfr[1], "frame d/dquats", tol: 1e-3)
@@ -399,9 +518,65 @@ func surfaceDepthStrideSamplesTheFullResolutionPass() throws {
     #expect(sd.filter { $0 > 0 }.count > 20)
 }
 
+/// The crossing far from the Gaussian that takes the product of final factors below 0.5, where the first pass looks: that
+/// one is a flat disc 1 mm thick at 1 m, the crossing is on a tilted one that the rays meet 2 cm ahead of it although its
+/// center lies behind, or the other way round. Three passes, as in training, against the crossing in double precision.
+/// The limit is a twenty-fifth of the finest mesh's voxel (2.5 mm); the per-pixel path is the less exact of the two.
+@Test(arguments: [false, true], [false, true])
+func surfaceDepthFindsACrossingFarFromTheFirstPass(ahead: Bool, cooperative: Bool) throws {
+    typealias V = SIMD3<Double>
+    let size = 32, focal: Float = 1000
+    // The tilted disc lies along the y axis and the line from its center to the point where the middle ray meets it.
+    let met: Double = ahead ? 0.98 : 1.02, center = V(0.02, 0, ahead ? 1.003 : 0.997)
+    let along: V = simd_normalize(center - V(0, 0, met)), up = V(0, 1, 0)
+    let tilt = simd_double3x3(columns: (along, up, simd_cross(along, up))), q = simd_quatd(tilt)
+    let means = [V(0, 0, 1), center], axes = [matrix_identity_double3x3, tilt], sizes = V(0.04, 0.04, 0.001)
+    let opacities: [Double] = ahead ? [0.55, 0.97] : [0.4, 0.5]
+    let positions = means.flatMap { [Float($0.x), Float($0.y), Float($0.z)] }
+    let rotations: [Float] = [1, 0, 0, 0, Float(q.real), Float(q.imag.x), Float(q.imag.y), Float(q.imag.z)]
+    let model = GaussianModel(
+        means: MLXArray(positions, [2, 3]),
+        quats: MLXArray(rotations, [2, 4]),
+        logScales: MLXArray((0..<6).map { Float(log(sizes[$0 % 3])) }, [2, 3]),
+        logitOpacities: MLXArray(opacities.map { logit(Float($0)) }, [2]),
+        sh0: MLXArray.zeros([2, 3]), shN: MLXArray.zeros([2, GaussianModel.shRestBands, 3]))
+    let camera = Camera(
+        viewmat: MLXArray([Float(1), 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], [16]),
+        intrinsics: MLXArray([focal, focal, Float(size / 2), Float(size / 2)], [4]),
+        width: size, height: size, background: MLXArray.zeros([3]))
+    let (_, _, cache) = try GaussianRenderer().forward(model: model, camera: camera, shDegree: 0)
+    let depth = GaussianSurfaceDepth.render(
+        model: model, camera: camera, cache: cache,
+        parameters: .init(bisectionIterations: 9, cooperative: cooperative, training: true))!.depth.asArray(Float.self)
+    var worst = 0.0
+    // The rays in the middle: farther out they meet the two discs closer together.
+    for y in size / 4 ..< 3 * size / 4 { for x in size / 4 ..< 3 * size / 4 {
+        let ray = V(Double(x) + 0.5 - Double(size / 2), Double(y) + 0.5 - Double(size / 2), Double(focal)) / Double(focal)
+        var terms: [(peak: Double, at: Double, a: Double)] = []
+        for i in 0..<2 {
+            let dg: V = (axes[i].transpose * ray) / sizes, og: V = (axes[i].transpose * means[i]) / sizes
+            let a = simd_dot(dg, dg), at = simd_dot(og, dg) / a, miss = og - at * dg
+            terms.append((opacities[i] * exp(-0.5 * simd_dot(miss, miss)), at, a))
+        }
+        var lo = 0.5, hi = 2.0
+        for _ in 0..<60 {
+            let t = 0.5 * (lo + hi)
+            var T = 1.0
+            for g in terms {
+                let v = (1 - g.peak * exp(-0.5 * g.a * (t - g.at) * (t - g.at))).squareRoot()
+                T *= t <= g.at ? v : (1 - g.peak) / v
+            }
+            if T >= 0.5 { lo = t } else { hi = t }
+        }
+        #expect(abs(terms[0].at - lo) * terms[0].a.squareRoot() > 10)
+        worst = max(worst, abs(Double(depth[y * size + x]) - lo))
+    } }
+    print("a crossing \(ahead ? "ahead of" : "behind") the first pass, \(cooperative ? "cooperative" : "per pixel"): off by up to \(1000 * worst) mm")
+    #expect(worst < 1e-4)
+}
+
 /// Three search passes (as in training): the depth interpolated in log T over the final interval and
-/// the gradient from the slope measured there stay close to a fully converged search. (Two passes
-/// are off by millimeters where the first pass falls back to a wide interval.)
+/// the gradient from the slope measured there stay close to a fully converged search.
 @Test(arguments: [9])
 func surfaceDepthFewPassesMatchesConvergedSearch(iterations: Int) throws {
     let model = GaussianModel(
@@ -463,7 +638,7 @@ func surfaceDepthCooperativeMatchesPerThread(iterations: Int) throws {
     let (_, _, cache) = renderer.forward(model: model, camera: camera, shDegree: 0)
     func render(_ coop: Bool) -> GaussianSurfaceDepth.Result {
         GaussianSurfaceDepth.render(model: model, camera: camera, cache: cache, parameters: .init(
-            bisectionIterations: iterations, stride: s, cooperative: coop))!
+            bisectionIterations: iterations, stride: s, cooperative: coop, training: true))!
     }
     let a = render(false), b = render(true)
     let da = a.depth.asArray(Float.self), db = b.depth.asArray(Float.self)

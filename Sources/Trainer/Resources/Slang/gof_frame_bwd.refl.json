@@ -159,7 +159,7 @@
             "bindings": [
                 {
                     "name": "means",
-                    "binding": {"kind": "constantBuffer", "index": 0, "used": 1}
+                    "binding": {"kind": "constantBuffer", "index": 0, "used": 0}
                 },
                 {
                     "name": "quats",
@@ -171,7 +171,7 @@
                 },
                 {
                     "name": "viewmat",
-                    "binding": {"kind": "constantBuffer", "index": 3, "used": 1}
+                    "binding": {"kind": "constantBuffer", "index": 3, "used": 0}
                 },
                 {
                     "name": "count",

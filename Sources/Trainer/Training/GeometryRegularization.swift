@@ -54,7 +54,7 @@ public struct GeometryRegularization: Sendable {
 
     public init(normalWeight: Float = 0.05, mvsDepthWeight: Float = 0.05, mvsTruncation: Float? = nil,
                 startFraction: Float = 0.3, every: Int = 8, sampleWidth: Int = 180,
-                depth: GaussianSurfaceDepth.Parameters = .init(profile: .stochasticSolid, bisectionIterations: 9)) {
+                depth: GaussianSurfaceDepth.Parameters = .init(profile: .stochasticSolid, bisectionIterations: 9, training: true)) {
         precondition(normalWeight >= 0 && mvsDepthWeight >= 0 && startFraction >= 0 && every >= 1)
         precondition(sampleWidth >= 8)
         self.normalWeight = normalWeight
