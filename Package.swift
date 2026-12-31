@@ -126,6 +126,10 @@ let package = Package(
                 .product(name: "SplatIO", package: "MetalSplatter"),
             ]
         ),
+        .testTarget(
+            name: "CLITests",
+            dependencies: ["CLI"]
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

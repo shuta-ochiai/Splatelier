@@ -7,7 +7,7 @@ import Trainer
 import simd
 
 // Pre-training preprocessing: capture diagnostics logging, frame exclusion (pose outliers,
-// quality), optical flow weights, BA, training view selection.
+// quality), BA, training view selection.
 extension CaptureTraining {
 
     static func logIntake(scene: CapturedScene, log: (String) -> Void) {
@@ -51,20 +51,14 @@ extension CaptureTraining {
 
     struct IntakeResult {
         let scene: CapturedScene
-        /// Per-frame sampling weights from flow. Keyed by timestamp to survive BA reordering and
-        /// exclusion.
-        let weightByTimestamp: [TimeInterval: Float]?
         /// Reference for detecting scale blow-up after BA.
         let preBaScale: Float
     }
 
-    /// Excludes frames by pose outliers, then the quality filter, and assigns sampling weights from
-    /// optical flow.
+    /// Excludes frames by pose outliers, then the quality filter.
     static func filterFrames(
         scene: CapturedScene,
         frameQualityFilter: CaptureFrameQualityFilter.Parameters,
-        opticalFlowDiagnostics: CaptureOpticalFlow.Parameters,
-        flowSoftWeight: CaptureOpticalFlow.WeightParameters,
         log: (String) -> Void
     ) throws -> IntakeResult {
         // If frames with abnormal translation (1e6+ m) from e.g. ARKit loop closure misfires slip
@@ -84,28 +78,10 @@ extension CaptureTraining {
             log("CapturedScene after quality filter: \(qualityScene.frames.count) frames")
         }
         precondition(!qualityScene.frames.isEmpty, "all frames filtered out by quality filter")
-        let flowSummary = CaptureOpticalFlow.analyze(
-            frames: qualityScene.frames,
-            parameters: opticalFlowDiagnostics,
-            log: log
-        )
-        // Frames that agree poorly with their neighbors are trained less often (TrainView.weight).
-        let flowWeights = CaptureOpticalFlow.frameWeights(
-            frameCount: qualityScene.frames.count,
-            summary: flowSummary,
-            parameters: flowSoftWeight,
-            log: log
-        )
-        let weightByTimestamp: [TimeInterval: Float]? = flowSoftWeight.enabled
-            ? Dictionary(
-                zip(qualityScene.frames.map(\.timestamp), flowWeights),
-                uniquingKeysWith: { a, b in Swift.min(a, b) }
-            )
-            : nil
         let preBaScale = sceneScale(qualityScene.frames)
         log(String(format: "pre-BA scene scale: %.3f m (%d frames)",
                    preBaScale, qualityScene.frames.count))
-        return IntakeResult(scene: qualityScene, weightByTimestamp: weightByTimestamp, preBaScale: preBaScale)
+        return IntakeResult(scene: qualityScene, preBaScale: preBaScale)
     }
 
     /// PocketGS Sec. III-A 2: refines ARKit pose noise with ORB correspondences + IGR global BA.

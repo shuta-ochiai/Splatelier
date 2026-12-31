@@ -16,8 +16,6 @@ public final class CaptureGeometry: @unchecked Sendable {
     /// Frames after pose-outlier and quality filtering and BA (undistorted if the lens distortion
     /// is significant).
     public let scene: CapturedScene
-    /// Per-frame training sampling weights from optical flow, keyed by timestamp.
-    let weightByTimestamp: [TimeInterval: Float]?
     let sceneScale: Float
     /// Voxel the MVS points were deduplicated at (the seed fusion matches it).
     let mvsVoxelSize: Float?
@@ -27,12 +25,11 @@ public final class CaptureGeometry: @unchecked Sendable {
     private let lock = NSLock()
     private var seedCloud: CaptureTraining.SeedCloud?
 
-    init(capturedFrameCount: Int, scene: CapturedScene, weightByTimestamp: [TimeInterval: Float]?,
+    init(capturedFrameCount: Int, scene: CapturedScene,
          sceneScale: Float, mvsVoxelSize: Float?, seedCloud: CaptureTraining.SeedCloud?,
          depthMaps: DepthMapFile?) {
         self.capturedFrameCount = capturedFrameCount
         self.scene = scene
-        self.weightByTimestamp = weightByTimestamp
         self.sceneScale = sceneScale
         self.mvsVoxelSize = mvsVoxelSize
         self.seedCloud = seedCloud
@@ -153,7 +150,7 @@ final class DepthMapFile: @unchecked Sendable {
 
 extension CaptureTraining {
 
-    /// Intake (pose outliers, quality filter, optical-flow weights) → BA → MVS. The defaults are
+    /// Intake (pose outliers, quality filter) → BA → MVS. The defaults are
     /// the app's configuration (`MVSMode`).
     public static func prepareGeometry(
         scene: CapturedScene,
@@ -181,8 +178,6 @@ extension CaptureTraining {
         // (CaptureBA+SparseFeatures); the others do not change. nil = off.
         sparseFeatures: CaptureBA.SparseFeatureParameters? = .init(),
         frameQualityFilter: CaptureFrameQualityFilter.Parameters = .init(),
-        opticalFlowDiagnostics: CaptureOpticalFlow.Parameters = .init(),
-        flowSoftWeight: CaptureOpticalFlow.WeightParameters = .init(),
         // MVS dense seed (PocketGS Operator G). See MVSMode.
         mvsParameters: CostVolumeMVS.Parameters = MVSMode.mvsParameters,
         // Downscale factor of the MVS input (box average, intrinsics also 1/s). nil = the smallest
@@ -224,11 +219,9 @@ extension CaptureTraining {
         }
 
         let intake = try GPUStage.run("intake", log: log) {
-            try filterFrames(
-                scene: scene, frameQualityFilter: frameQualityFilter,
-                opticalFlowDiagnostics: opticalFlowDiagnostics, flowSoftWeight: flowSoftWeight, log: log)
+            try filterFrames(scene: scene, frameQualityFilter: frameQualityFilter, log: log)
         }
-        phaseMs("intake(outlier+quality+flow)")
+        phaseMs("intake(outlier+quality)")
         ProcessMemoryProbe.mark("intake", log: log)
 
         var workingScene = try GPUStage.run("poses", log: log) {
@@ -286,7 +279,6 @@ extension CaptureTraining {
         ProcessMemoryProbe.mark("MVS", log: log)
         return CaptureGeometry(
             capturedFrameCount: scene.frames.count, scene: workingScene,
-            weightByTimestamp: intake.weightByTimestamp,
             sceneScale: sceneScale, mvsVoxelSize: mvsParameters.voxelDedupSize, seedCloud: cloud,
             depthMaps: depthMaps)
     }

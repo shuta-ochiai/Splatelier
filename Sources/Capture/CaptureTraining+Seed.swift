@@ -127,18 +127,60 @@ extension CaptureTraining {
         return result
     }
 
-    /// The seed points training starts from, with `train`'s defaults, for `export-colmap`: the geometry's MVS cloud fused
-    /// with the capture's LiDAR points, and the BA points where both left a gap (`captureLiDAROrSyntheticSeed`).
+    /// The seed points training starts from: the geometry's MVS cloud fused with the capture's LiDAR points (colored
+    /// from the frame images). Sparse BA points stay out of it as outlier / floater sources, except where the other
+    /// clouds left a gap (`sparseGapPoints`); those join it outside `maxPoints`'s thinning, so the gaps keep them.
+    /// Without any MVS and LiDAR point it is a random spherical cloud.
     /// It takes the geometry's MVS cloud, so call it once per geometry.
     public static func seedPoints(
         geometry: CaptureGeometry, maxPoints: Int?, log: (String) -> Void
     ) -> (positions: MLXArray, colors: MLXArray) {
-        let (positions, colors) = captureLiDAROrSyntheticSeed(
-            scene: geometry.scene, sceneScale: geometry.sceneScale, syntheticSparseCount: 5_000, seed: 0,
-            extraSeedClouds: geometry.takeSeedCloud().map { [$0] } ?? [],
-            // The MVS cloud's own voxel where that is the finer one, as in `train`.
-            fusionVoxelSize: Swift.min(seedFusionVoxelSize, geometry.mvsVoxelSize ?? seedFusionVoxelSize),
-            maxPoints: maxPoints, sparseGapFill: true, log: log)
+        let scene = geometry.scene
+        var clouds: [SeedCloud] = []
+        // Each LiDAR point's fusion confidence is its samples' (`LiDARSample.confidence`).
+        let lidarSamples = scene.lidarWorldSamples(colors: true)
+        let lidarPoints = voxelAverage(lidarSamples, voxelSize: lidarVoxelSize)
+        if !lidarPoints.isEmpty {
+            log(String(format: "[seed] LiDAR samples %d → %d (averaged per %.0f mm voxel), mean confidence %.2f",
+                       lidarSamples.count, lidarPoints.count, lidarVoxelSize * 1000,
+                       lidarPoints.reduce(0) { $0 + $1.confidence } / Float(lidarPoints.count)))
+            clouds.append(SeedCloud(
+                label: "lidar",
+                positions: MLXArray(lidarPoints.flatMap { [$0.position.x, $0.position.y, $0.position.z] }, [lidarPoints.count, 3]),
+                colors: MLXArray(lidarPoints.flatMap { [$0.color.x, $0.color.y, $0.color.z] }, [lidarPoints.count, 3]),
+                confidences: MLXArray(lidarPoints.map(\.confidence), [lidarPoints.count])))
+        }
+        if let mvs = geometry.takeSeedCloud(), mvs.count > 0 { clouds.append(mvs) }
+        guard !clouds.isEmpty else {
+            let count = 5_000
+            log("no sparse/LiDAR points → synthesising \(count)-pt spherical seed (radius=\(geometry.sceneScale))")
+            return randomSphericalSeed(frames: scene.frames, count: count, radius: geometry.sceneScale)
+        }
+        // MVS is already deduplicated at voxelDedupSize (3mm). If the fusion voxel (1cm) is
+        // coarser, fusing with other points regroups MVS points onto the 1cm grid and thins
+        // them out heavily, so match the fusion voxel to the MVS dedup width.
+        let fusionVoxelSize = Swift.min(seedFusionVoxelSize, geometry.mvsVoxelSize ?? seedFusionVoxelSize)
+        var (positions, colors) = concatenateSeedClouds(clouds, voxelSize: fusionVoxelSize, log: log)
+        if let ba = scene.baRefinedPoints {
+            let candidates = farClipped(ba, frames: scene.frames, sceneScale: geometry.sceneScale)
+            let gaps = sparseGapPoints(candidates, covered: clouds, voxelSize: sparseGapVoxelSize)
+            log(String(format: "[seed] sparse gap fill: %d BA points → %d with no MVS / LiDAR point in their %.0f cm voxel",
+                       candidates.count, gaps.count, sparseGapVoxelSize * 100))
+            if !gaps.isEmpty {
+                // Thin the fused clouds to make room, as `GaussianModel.fromPointCloudDisc` would
+                // (evenly), so its own cap leaves the gap points alone.
+                let total = positions.shape[0]
+                if let maxPoints, total + gaps.count > maxPoints, maxPoints > gaps.count {
+                    let count = maxPoints - gaps.count
+                    let idx = MLXArray((0..<count).map { Int32(Int64($0) * Int64(total) / Int64(count)) }, [count])
+                    positions = positions[idx]
+                    colors = colors[idx]
+                }
+                // Mid-grey: the colors converge in training.
+                positions = MLX.concatenated([positions, MLXArray(gaps.flatMap { [$0.x, $0.y, $0.z] }, [gaps.count, 3])])
+                colors = MLX.concatenated([colors, MLXArray.full([gaps.count, 3], values: MLXArray(Float(0.5)))])
+            }
+        }
         eval(positions, colors)
         return (positions, colors)
     }
@@ -146,7 +188,7 @@ extension CaptureTraining {
     /// PocketGS Operator I disc-like init (K_n=16, K_s=3, r_normal=0.3), with opacity
     /// `AppPreset.seedOpacity` instead of the paper's 0.1. The MVS seed is dense, so there is no
     /// eq. 6 scale limit (initScale 1.0, scaleCap unlimited).
-    static func initialModel(
+    public static func initialModel(
         positions: MLXArray, colors: MLXArray, maxInitGaussians: Int?, log: (String) -> Void
     ) -> GaussianModel {
         let initScale: Float = 1.0
@@ -167,69 +209,6 @@ extension CaptureTraining {
         log("initialised \(model.count) gaussians (PocketGS disc-like; "
             + "initScale=\(initScale), scaleCap=\(scaleCap))")
         return model
-    }
-
-    /// Returns the seed fusing the capture's LiDAR points (mid-grey unless `lidarColors`) with extraSeedClouds. If there
-    /// are none, synthesizes a spherical random seed. Sparse (BA / ARKit triangulated) points stay
-    /// out of the seed as outlier / floater sources, except with `sparseGapFill`: the BA points
-    /// where the other clouds left a gap (`sparseGapPoints`) join it, outside `maxPoints`'s
-    /// thinning so the gaps keep them.
-    static func captureLiDAROrSyntheticSeed(
-        scene: CapturedScene, sceneScale: Float,
-        syntheticSparseCount: Int, seed: UInt64,
-        extraSeedClouds: [SeedCloud] = [],
-        fusionVoxelSize: Float = seedFusionVoxelSize,
-        maxPoints: Int? = nil,
-        // Color the LiDAR points from the frame images (mid-grey otherwise).
-        lidarColors: Bool = true,
-        sparseGapFill: Bool = false,
-        log: (String) -> Void
-    ) -> (positions: MLXArray, colors: MLXArray) {
-        if !sparseGapFill { log("seed sparse source: excluded (the seed is MVS + LiDAR only)") }
-        // Each LiDAR point's fusion confidence is its samples' (`LiDARSample.confidence`).
-        var seedClouds: [SeedCloud] = []
-        let lidarSamples = scene.lidarWorldSamples(colors: lidarColors)
-        let lidarPoints = voxelAverage(lidarSamples, voxelSize: lidarVoxelSize)
-        if !lidarSamples.isEmpty {
-            log(String(format: "[seed] LiDAR samples %d → %d (averaged per %.0f mm voxel), mean confidence %.2f",
-                       lidarSamples.count, lidarPoints.count, lidarVoxelSize * 1000,
-                       lidarPoints.reduce(0) { $0 + $1.confidence } / Float(Swift.max(1, lidarPoints.count))))
-        }
-        if !lidarPoints.isEmpty {
-            seedClouds.append(SeedCloud(
-                label: "lidar",
-                positions: MLXArray(lidarPoints.flatMap { [$0.position.x, $0.position.y, $0.position.z] }, [lidarPoints.count, 3]),
-                colors: MLXArray(lidarPoints.flatMap { [$0.color.x, $0.color.y, $0.color.z] }, [lidarPoints.count, 3]),
-                confidences: MLXArray(lidarPoints.map(\.confidence), [lidarPoints.count])))
-        }
-        seedClouds += extraSeedClouds.filter { $0.count > 0 }
-        if !seedClouds.isEmpty {
-            let fused = concatenateSeedClouds(seedClouds, voxelSize: fusionVoxelSize, log: log)
-            guard sparseGapFill, let ba = scene.baRefinedPoints else { return fused }
-            let candidates = farClipped(ba, frames: scene.frames, sceneScale: sceneScale)
-            let gaps = sparseGapPoints(candidates, covered: seedClouds, voxelSize: sparseGapVoxelSize)
-            log(String(format: "[seed] sparse gap fill: %d BA points → %d with no MVS / LiDAR point in their %.0f cm voxel",
-                       candidates.count, gaps.count, sparseGapVoxelSize * 100))
-            guard !gaps.isEmpty else { return fused }
-            // Thin the fused clouds to make room, as `GaussianModel.fromPointCloudDisc` would
-            // (evenly), so its own cap leaves the gap points alone.
-            var (positions, colors) = fused
-            let total = positions.shape[0]
-            if let maxPoints, total + gaps.count > maxPoints, maxPoints > gaps.count {
-                let count = maxPoints - gaps.count
-                let idx = MLXArray((0..<count).map { Int32(Int64($0) * Int64(total) / Int64(count)) }, [count])
-                positions = positions[idx]
-                colors = colors[idx]
-            }
-            // Mid-grey: the colors converge in training.
-            return (MLX.concatenated([positions, MLXArray(gaps.flatMap { [$0.x, $0.y, $0.z] }, [gaps.count, 3])]),
-                    MLX.concatenated([colors, MLXArray.full([gaps.count, 3], values: MLXArray(Float(0.5)))]))
-        }
-        log("no sparse/LiDAR points → synthesising \(syntheticSparseCount)-pt spherical seed (radius=\(sceneScale))")
-        return randomSphericalSeed(
-            frames: scene.frames, count: syntheticSparseCount,
-            radius: sceneScale, seed: seed
-        )
     }
 
     /// Voxel for `sparseGapPoints`: a BA point counts as covered when an MVS / LiDAR point shares
@@ -326,7 +305,7 @@ extension CaptureTraining {
 
     /// Voxel size for PocketGS Operator G's confidence-weighted fusion. Large enough that Operator
     /// I's 3-NN/K_s distance does not collapse. MVS is already deduplicated with its own
-    /// voxelDedupSize, so when MVS is used train() lowers this to that width.
+    /// voxelDedupSize, so when MVS is used `seedPoints` lowers this to that width.
     static let seedFusionVoxelSize: Float = 0.01
     static func concatenateSeedClouds(
         _ clouds: [SeedCloud],
@@ -357,7 +336,7 @@ extension CaptureTraining {
     /// Uniformly samples `count` points inside a sphere of radius `radius` centered on the
     /// camera-center centroid (the classic 3DGS bootstrap when there are no seed points).
     static func randomSphericalSeed(
-        frames: [CapturedFrame], count: Int, radius: Float, seed: UInt64
+        frames: [CapturedFrame], count: Int, radius: Float
     ) -> (positions: MLXArray, colors: MLXArray) {
         var cx: Float = 0, cy: Float = 0, cz: Float = 0
         for c in cameraCenters(frames) {
@@ -368,7 +347,7 @@ extension CaptureTraining {
         let n = Float(frames.count)
         let centroid = SIMD3<Float>(cx / n, cy / n, cz / n)
 
-        var state = seed == 0 ? 0xC0FFEEDEADBEEF : seed
+        var state: UInt64 = 0xC0FFEEDEADBEEF
         func nextFloat() -> Float {
             state = state &* 6364136223846793005 &+ 1442695040888963407
             return Float(state >> 32) / Float(UInt32.max) * 2 - 1

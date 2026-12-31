@@ -36,11 +36,6 @@ public struct SplatViewerScreen: View {
     private let onImportCAD: ((URL) throws -> URL)?
     private let onRemoveCAD: (() -> Void)?
     private let shareItems: [SplatViewerShareItem]
-    /// Handler for the "Train more" button. nil hides the button (the screen has no training
-    /// session to continue).
-    private let onTrainMore: (() -> Void)?
-    /// What the confirmation before "Train more" tells the user.
-    private let trainMoreMessage: String
     /// Receiver of rename notifications. nil hides the editing UI (saving the sidecar is the app's
     /// job).
     private let onRename: ((String) -> Void)?
@@ -50,7 +45,6 @@ public struct SplatViewerScreen: View {
     @State private var showHint = false
     @State private var importingCAD = false
     @State private var confirmingCADRemoval = false
-    @State private var showTrainMoreConfirm = false
     @State private var showEditOptions = false
     @State private var showDisplayOptions = false
     @State private var showColorHelp = false
@@ -97,8 +91,6 @@ public struct SplatViewerScreen: View {
     ///     placement); the viewer takes it out of the scene either way.
     ///   - name: Display name (file name if nil).
     ///   - shareItems: Files offered by the Share button, one entry each. Empty hides the button.
-    ///   - onTrainMore: Called when the user confirms "Train more". nil hides the button.
-    ///   - trainMoreMessage: Shown in the confirmation (what will happen, how long it takes).
     public init(
         url: URL?,
         seedURL: URL? = nil,
@@ -113,8 +105,6 @@ public struct SplatViewerScreen: View {
         name: String? = nil,
         shareItems: [SplatViewerShareItem] = [],
         cropExport: SplatViewerCropExport? = nil,
-        onTrainMore: (() -> Void)? = nil,
-        trainMoreMessage: String = String(localized: "Training continues from this result."),
         onRename: ((String) -> Void)? = nil
     ) {
         _model = StateObject(wrappedValue: SplatViewerModel(cropExport: cropExport, sceneRotation: sceneRotation))
@@ -128,8 +118,6 @@ public struct SplatViewerScreen: View {
         self.onImportCAD = onImportCAD
         self.onRemoveCAD = onRemoveCAD
         self.shareItems = shareItems
-        self.onTrainMore = onTrainMore
-        self.trainMoreMessage = trainMoreMessage
         self.onRename = onRename
         _displayName = State(initialValue: name ?? Self.fileName(url ?? meshURL ?? cadURL))
     }
@@ -193,12 +181,6 @@ public struct SplatViewerScreen: View {
                 hintButton
                 if onImportCAD != nil { importButton }
                 if !allShareItems.isEmpty { shareMenu }
-                if onTrainMore != nil {
-                    // Training is long and replaces this result, so ask before starting it.
-                    Button { showTrainMoreConfirm = true } label: {
-                        Label("Train more", systemImage: "plus.circle")
-                    }
-                }
             }
             if onRename != nil {
                 // The name itself is the rename control, so it needs no button of its own.
@@ -221,12 +203,6 @@ public struct SplatViewerScreen: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("It leaves this scene. Import can bring a CAD model in again.")
-        }
-        .alert("Train more?", isPresented: $showTrainMoreConfirm) {
-            Button("Train more") { onTrainMore?() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(trainMoreMessage)
         }
         .alert("Rename", isPresented: $showRename) {
             TextField("Name", text: $renameText)
@@ -1391,8 +1367,6 @@ public struct SplatViewerScreen: View {
         onRemoveCAD: (() -> Void)? = nil,
         name: String? = nil,
         shareItems: [SplatViewerShareItem] = [],
-        onTrainMore: (() -> Void)? = nil,
-        trainMoreMessage: String = "",
         onRename: ((String) -> Void)? = nil
     ) {}
     public var body: some View {

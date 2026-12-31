@@ -23,9 +23,10 @@ Splatelier (from *splat* + *atelier*) turns a short walk around an object or a r
 Gaussian Splatting scene. Capture, camera pose refinement, training and viewing all run on the
 device: no server, no upload, no desktop GPU.
 
-Under the hood, the trainer is written in Swift on [MLX-Swift](https://github.com/ml-explore/mlx-swift),
-and the differentiable rendering kernels are written in [Slang](https://github.com/shader-slang/slang)
-and compiled to Metal.
+Under the hood, the app trains with a port of [InstantGS](https://github.com/jonggul2/InstantGS) to Swift
+and Metal. Bundle adjustment, multi-view stereo, meshing and the evaluation renderer are written in Swift
+on [MLX-Swift](https://github.com/ml-explore/mlx-swift) with kernels in
+[Slang](https://github.com/shader-slang/slang) compiled to Metal.
 
 > **Status:** early release. The app is built from source with Xcode and is not on the App Store.
 > Expect rough edges, and expect settings and file formats to change.
@@ -37,8 +38,8 @@ and compiled to Metal.
   training, the app shows the captured frames and how many of them pass the check.
 - **On-device training**: bundle adjustment refines the ARKit poses, multi-view stereo provides dense
   seed points, and the Gaussians are trained on the iPhone's GPU, with each frame's exposure and
-  white balance compensated. Training adapts to the device's temperature, and a finished model can
-  be trained further.
+  white balance compensated and a live preview of the model. Training adapts to the device's
+  temperature.
 - **Built-in viewer**: orbit the result, choose the layers to show, measure distances, grade the
   colours, crop the splats with a box, sphere or lasso, and select and delete floaters. The Library
   lists your captures and opens `.ply`, `.splat` and `.spz` files you import; Orient stands a model
@@ -84,7 +85,7 @@ builds the version for the App Store (the `AppStore` configuration, with the `AP
 stops at the trained splats, with no mesh after training and no CAD models in the viewer, and
 leaves out the experimental LiDAR depth, the wide-angle loop closure (its models are not bundled),
 validation datasets and the information that is there for development, and trains with the default
-iterations and Gaussian cap (`App/Splatelier/AppFeatures.swift`). Archive with that scheme for an App
+Gaussian cap (`App/Splatelier/AppFeatures.swift`). Archive with that scheme for an App
 Store upload.
 
 On iPhone the app is portrait only. On iPad it takes every orientation and any window size, as
@@ -94,11 +95,12 @@ iPadOS requires; columns of cards and buttons stay at a readable width in a wide
 
 1. In the **Capture** tab, tap **Start capture** and walk slowly around the subject. Keep it in view
    and cover it from several heights.
-2. Tap **Stop**. The same screen now shows the capture; choose the number of iterations and the
-   Gaussian cap, and tap **Start training**. Progress appears in place.
+2. Tap **Stop**. The same screen now shows the capture; choose the Gaussian cap under **Training
+   settings** if you want another than the default, and tap **Start training**. Progress and a preview
+   of the model appear in place.
 3. When training finishes, a mesh is generated automatically and the result opens in the viewer.
-   From there you can **Share** the files, **Train more**, or tap **Hint** for the controls. Trained
-   models are listed in the **Library** tab and in the Files app.
+   From there you can **Share** the files, or tap **Hint** for the controls. Trained models are
+   listed in the **Library** tab and in the Files app.
 
 Tips: even lighting and a textured subject give the best results. Shiny, transparent and plain
 white surfaces are hard to reconstruct.
@@ -121,8 +123,8 @@ instantgs-train <colmap_scene_dir> <output.ply> [--...]   train on a COLMAP scen
 export-colmap <dataset.valset> <outDir>                   write a capture as a COLMAP scene
 eval-holdout <exportDir> <model.ply>...                   score models on its held-out views
 eval | compare | render                                   evaluate on a COLMAP scene
-train-capture <dataset.valset> <output.ply> [iterations]  retrain an app capture with the app's
-                                                          settings (MESH_OBJ=<path> also writes a mesh)
+train-capture <dataset.valset> <output.ply>               retrain an app capture as the app does
+                                                          (MESH_OBJ=<path> also writes a mesh)
 view | capture | stats | cull                             viewer and PLY tools
 view-cad <model.step> [splats.ply]                        place a STEP model over splats in a window
 convert <in.ply> <out.ext> [shDegree]                     convert a PLY to compressed PLY, SPZ, .splat,
@@ -131,7 +133,8 @@ convert <in.ply> <out.ext> [shDegree]                     convert a PLY to compr
 
 - A capture can be saved from the app as a `.valset` dataset and shared to the Mac.
 - `instantgs-train` runs InstantGS as upstream has it, with upstream's arguments, on undistorted scenes
-  (SIMPLE_PINHOLE or PINHOLE cameras). The app does not train with it.
+  (SIMPLE_PINHOLE or PINHOLE cameras); `train-capture` adds the app's changes, unless `TRAINER=instantgs`
+  leaves them out.
 - `EVAL_HOLDOUT=N` with `train-capture` holds out every Nth frame and logs PSNR.
 - Train and measure with release builds. `scripts/run-release.sh` builds release, adds MLX's
   metallib and runs the tool.
@@ -222,18 +225,20 @@ run the tests, because most of them need a Metal GPU: run `make test` locally.
   the frame, then a narrow band around that depth at 1/2). With the wide-angle loop closure,
   frames that see the same place from directions 45° or more apart (the two faces of a sign, the
   start and end of an orbit) are matched with [FlexGlue](https://github.com/cvg/FlexGlue) on the
-  Neural Engine, and a pose graph closes those loops before bundle adjustment. With the experimental LiDAR switch, LiDAR depth,
-  reprojected with the refined poses, joins the seed points.
-- **Training**: PocketGS disc-like initialization; a hybrid of MCMC and ImprovedGS+
-  long-axis split for densification, whose prune takes faint Gaussians larger than the median; a
-  directional spherical-harmonics background; per-frame exposure and white balance gains; a surface
-  held to the MVS depth (outliers left out) with normal consistency, so flat surfaces stay flat in
-  the mesh; fused SSIM; coarse-to-fine; thermal throttling; continued training with the Adam state
-  kept.
-- **Output**: a standard 3DGS PLY in the usual 3DGS axes (SH degree 2, written in the degree-3 layout
-  so common viewers read it) with the background baked into a far shell of faint, overlapping
-  Gaussians that blend without a pattern, and a TSDF
-  mesh that is generated automatically after training.
+  Neural Engine, and a pose graph closes those loops before bundle adjustment. With the experimental
+  LiDAR switch, LiDAR depth, reprojected with the refined poses, joins the seed points.
+- **Training**: a port of [InstantGS](https://github.com/jonggul2/InstantGS) (its schedule of 1000
+  iterations from a quarter of the resolution to all of it, its densification and its spherical
+  harmonics of degree 3), with changes for the app: the surface is held to the MVS depth with normal
+  consistency, so flat surfaces stay flat in the mesh; from 60 % of the iterations on, patches of the
+  surface are compared between neighbouring photos; Gaussians floating in front of the measured
+  surface are thinned out; per-frame exposure and white balance gains; a near plane of 1 cm; a cap on
+  the number of Gaussians; thermal throttling. The background is black. See
+  [PARITY.md](Sources/Trainer/InstantGS/PARITY.md).
+- **Output**: a standard 3DGS PLY in the usual 3DGS axes (SH degree 3), and a TSDF mesh with
+  voxels of one depth pixel (two where memory is short), generated automatically after training. Models from before the app trained with InstantGS still
+  open: they have SH degree 2 in the degree-3 layout, and their background is a far shell of faint
+  Gaussians, counted in a `.background.json` file beside the PLY.
 - **Viewer**: [MetalSplatter](https://github.com/scier/MetalSplatter) with local patches: blending that
   matches training, stochastic transparency while the camera moves, a mesh overlay, hiding the
   background and distance measurement. See [VENDORED.md](Vendor/MetalSplatter/VENDORED.md).
@@ -260,9 +265,9 @@ Splatelier is built on [mlx-swift](https://github.com/ml-explore/mlx-swift) (MIT
 [MetalSplatter](https://github.com/scier/MetalSplatter) (MIT, see
 [VENDORED.md](Vendor/MetalSplatter/VENDORED.md)).
 
-`instantgs-train` is a port of [InstantGS](https://github.com/jonggul2/InstantGS) by Jongyoon Kim and
+The app's trainer is a port of [InstantGS](https://github.com/jonggul2/InstantGS) by Jongyoon Kim and
 Jungdam Won (Apache-2.0, [license text](App/Splatelier/Licenses/InstantGS.txt)) from its Python, C++ and
-CUDA code to Swift and Metal ([PARITY.md](Sources/Trainer/InstantGS/PARITY.md)).
+CUDA code to Swift and Metal, with changes for the app.
 
 The wide-angle loop closure runs the models of [FlexGlue](https://github.com/cvg/FlexGlue)
 (MIT; its descriptor backbone is [DINOv3](https://github.com/facebookresearch/dinov3) ConvNeXt-B under
@@ -298,7 +303,7 @@ Main papers:
 
 - [3D Gaussian Splatting for Real-Time Radiance Field Rendering](https://arxiv.org/abs/2308.04079)
 - [InstantGS: Redesigning 3D Gaussian Splatting for Subsecond Training](https://arxiv.org/abs/2612.29510):
-  the trainer of `instantgs-train`
+  the app's trainer
 - [PocketGS: On-Device Training of 3D Gaussian Splatting for High Perceptual Modeling](https://arxiv.org/abs/2601.17354):
   disc-like initialization, replay cache, geometry prior
 - [3D Gaussian Splatting as Markov Chain Monte Carlo](https://arxiv.org/abs/2404.09591): densification
@@ -321,7 +326,7 @@ Main papers:
 | 3D Gaussian Splatting as MCMC | Kheradmand et al. 2024 |
 | EWA splatting (viewer's 2D covariance) | Zwicker et al. 2001, IEEE Visualization |
 | SteadySplats (viewer's temporal accumulation while moving) | Windisch et al. 2026, arXiv 2610.05576 |
-| InstantGS (`instantgs-train`) | Kim & Won 2026, arXiv 2612.29510 |
+| InstantGS (the app's trainer) | Kim & Won 2026, arXiv 2612.29510 |
 | PocketGS | arXiv 2601.17354 |
 | ImprovedGS+ | arXiv 2603.08661 |
 | Mobile3DRecon | Yang et al. 2020, ISMAR |

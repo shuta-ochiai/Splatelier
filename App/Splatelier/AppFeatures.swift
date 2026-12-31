@@ -21,13 +21,12 @@ enum AppFeatures {
     /// Review frames after a capture: every frame with the quality check's verdict. The capture
     /// card's line of how many frames pass the check stays.
     static let frameReview = false
-    /// What is there for development: GPU memory and loss while training, the training settings
+    /// What is there for development: GPU memory while training, the training settings
     /// of a capture, the seed points and capture cameras in the viewer, the relocalization notice
     /// after a capture, and sharing the training logs. Off, the files behind them aren't written
-    /// either (the log, the seed PLY, the settings and metrics sidecars).
+    /// either (the log, the seed PLY, the settings sidecar).
     static let developerInfo = false
-    /// The iterations and Gaussian cap before training (off: the defaults, the recommendation for
-    /// the frame count and `AppPreset.defaultGaussianCap`).
+    /// The Gaussian cap before training (off: `AppPreset.defaultGaussianCap`).
     static let trainingSettings = false
     /// The links to the GitHub repository and its issues in About. The licenses stay.
     static let projectLinks = false

@@ -26,13 +26,31 @@ public enum TrainingDriver {
         /// Resumable session for continue training (+N iters). Always set by `runTrainingLoop` /
         /// `continueTraining`.
         public var session: ResumableTrainingSession? = nil
+        /// The model for the Gaussian-surface mesh when it trained with the geometric regularization; nil: the mesh
+        /// uses the MVS depth.
+        public var meshSource: GaussianMeshSource? = nil
 
-        public init(gaussianCount: Int, viewCount: Int, lossHistory: [Float],
-                    session: ResumableTrainingSession? = nil) {
+        public init(gaussianCount: Int, viewCount: Int, lossHistory: [Float] = [],
+                    session: ResumableTrainingSession? = nil, meshSource: GaussianMeshSource? = nil) {
             self.gaussianCount = gaussianCount
             self.viewCount = viewCount
             self.lossHistory = lossHistory
             self.session = session
+            self.meshSource = meshSource
+        }
+    }
+
+    /// A trained model for `CaptureMeshing.reconstruct`: the model in the capture's world, the training views'
+    /// cameras, and the SH degree to render it with.
+    public struct GaussianMeshSource: @unchecked Sendable {
+        public let model: GaussianModel
+        public let cameras: [Camera]
+        public let shDegree: Int
+
+        public init(model: GaussianModel, cameras: [Camera], shDegree: Int) {
+            self.model = model
+            self.cameras = cameras
+            self.shDegree = shDegree
         }
     }
 
