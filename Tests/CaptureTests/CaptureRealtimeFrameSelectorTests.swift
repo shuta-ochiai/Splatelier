@@ -59,3 +59,11 @@ func realtimeSelectorDisabledAcceptsEverything() {
     #expect(decision.accepted)
     #expect(decision.reasons.isEmpty)
 }
+
+/// Pocket-GS's key-frame distance (τ_d) and image size, and the exposure lock that keeps the colours from drifting.
+@Test
+func captureConfigurationDefaults() {
+    let configuration = CaptureConfiguration()
+    #expect(configuration.minMotionMeters == 0.05 && configuration.targetMaxDim == 768)
+    #expect(configuration.requireNormalTracking && configuration.lockExposureAndWhiteBalance)
+}

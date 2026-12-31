@@ -8,108 +8,103 @@ import simd
 import Testing
 @testable import Capture
 
-private func datasetFrame(index: Int, width: Int, height: Int) -> CapturedFrame {
-    // CapturedFrame.image is uint8 [H,W,3].
-    var pixels = [UInt8](repeating: 0, count: width * height * 3)
-    for i in 0..<(width * height) {
-        pixels[i * 3 + 0] = UInt8((i * 7 + index * 3) % 256)
-        pixels[i * 3 + 1] = UInt8((i * 13 + index) % 256)
-        pixels[i * 3 + 2] = UInt8((i * 5 + index * 11) % 256)
-    }
+/// A frame whose bytes, pose and time differ from the other indices'; the optional fields are left out unless given.
+private func datasetFrame(
+    index: Int, width: Int = 4, height: Int = 4, featureObservations: [ARKitFeatureObservation] = [],
+    lidarSamples: [LiDARSample] = [], cameraSettings: CameraSettings? = nil, cameraMotion: CameraMotion? = nil,
+    captureViewmat: [Float]? = nil
+) -> CapturedFrame {
+    let pixels = (0..<(width * height * 3)).map { UInt8(($0 * 37 + index * 11) % 251) }
     return CapturedFrame(
         image: MLXArray(pixels, [height, width, 3]),
-        viewmat: [
-            1, 0, 0, -Float(index) * 0.05,
-            0, 1, 0, 0.1,
-            0, 0, 1, 0.2,
-            0, 0, 0, 1,
-        ],
+        viewmat: [1, 0, 0, -Float(index) * 0.05, 0, 1, 0, 0.1, 0, 0, 1, 0.2, 0, 0, 0, 1],
         intrinsics: (fx: 123.5, fy: 124.5, cx: Float(width) / 2, cy: Float(height) / 2),
-        width: width, height: height,
-        timestamp: TimeInterval(index) + 0.25,
-        anchorIdentifier: UUID()
-    )
+        width: width, height: height, timestamp: TimeInterval(index) + 0.25, anchorIdentifier: UUID(),
+        featureObservations: featureObservations, lidarSamples: lidarSamples, cameraSettings: cameraSettings,
+        cameraMotion: cameraMotion, captureViewmat: captureViewmat)
 }
 
+/// Runs `body` with a place for a dataset, alone in its folder, and deletes the folder afterwards.
+private func withDatasetURL(_ body: (URL) throws -> Void) throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("dataset_\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    try body(root.appendingPathComponent("capture_test.dataset"))
+}
+
+/// Pose, intrinsics, size, points and image bytes come back exactly. Saving over a dataset replaces it, and leaves
+/// nothing else behind.
 @Test
 func datasetStoreRoundTrips() throws {
-    let w = 6, h = 4
     let scene = CapturedScene(
-        frames: [datasetFrame(index: 0, width: w, height: h),
-                 datasetFrame(index: 1, width: w, height: h),
-                 datasetFrame(index: 2, width: w, height: h)],
-        sparsePoints: [SIMD3<Float>(0.1, 0.2, 0.3), SIMD3<Float>(-1, 2, -3)],
-        baRefinedPoints: [SIMD3<Float>(0.5, 0.5, 0.5)],
-        lidarPoints: [],
-        diagnostics: nil
-    )
+        frames: (0..<3).map { datasetFrame(index: $0, width: 6, height: 4) },
+        sparsePoints: [SIMD3(0.1, 0.2, 0.3), SIMD3(-1, 2, -3)], baRefinedPoints: [SIMD3(0.5, 0.5, 0.5)],
+        lidarPoints: [], diagnostics: nil)
+    try withDatasetURL { dir in
+        try CaptureDatasetStore.save(scene.withFrames([scene.frames[2]]), to: dir)
+        try CaptureDatasetStore.save(scene, to: dir)
+        let fm = FileManager.default
+        #expect(try fm.contentsOfDirectory(atPath: dir.deletingLastPathComponent().path) == ["capture_test.dataset"])
+        #expect(fm.fileExists(atPath: dir.appendingPathComponent("manifest.json").path))
+        #expect(fm.fileExists(atPath: dir.appendingPathComponent("frames/00000.rgb").path))
 
-    let dir = FileManager.default.temporaryDirectory
-        .appendingPathComponent("dataset_rt_\(UUID().uuidString)")
-        .appendingPathComponent("capture_test.dataset")
-    defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
-
-    try CaptureDatasetStore.save(scene, to: dir)
-    #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("manifest.json").path))
-    #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("frames/00000.rgb").path))
-
-    let loaded = try CaptureDatasetStore.load(from: dir)
-    #expect(loaded.frames.count == 3)
-    #expect(loaded.sparsePoints.count == 2)
-    #expect(loaded.baRefinedPoints?.count == 1)
-    #expect(loaded.lidarPoints.isEmpty)
-
-    // pose / intrinsics / size / points match exactly.
-    let f0 = loaded.frames[0]
-    #expect(f0.width == w && f0.height == h)
-    #expect(f0.viewmat == scene.frames[0].viewmat)
-    #expect(f0.intrinsics.fx == 123.5 && f0.intrinsics.cy == Float(h) / 2)
-    #expect(abs(f0.timestamp - 0.25) < 1e-6)
-    #expect(f0.anchorIdentifier == scene.frames[0].anchorIdentifier)
-
-    #expect(loaded.sparsePoints[0] == SIMD3<Float>(0.1, 0.2, 0.3))
-    #expect(loaded.baRefinedPoints?[0] == SIMD3<Float>(0.5, 0.5, 0.5))
-
-    // uint8 raw writes the bytes as is, so it is fully lossless.
-    let orig = scene.frames[1].image.asArray(UInt8.self)
-    let back = loaded.frames[1].image.asArray(UInt8.self)
-    #expect(orig.count == back.count)
-    #expect(orig == back, "uint8 image round-trip must be exact")
+        let loaded = try CaptureDatasetStore.load(from: dir)
+        #expect(loaded.sparsePoints == scene.sparsePoints && loaded.baRefinedPoints == scene.baRefinedPoints)
+        #expect(loaded.lidarPoints.isEmpty)
+        try #require(loaded.frames.count == 3)
+        for (a, b) in zip(loaded.frames, scene.frames) {
+            #expect(a.width == 6 && a.height == 4 && a.viewmat == b.viewmat && a.intrinsics == b.intrinsics)
+            #expect(abs(a.timestamp - b.timestamp) < 1e-6 && a.anchorIdentifier == b.anchorIdentifier)
+            #expect(a.image.asArray(UInt8.self) == b.image.asArray(UInt8.self))
+        }
+    }
 }
 
-/// The camera's exposure and white balance round-trip, a frame without them stays nil, and the
-/// intake summary covers only the frames that have them.
+/// What only some frames carry comes back and survives a pose change, and a frame without it (as in a dataset from
+/// before the field existed) loads without it: feature observations (with IDs beyond JSON's number precision), LiDAR
+/// samples, the camera's exposure and white balance, its motion, and the pose streamed at capture time.
 @Test
-func datasetStoreRoundTripsCameraSettings() throws {
-    let base = datasetFrame(index: 0, width: 4, height: 4)
-    let settings = CameraSettings(exposureDuration: 1.0 / 120, exposureOffset: -0.25, iso: 320,
-                                  whiteBalanceGains: [1.95, 1, 2.125], exposureLocked: true,
-                                  whiteBalanceLocked: false)
-    let withSettings = CapturedFrame(
-        image: base.image, viewmat: base.viewmat, intrinsics: base.intrinsics,
-        width: base.width, height: base.height, timestamp: base.timestamp,
-        anchorIdentifier: base.anchorIdentifier, cameraSettings: settings
-    )
-    let scene = CapturedScene(
-        frames: [withSettings, datasetFrame(index: 1, width: 4, height: 4)], sparsePoints: []
-    )
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("dataset_camera_\(UUID().uuidString)")
-    let dir = root.appendingPathComponent("capture_test.dataset")
-    defer { try? FileManager.default.removeItem(at: root) }
+func datasetStoreRoundTripsTheOptionalFieldsOfAFrame() throws {
+    var stream = datasetFrame(index: 0).viewmat
+    stream[3] += 0.1   // the anchor moved 10 cm after the frame was taken
+    let full = datasetFrame(
+        index: 0,
+        featureObservations: [
+            ARKitFeatureObservation(trackID: UInt64.max - 3, cameraPoint: SIMD3(0.1, -0.2, 1.5)),
+            ARKitFeatureObservation(trackID: 42, cameraPoint: SIMD3(-0.3, 0.4, 2.25)),
+        ],
+        lidarSamples: [
+            LiDARSample(cameraPoint: SIMD3(0.1, -0.2, 1.5), confidenceLevel: 2, depthSpread: 0.01),
+            LiDARSample(cameraPoint: SIMD3(-0.3, 0.4, 2.25), confidenceLevel: 1, depthSpread: 0),
+        ],
+        cameraSettings: CameraSettings(exposureDuration: 0.004, exposureOffset: -0.25, iso: 320,
+                                       whiteBalanceGains: [1.95, 1, 2.125], exposureLocked: true,
+                                       whiteBalanceLocked: false),
+        cameraMotion: CameraMotion(angularVelocity: [0, 1.25, 0.5], linearVelocity: [0.25, 0, -0.5], interval: 1.0 / 60),
+        captureViewmat: stream)
+    let bare = datasetFrame(index: 1)
+    try withDatasetURL { dir in
+        try CaptureDatasetStore.save(CapturedScene(frames: [full, bare], sparsePoints: []), to: dir)
+        let frames = try CaptureDatasetStore.load(from: dir).frames
+        for frame in [frames[0], frames[0].withViewmat(stream)] {
+            #expect(frame.featureObservations == full.featureObservations && frame.lidarSamples == full.lidarSamples)
+            #expect(frame.cameraSettings == full.cameraSettings && frame.cameraMotion == full.cameraMotion)
+            #expect(frame.captureViewmat == stream)
+        }
+        #expect(frames[0].viewmat == full.viewmat)
+        #expect(frames[1].featureObservations.isEmpty && frames[1].lidarSamples.isEmpty)
+        #expect(frames[1].cameraSettings == nil && frames[1].cameraMotion == nil && frames[1].captureViewmat == nil)
 
-    try CaptureDatasetStore.save(scene, to: dir)
-    let loaded = try CaptureDatasetStore.load(from: dir)
-    #expect(loaded.frames[0].cameraSettings == settings)
-    #expect(loaded.frames[1].cameraSettings == nil)
-    // A pose update keeps them.
-    #expect(loaded.frames[0].withViewmat(base.viewmat).cameraSettings == settings)
-
-    let summary = try #require(CameraSettings.summary(of: loaded.frames))
-    #expect(summary.hasPrefix("[camera] 1/2 frames"), "\(summary)")
-    #expect(summary.contains("ISO 320–320") && summary.contains("exposure locked 1/1")
-            && summary.contains("WB locked 0/1"), "\(summary)")
-    #expect(CameraSettings.summary(of: [base]) == nil)
+        // The intake summaries cover only the frames that have the values.
+        let settings = try #require(CameraSettings.summary(of: frames))
+        #expect(settings.hasPrefix("[camera] 1/2 frames"), "\(settings)")
+        #expect(settings.contains("ISO 320–320") && settings.contains("exposure locked 1/1")
+                && settings.contains("WB locked 0/1"), "\(settings)")
+        // 1.25 rad/s × 4 ms × fx 123.5 = 0.62 px.
+        let motion = try #require(CameraMotion.summary(of: frames))
+        #expect(motion.hasPrefix("[motion] 1/2 frames"), "\(motion)")
+        #expect(motion.contains("rotational blur median 0.62"), "\(motion)")
+        #expect(CameraSettings.summary(of: [bare]) == nil && CameraMotion.summary(of: [bare]) == nil)
+    }
 }
 
 /// A yaw of 0.02 rad and a 1 cm step to the right over 1/60 s give the expected velocities in the
@@ -135,215 +130,75 @@ func cameraMotionFromTwoPoses() throws {
     #expect(CameraMotion(from: base, at: 10, to: next, at: 10) == nil)
 }
 
-/// The motion round-trips through the dataset and the intake summary reports the blur.
+/// The LiDAR points move with each frame's current pose, so a pose change (BA) moves them too.
 @Test
-func datasetStoreRoundTripsCameraMotion() throws {
-    let base = datasetFrame(index: 0, width: 4, height: 4)
-    let motion = CameraMotion(angularVelocity: [0, 1.25, 0.5], linearVelocity: [0.25, 0, -0.5],
-                              interval: 1.0 / 60)
-    let settings = CameraSettings(exposureDuration: 0.004, exposureOffset: 0)
-    let frame = CapturedFrame(
-        image: base.image, viewmat: base.viewmat, intrinsics: base.intrinsics,
-        width: base.width, height: base.height, timestamp: base.timestamp,
-        anchorIdentifier: base.anchorIdentifier, cameraSettings: settings, cameraMotion: motion
-    )
-    let scene = CapturedScene(frames: [frame, datasetFrame(index: 1, width: 4, height: 4)], sparsePoints: [])
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("dataset_motion_\(UUID().uuidString)")
-    let dir = root.appendingPathComponent("capture_test.dataset")
-    defer { try? FileManager.default.removeItem(at: root) }
-
-    try CaptureDatasetStore.save(scene, to: dir)
-    let loaded = try CaptureDatasetStore.load(from: dir)
-    #expect(loaded.frames[0].cameraMotion == motion)
-    #expect(loaded.frames[1].cameraMotion == nil)
-    #expect(loaded.frames[0].withViewmat(base.viewmat).cameraMotion == motion)
-
-    // 1.25 rad/s × 4 ms × fx 123.5 = 0.62 px.
-    let summary = try #require(CameraMotion.summary(of: loaded.frames))
-    #expect(summary.hasPrefix("[motion] 1/2 frames"), "\(summary)")
-    #expect(summary.contains("rotational blur median 0.62"), "\(summary)")
-    #expect(CameraMotion.summary(of: [base]) == nil)
-}
-
-/// The streamed capture-time pose round-trips through the dataset and survives a pose change;
-/// frames without one load without it.
-@Test
-func datasetStoreRoundTripsCaptureViewmat() throws {
-    let base = datasetFrame(index: 0, width: 4, height: 4)
-    var stream = base.viewmat
-    stream[3] += 0.1   // the anchor moved 10 cm after the frame was taken
-    let frame = CapturedFrame(
-        image: base.image, viewmat: base.viewmat, intrinsics: base.intrinsics,
-        width: base.width, height: base.height, timestamp: base.timestamp,
-        anchorIdentifier: base.anchorIdentifier, captureViewmat: stream
-    )
-    let scene = CapturedScene(frames: [frame, datasetFrame(index: 1, width: 4, height: 4)], sparsePoints: [])
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("dataset_stream_\(UUID().uuidString)")
-    let dir = root.appendingPathComponent("capture_test.dataset")
-    defer { try? FileManager.default.removeItem(at: root) }
-
-    try CaptureDatasetStore.save(scene, to: dir)
-    let loaded = try CaptureDatasetStore.load(from: dir)
-    #expect(loaded.frames[0].captureViewmat == stream)
-    #expect(loaded.frames[0].viewmat == base.viewmat)
-    #expect(loaded.frames[1].captureViewmat == nil)
-    #expect(loaded.frames[0].withViewmat(stream).captureViewmat == stream)
-}
-
-@Test
-func datasetStoreRoundTripsFeatureObservations() throws {
-    // ARKit feature point observation IDs (including UInt64 beyond JSON number precision) and
-    // camera coordinates round-trip. Frames without observations stay empty (same path as a dataset
-    // with no observations).
-    let base = datasetFrame(index: 0, width: 4, height: 4)
-    let observations = [
-        ARKitFeatureObservation(trackID: UInt64.max - 3, cameraPoint: SIMD3<Float>(0.1, -0.2, 1.5)),
-        ARKitFeatureObservation(trackID: 42, cameraPoint: SIMD3<Float>(-0.3, 0.4, 2.25)),
-    ]
-    let withObs = CapturedFrame(
-        image: base.image, viewmat: base.viewmat, intrinsics: base.intrinsics,
-        width: base.width, height: base.height, timestamp: base.timestamp,
-        anchorIdentifier: base.anchorIdentifier, featureObservations: observations
-    )
-    let scene = CapturedScene(
-        frames: [withObs, datasetFrame(index: 1, width: 4, height: 4)], sparsePoints: []
-    )
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("dataset_feat_\(UUID().uuidString)")
-    let dir = root.appendingPathComponent("capture_test.dataset")
-    defer { try? FileManager.default.removeItem(at: root) }
-
-    try CaptureDatasetStore.save(scene, to: dir)
-    let loaded = try CaptureDatasetStore.load(from: dir)
-    #expect(loaded.frames[0].featureObservations == observations)
-    #expect(loaded.frames[1].featureObservations.isEmpty)
-}
-
-@Test
-func datasetStoreRoundTripsLiDARSamplesAndMovesThemWithThePose() throws {
-    // Per-frame LiDAR samples round-trip, and lidarWorldPoints moves them with each frame's
-    // current pose, so a pose change (BA) moves them too.
-    let base = datasetFrame(index: 0, width: 4, height: 4)
-    let samples = [LiDARSample(cameraPoint: SIMD3(0.1, -0.2, 1.5), confidenceLevel: 2, depthSpread: 0.01),
-                   LiDARSample(cameraPoint: SIMD3(-0.3, 0.4, 2.25), confidenceLevel: 1, depthSpread: 0)]
-    let withLiDAR = CapturedFrame(
-        image: base.image, viewmat: base.viewmat, intrinsics: base.intrinsics,
-        width: base.width, height: base.height, timestamp: base.timestamp,
-        anchorIdentifier: base.anchorIdentifier, lidarSamples: samples
-    )
-    let scene = CapturedScene(
-        frames: [withLiDAR, datasetFrame(index: 1, width: 4, height: 4)], sparsePoints: []
-    )
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("dataset_lidar_\(UUID().uuidString)")
-    let dir = root.appendingPathComponent("capture_test.dataset")
-    defer { try? FileManager.default.removeItem(at: root) }
-
-    try CaptureDatasetStore.save(scene, to: dir)
-    let loaded = try CaptureDatasetStore.load(from: dir)
-    #expect(loaded.frames[0].lidarSamples == samples)
-    #expect(loaded.frames[1].lidarSamples.isEmpty)
-
+func lidarPointsMoveWithThePose() {
     // 90° about +Y, then translation: world = Rᵀ (p − t) inverts p = R·world + t.
     let world = SIMD3<Float>(0.5, -0.25, 2)
-    let R = simd_float3x3(rows: [SIMD3(0, 0, -1), SIMD3(0, 1, 0), SIMD3(1, 0, 0)])
-    let t = SIMD3<Float>(0.1, 0.2, 0.3)
-    let p = R * world + t
-    let moved = loaded.withFrames([CapturedFrame(
-        image: base.image,
-        viewmat: [0, 0, -1, t.x, 0, 1, 0, t.y, 1, 0, 0, t.z, 0, 0, 0, 1],
-        intrinsics: base.intrinsics, width: base.width, height: base.height,
-        timestamp: base.timestamp,
-        lidarSamples: [LiDARSample(cameraPoint: p, confidenceLevel: 2, depthSpread: 0)]
-    )])
+    let vm: [Float] = [0, 0, -1, 0.1, 0, 1, 0, 0.2, 1, 0, 0, 0.3, 0, 0, 0, 1]
+    let sample = LiDARSample(cameraPoint: toCamera(world, vm), confidenceLevel: 2, depthSpread: 0)
+    let frame = datasetFrame(index: 0, lidarSamples: [sample])
+    let moved = CapturedScene(frames: [frame], sparsePoints: []).withFrames([frame.withViewmat(vm)])
     #expect(simd_distance(moved.lidarWorldPoints[0], world) < 1e-5)
 
     // Old datasets without per-frame samples fall back to the scene's world points.
-    let old = CapturedScene(frames: [base], sparsePoints: [], lidarPoints: [world])
+    let old = CapturedScene(frames: [datasetFrame(index: 0)], sparsePoints: [], lidarPoints: [world])
     #expect(old.lidarWorldPoints == [world])
 }
 
-@Test
-func datasetStoreSaveIsAtomic() throws {
-    // Overwriting an existing dataset replaces it cleanly (no .tmp left behind).
-    let w = 4, h = 4
-    let scene = CapturedScene(
-        frames: [datasetFrame(index: 0, width: w, height: h)],
-        sparsePoints: []
-    )
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("dataset_atomic_\(UUID().uuidString)")
-    let dir = root.appendingPathComponent("capture_test.dataset")
-    defer { try? FileManager.default.removeItem(at: root) }
-
-    try CaptureDatasetStore.save(scene, to: dir)
-    try CaptureDatasetStore.save(scene, to: dir)  // Overwrite
-
-    let entries = try FileManager.default.contentsOfDirectory(atPath: root.path)
-    #expect(entries.contains("capture_test.dataset"))
-    #expect(!entries.contains(where: { $0.hasPrefix(".tmp") }))
-    let loaded = try CaptureDatasetStore.load(from: dir)
-    #expect(loaded.frames.count == 1)
-}
-
+/// After save, frames drop their in-memory images and read them back from the dataset; every copy of a frame shares
+/// that. Undistorted frames (saved image differs from the captured one) and unsaved frames stay in memory.
 @Test
 func savedImagesReleaseAndReloadExactly() throws {
-    // After save, frames drop their in-memory images and read them back from the dataset; every
-    // copy of a frame shares that. Undistorted frames (saved image differs from the captured one)
-    // and unsaved frames stay in memory.
-    let w = 6, h = 4
-    let frames = (0..<3).map { datasetFrame(index: $0, width: w, height: h) }
+    let frames = (0..<3).map { datasetFrame(index: $0, width: 6, height: 4) }
     let originals = frames.map { $0.image.asArray(UInt8.self) }
-    let undistorted = datasetFrame(index: 3, width: w, height: h)
+    let undistorted = datasetFrame(index: 3, width: 6, height: 4)
         .undistorted(target: frames[0].intrinsics, distortion: RadialDistortion(k1: 0.01, k2: 0))
     let scene = CapturedScene(frames: frames + [undistorted], sparsePoints: [])
     let copy = scene.withFrames(scene.frames.map { $0.withViewmat($0.viewmat) })
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("dataset_release_\(UUID().uuidString)")
-    let dir = root.appendingPathComponent("capture_test.dataset")
-    defer { try? FileManager.default.removeItem(at: root) }
+    try withDatasetURL { dir in
+        #expect(scene.releaseSavedImages() == 0, "nothing is saved yet")
+        try CaptureDatasetStore.save(scene, to: dir)
+        #expect(scene.savedDataset != nil)
+        #expect(copy.releaseSavedImages() == 3)
+        #expect(scene.releaseSavedImages() == 0, "copies share the released storage")
+        for i in 0..<3 {
+            #expect(scene.frames[i].image.asArray(UInt8.self) == originals[i])
+            #expect(copy.frames[i].originalImage.asArray(UInt8.self) == originals[i])
+        }
 
-    #expect(scene.releaseSavedImages() == 0, "nothing is saved yet")
-    try CaptureDatasetStore.save(scene, to: dir)
-    #expect(scene.savedDataset != nil)
-    #expect(copy.releaseSavedImages() == 3)
-    #expect(scene.releaseSavedImages() == 0, "copies share the released storage")
-    for i in 0..<3 {
-        #expect(scene.frames[i].image.asArray(UInt8.self) == originals[i])
-        #expect(copy.frames[i].originalImage.asArray(UInt8.self) == originals[i])
+        // Another attempt after a failed training saves the released frames to the same place, from which they are read.
+        try CaptureDatasetStore.save(scene, to: dir)
+        #expect(scene.releaseSavedImages() == 0)
+        for i in 0..<3 { #expect(copy.frames[i].image.asArray(UInt8.self) == originals[i]) }
+
+        let loaded = try CaptureDatasetStore.load(from: dir)
+        #expect(loaded.releaseSavedImages() == 4)
+        #expect(loaded.frames[1].image.asArray(UInt8.self) == originals[1])
     }
-
-    let loaded = try CaptureDatasetStore.load(from: dir)
-    #expect(loaded.releaseSavedImages() == 4)
-    #expect(loaded.frames[1].image.asArray(UInt8.self) == originals[1])
 }
 
 @Test
 func retiredDatasetStaysReadableUntilFramesAreReleased() throws {
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("dataset_retire_\(UUID().uuidString)")
-    let dir = root.appendingPathComponent("capture_test.dataset")
-    defer { try? FileManager.default.removeItem(at: root) }
     let fm = FileManager.default
-    let before = Set((try? fm.contentsOfDirectory(atPath: CaptureDatasetFiles.retiredRoot.path)) ?? [])
+    func retired() -> Set<String> {
+        Set((try? fm.contentsOfDirectory(atPath: CaptureDatasetFiles.retiredRoot.path)) ?? [])
+    }
+    try withDatasetURL { dir in
+        let before = retired()
+        var scene: CapturedScene? = CapturedScene(frames: [datasetFrame(index: 0)], sparsePoints: [])
+        let original = scene!.frames[0].image.asArray(UInt8.self)
+        try CaptureDatasetStore.save(scene!, to: dir).retire()
+        scene!.releaseSavedImages()
 
-    var scene: CapturedScene? = CapturedScene(
-        frames: [datasetFrame(index: 0, width: 4, height: 4)], sparsePoints: [])
-    let original = scene!.frames[0].image.asArray(UInt8.self)
-    try CaptureDatasetStore.save(scene!, to: dir).retire()
-    scene!.releaseSavedImages()
+        // Out of its original place at once, still readable from where it moved.
+        #expect(!fm.fileExists(atPath: dir.path))
+        let moved = retired().subtracting(before)
+        #expect(moved.count == 1)
+        #expect(scene!.frames[0].image.asArray(UInt8.self) == original)
 
-    // Out of its original place at once, still readable from where it moved.
-    #expect(!fm.fileExists(atPath: dir.path))
-    let after = Set((try? fm.contentsOfDirectory(atPath: CaptureDatasetFiles.retiredRoot.path)) ?? [])
-    let moved = after.subtracting(before)
-    #expect(moved.count == 1)
-    #expect(scene!.frames[0].image.asArray(UInt8.self) == original)
-
-    // Deleted with the last frame that reads from it.
-    scene = nil
-    let movedURL = CaptureDatasetFiles.retiredRoot.appendingPathComponent(moved.first ?? "-")
-    #expect(!fm.fileExists(atPath: movedURL.path))
+        // Deleted with the last frame that reads from it.
+        scene = nil
+        #expect(retired().isDisjoint(with: moved))
+    }
 }
