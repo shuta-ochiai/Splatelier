@@ -94,7 +94,6 @@
 		89FC6F25895955481C97C70D /* mlx-c.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "mlx-c.txt"; sourceTree = "<group>"; };
 		8E0CE9C4A930FDA0C48A6EAF /* Splatelier.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Splatelier.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8F5825658976B5EAFF5F0609 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
-		93B4255E5BD66CDE4F375FE9 /* spl-japanese-ui */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "spl-japanese-ui"; path = ..; sourceTree = SOURCE_ROOT; };
 		95ABF566E7D740A27D596144 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		9CDD1105446E7504D3E5DC30 /* SplatLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplatLibraryView.swift; sourceTree = "<group>"; };
 		9E2AD9A7ADAC3B542238DF5F /* guide_angles_ja.mp4 */ = {isa = PBXFileReference; path = guide_angles_ja.mp4; sourceTree = "<group>"; };
@@ -113,6 +112,7 @@
 		C1B54DAC8A14FEC78BB5E5C8 /* guide_pivot_ja.mp4 */ = {isa = PBXFileReference; path = guide_pivot_ja.mp4; sourceTree = "<group>"; };
 		CC9ECD3EFACEFC22C2C11415 /* guide_subjects.mp4 */ = {isa = PBXFileReference; path = guide_subjects.mp4; sourceTree = "<group>"; };
 		D08F13DBF1F74C9DD78CBFE7 /* guide_slow.mp4 */ = {isa = PBXFileReference; path = guide_slow.mp4; sourceTree = "<group>"; };
+		5255952A58A7D197B00C4F61 /* splatelier */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "splatelier"; path = ..; sourceTree = SOURCE_ROOT; };
 		D77DDAA5A03DC15E6204E877 /* Local.xcconfig.example */ = {isa = PBXFileReference; path = Local.xcconfig.example; sourceTree = "<group>"; };
 		DADE075C65792EE63CAD5B27 /* CaptureView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureView.swift; sourceTree = "<group>"; };
 		DBF730EC4E24862592C75822 /* TrainingViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingViewModel.swift; sourceTree = "<group>"; };
@@ -239,7 +239,7 @@
 		AEFA5A2F95EBA9F696C42B6E /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				93B4255E5BD66CDE4F375FE9 /* spl-japanese-ui */,
+				5255952A58A7D197B00C4F61 /* splatelier */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
