@@ -136,7 +136,7 @@ public enum PLYWriter {
     }
 
     /// Writes `<base>.background.json` next to a PLY: the number of rows at the end of the PLY that
-    /// are the background (the bg-SH baked into an environment sphere). The viewer shows
+    /// are the background (the environment sphere of the trainer before InstantGS). The viewer shows
     /// them as a layer it can hide. With 0 the file is removed, so rewriting a PLY never leaves a
     /// stale count behind.
     public static func writeBackgroundSidecar(splatCount: Int, siblingOf url: URL) throws {

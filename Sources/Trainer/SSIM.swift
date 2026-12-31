@@ -5,8 +5,7 @@ import Foundation
 import MLX
 
 /// Gaussian-window SSIM of `[H, W, C]` images (Wang et al. 2004, same formulation as gsplat
-/// (Apache-2.0)). Pure MLX, differentiable via autograd. Training uses ``FusedSSIM``; this is its
-/// reference (the test oracle).
+/// (Apache-2.0)). Pure MLX. ``FusedSSIM`` is the same map from one kernel.
 public enum SSIM {
     /// 1D Gaussian weights of length `size` and standard deviation `sigma`, normalized about the
     /// window center.

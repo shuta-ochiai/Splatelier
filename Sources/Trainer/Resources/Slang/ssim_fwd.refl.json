@@ -60,71 +60,6 @@
                     "scalarType": "float16"
                 }
             }
-        },
-        {
-            "name": "dm_dmu1",
-            "binding": {"kind": "constantBuffer", "index": 5},
-            "type": {
-                "kind": "resource",
-                "baseShape": "structuredBuffer",
-                "access": "readWrite",
-                "resultType": {
-                    "kind": "scalar",
-                    "scalarType": "float16"
-                }
-            }
-        },
-        {
-            "name": "dm_dsigma1_sq",
-            "binding": {"kind": "constantBuffer", "index": 6},
-            "type": {
-                "kind": "resource",
-                "baseShape": "structuredBuffer",
-                "access": "readWrite",
-                "resultType": {
-                    "kind": "scalar",
-                    "scalarType": "float16"
-                }
-            }
-        },
-        {
-            "name": "dm_dsigma12",
-            "binding": {"kind": "constantBuffer", "index": 7},
-            "type": {
-                "kind": "resource",
-                "baseShape": "structuredBuffer",
-                "access": "readWrite",
-                "resultType": {
-                    "kind": "scalar",
-                    "scalarType": "float16"
-                }
-            }
-        },
-        {
-            "name": "tilePartialL1",
-            "binding": {"kind": "constantBuffer", "index": 8},
-            "type": {
-                "kind": "resource",
-                "baseShape": "structuredBuffer",
-                "access": "readWrite",
-                "resultType": {
-                    "kind": "scalar",
-                    "scalarType": "float32"
-                }
-            }
-        },
-        {
-            "name": "tilePartialSSIM",
-            "binding": {"kind": "constantBuffer", "index": 9},
-            "type": {
-                "kind": "resource",
-                "baseShape": "structuredBuffer",
-                "access": "readWrite",
-                "resultType": {
-                    "kind": "scalar",
-                    "scalarType": "float32"
-                }
-            }
         }
     ],
     "entryPoints": [
@@ -133,8 +68,32 @@
             "stage": "compute",
             "parameters": [
                 {
-                    "name": "tid",
+                    "name": "gid",
                     "semanticName": "SV_DISPATCHTHREADID",
+                    "type": {
+                        "kind": "vector",
+                        "elementCount": 3,
+                        "elementType": {
+                            "kind": "scalar",
+                            "scalarType": "uint32"
+                        }
+                    }
+                },
+                {
+                    "name": "ltid",
+                    "semanticName": "SV_GROUPTHREADID",
+                    "type": {
+                        "kind": "vector",
+                        "elementCount": 3,
+                        "elementType": {
+                            "kind": "scalar",
+                            "scalarType": "uint32"
+                        }
+                    }
+                },
+                {
+                    "name": "grp",
+                    "semanticName": "SV_GROUPID",
                     "type": {
                         "kind": "vector",
                         "elementCount": 3,
@@ -166,26 +125,6 @@
                 {
                     "name": "ssim_map",
                     "binding": {"kind": "constantBuffer", "index": 4, "used": 1}
-                },
-                {
-                    "name": "dm_dmu1",
-                    "binding": {"kind": "constantBuffer", "index": 5, "used": 1}
-                },
-                {
-                    "name": "dm_dsigma1_sq",
-                    "binding": {"kind": "constantBuffer", "index": 6, "used": 1}
-                },
-                {
-                    "name": "dm_dsigma12",
-                    "binding": {"kind": "constantBuffer", "index": 7, "used": 1}
-                },
-                {
-                    "name": "tilePartialL1",
-                    "binding": {"kind": "constantBuffer", "index": 8, "used": 0}
-                },
-                {
-                    "name": "tilePartialSSIM",
-                    "binding": {"kind": "constantBuffer", "index": 9, "used": 0}
                 }
             ]
         }

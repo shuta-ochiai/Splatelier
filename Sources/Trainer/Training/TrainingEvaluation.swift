@@ -124,13 +124,12 @@ extension TrainingDriver {
             let maxErr = MLX.abs(renderColor - target).max().item(Float.self)
             maxErrList.append(maxErr)
             let (rawPSNR, _) = psnr(renderColor, target)
-            let (rawSSIMMap, _, _) = ssimKernel.forward(renderColor, target)
-            let rawSSIM = rawSSIMMap.asType(.float32).mean()   // taking the mean of the fp16 map directly overflows the sum to inf
+            // The mean of the fp16 map directly would overflow the sum to inf.
+            let rawSSIM = ssimKernel.map(renderColor, target).asType(.float32).mean()
             // color-corrected: the value with global color/exposure shifts removed.
             let corrected = colorCorrectAffine(render: renderColor, target: target)
             let (ccPSNR, _) = psnr(corrected, target)
-            let (ccSSIMMap, _, _) = ssimKernel.forward(corrected, target)
-            let ccSSIM = ccSSIMMap.asType(.float32).mean()
+            let ccSSIM = ssimKernel.map(corrected, target).asType(.float32).mean()
             eval(rawSSIM, ccSSIM)
             psnrList.append(rawPSNR)
             ssimList.append(rawSSIM.item(Float.self))

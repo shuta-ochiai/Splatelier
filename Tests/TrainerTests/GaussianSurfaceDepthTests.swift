@@ -281,19 +281,10 @@ func surfaceDepthGradientOfAThinGaussianMatchesDoublePrecision() throws {
     #expect(checked >= 8)
 }
 
-/// The normal map of the geometric regularization: dL/d(features) of `backwardFeatures` against
-/// central differences, and the parameter gradients through the alpha weights equal with and
-/// without the replay cache. (Those alpha-weight gradients
-/// are the rasterizer's own, whose finite differences are dominated by the 1/255 alpha cutoff and
-/// the tile footprint.)
+/// The normal map of the geometric regularization: dL/d(features) of `backwardFeatures` against central differences.
+/// (Its gradients through the alpha weights are the rasterizer's own: see GaussianRendererTests.)
 @Test
-func normalMapGradients() throws {
-    let params: [[Float]] = [
-        [0.02, -0.01, 1.6,  -0.1, 0.03, 1.75,  0.12, -0.02, 1.9],
-        [0.9, 0.2, 0.1, -0.3,  0.8, -0.1, 0.4, 0.2,  1, 0.05, -0.2, 0.1],
-        [log(0.12), log(0.08), log(0.03), log(0.09), log(0.1), log(0.045), log(0.15), log(0.06), log(0.075)],
-        [logit(0.9), logit(0.85), logit(0.9)],
-    ]
+func normalMapFeatureGradients() throws {
     let w = 48, h = 48
     let camera = Camera(
         viewmat: MLXArray([Float(0.98), 0, -0.199, 0.05, 0, 1, 0, 0.02, 0.199, 0, 0.98, 0.1, 0, 0, 0, 1], [16]),
@@ -307,63 +298,33 @@ func normalMapGradients() throws {
     let weightN = MLXArray((0 ..< h * w * 3).map { _ in next() }, [h, w, 3])
     let weightA = MLXArray((0 ..< h * w).map { _ in next() }, [h, w])
     let model = GaussianModel(
-        means: MLXArray(params[0], [3, 3]), quats: MLXArray(params[1], [3, 4]),
-        logScales: MLXArray(params[2], [3, 3]), logitOpacities: MLXArray(params[3], [3]),
+        means: MLXArray([Float(0.02), -0.01, 1.6, -0.1, 0.03, 1.75, 0.12, -0.02, 1.9], [3, 3]),
+        quats: MLXArray([Float(0.9), 0.2, 0.1, -0.3, 0.8, -0.1, 0.4, 0.2, 1, 0.05, -0.2, 0.1], [3, 4]),
+        logScales: MLX.log(MLXArray([Float(0.12), 0.08, 0.03, 0.09, 0.1, 0.045, 0.15, 0.06, 0.075], [3, 3])),
+        logitOpacities: MLXArray([logit(0.9), logit(0.85), logit(0.9)], [3]),
         sh0: MLXArray.zeros([3, 3]), shN: MLXArray.zeros([3, GaussianModel.shRestBands, 3]))
 
-    var byReplay: [[[Float]]] = []
-    var maps: [[Float]] = []
-    for replay in [false, true] {
-        let renderer = try GaussianRenderer()
-        renderer.useReplayCache = replay
-        let (_, _, cache) = renderer.forward(model: model, camera: camera, shDegree: 0)
-        let normals = GeometryRegularization.cameraNormals(
-            means: model.means, quats: model.quats, scales: cache.scales, camera: camera)
-        let map = renderer.renderFeatures(normals, camera: camera, cache: cache)
-        maps.append(map.asArray(Float.self))
-        if replay {
-            // Strided compositing from the replay cache: the sampled pixels as at full resolution,
-            // zero elsewhere.
-            let s = 3
-            let strided = renderer.renderFeatures(normals, camera: camera, cache: cache, stride: s).asArray(Float.self)
-            for y in 0 ..< h {
-                for x in 0 ..< w {
-                    let sampled = y % s == s / 2 && x % s == s / 2 && y / s < h / s && x / s < w / s
-                    for c in 0 ..< 3 {
-                        let i = (y * w + x) * 3 + c
-                        #expect(abs(strided[i] - (sampled ? maps[1][i] : 0)) < 1e-6)
-                    }
-                }
-            }
-        }
-        let g = renderer.backwardFeatures(
-            model: model, camera: camera, cache: cache, features: normals, rendered: map,
-            vRendered: weightN, vRenderAlpha: weightA)
-        byReplay.append([g.dMeans.asArray(Float.self), g.dQuats.asArray(Float.self),
-                         g.dLogScales.asArray(Float.self), g.dLogitOpacities.asArray(Float.self),
-                         g.vFeatures.asArray(Float.self)])
-        guard !replay else { continue }
+    let renderer = try GaussianRenderer()
+    let forward = try #require(renderer.geometryForward(model: model, camera: camera, features: { scales in
+        GeometryRegularization.cameraNormals(means: model.means, quats: model.quats, scales: scales, camera: camera)
+    }))
+    let g = renderer.backwardFeatures(
+        model: model, camera: camera, cache: forward.cache, features: forward.features, rendered: forward.rendered,
+        vRendered: weightN, vRenderAlpha: weightA)
 
-        // dL/d(features), L = Σ weightN · renderFeatures(features).
-        let f0 = normals.asArray(Float.self)
-        let vFeatures = g.vFeatures.asArray(Float.self)
-        func lossF(_ f: [Float]) -> Float {
-            (renderer.renderFeatures(MLXArray(f, [3, 3]), camera: camera, cache: cache) * weightN).sum().item(Float.self)
-        }
-        for i in f0.indices {
-            var fp = f0, fm = f0
-            fp[i] += 0.05
-            fm[i] -= 0.05
-            let numeric = (lossF(fp) - lossF(fm)) / 0.1
-            #expect(abs(vFeatures[i] - numeric) < 0.01 + 0.01 * abs(numeric), "features[\(i)]: \(vFeatures[i]) vs \(numeric)")
-        }
+    // dL/d(features), L = Σ weightN · composite(features).
+    let f0 = forward.features.asArray(Float.self)
+    let vFeatures = g.vFeatures.asArray(Float.self)
+    func loss(_ f: [Float]) throws -> Float {
+        let out = try #require(renderer.geometryForward(model: model, camera: camera, features: { _ in MLXArray(f, [3, 3]) }))
+        return (out.rendered * weightN).sum().item(Float.self)
     }
-    // The replay compositing equals the rasterizer's (fp16 features in both).
-    #expect(maps[0].indices.allSatisfy { abs(maps[0][$0] - maps[1][$0]) < 1e-5 })
-    for (k, (a, b)) in zip(byReplay[0], byReplay[1]).enumerated() {
-        for i in a.indices {
-            #expect(abs(a[i] - b[i]) < 1e-3 + 1e-3 * abs(a[i]), "replay mismatch kind \(k)[\(i)]: \(a[i]) vs \(b[i])")
-        }
+    for i in f0.indices {
+        var fp = f0, fm = f0
+        fp[i] += 0.05
+        fm[i] -= 0.05
+        let numeric = (try loss(fp) - loss(fm)) / 0.1
+        #expect(abs(vFeatures[i] - numeric) < 0.01 + 0.01 * abs(numeric), "features[\(i)]: \(vFeatures[i]) vs \(numeric)")
     }
 }
 

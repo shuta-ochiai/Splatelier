@@ -261,10 +261,8 @@ public struct CapturedFrame {
         return LensUndistortion.undistortImage(
             capturedImage, source: spec.source, target: intrinsics, distortion: spec.distortion)
     }
-    /// The image as captured (distorted) and its matching intrinsics. For evaluation against raw
-    /// images as ground truth.
+    /// The image as captured (distorted).
     public var originalImage: MLXArray { capturedImage }
-    public var originalIntrinsics: Intrinsics { lensUndistortion?.source ?? intrinsics }
     /// float [0,1] version. Generated only at the moment of use, not cached. Float input is
     /// returned as is.
     public var imageFloat: MLXArray {

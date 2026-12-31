@@ -16,12 +16,13 @@ private func tempDir() throws -> URL {
     return dir
 }
 
-private func smallModel() -> GaussianModel {
+/// Three splats with every value set, one quaternion not normalized.
+func smallModel() -> GaussianModel {
     let n = 3
     let rb = GaussianModel.shRestBands
     let model = GaussianModel(
         means: MLXArray([Float(0.1), 0.2, 0.3, -1.0, 0.5, 2.0, 0.4, -0.6, -0.2], [n, 3]),
-        quats: MLXArray([Float(1), 0, 0, 0, 0.92388, 0, 0, 0.38268, 0.5, 0.5, 0.5, 0.5], [n, 4]),
+        quats: MLXArray([Float(1), 0, 0, 0, 0.92388, 0, 0, 0.38268, 1, 0.1, 0.2, 0.3], [n, 4]),
         logScales: MLXArray([Float(-1), -2, -3, -1.5, -1.5, -1.5, -2, -1, -2], [n, 3]),
         logitOpacities: MLXArray([Float(0.5), 1.0, -0.5], [n]),
         sh0: MLXArray([Float(0.9), 0.1, 0.2, 0.0, 0.8, 0.4, 0.3, 0.3, 1.0], [n, 3]),
