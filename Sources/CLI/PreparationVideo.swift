@@ -4,7 +4,7 @@
 // `splatelier preparation-video <dataset.valset> <output folder>`: runs the preparation before training and writes videos
 // of what the app shows meanwhile (PreparationScene): preparation.mp4 with the stages as long as on a phone,
 // preparation-short.mp4 of 20 s and correction.mp4 of the pose correction alone. The events keep their order and, within a
-// stage, their spacing. A caption tells the stage, and how many times larger the moves are shown than they are.
+// stage, their spacing. A caption tells the stage, how far the cameras moved and whether that is shown enlarged.
 
 import AVFoundation
 import Capture
@@ -141,9 +141,10 @@ private func writePreparationVideo(_ events: [(time: Double, event: PreparationE
             bytes.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Void in
                 for y in 0..<height { (base + y * row).copyMemory(from: raw.baseAddress! + y * width * 4, byteCount: width * 4) }
             }
-            let note = scene.correction.map { "Movement shown \($0.factor)×" } ?? ""
+            let moved = scene.correction.map { "Moved by up to \(Int($0.distance.value)) \($0.distance.unit.symbol)" } ?? ""
             write([(caption(scene.stage), 34, CGColor(red: 1, green: 1, blue: 1, alpha: 1)),
-                   (note, 28, CGColor(red: 1, green: 0.72, blue: 0.32, alpha: 1))], on: base, width: width, height: height, row: row)
+                   (moved, 28, CGColor(red: 1, green: 0.72, blue: 0.32, alpha: 1)),
+                   (scene.correction?.enlarged == true ? "motion enlarged" : "", 20, CGColor(red: 0.69, green: 0.61, blue: 1, alpha: 1))], on: base, width: width, height: height, row: row)
         }
         CVPixelBufferUnlockBaseAddress(buffer, [])
         while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.002) }

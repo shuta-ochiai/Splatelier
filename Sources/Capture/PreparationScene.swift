@@ -3,15 +3,16 @@
 //
 // The picture of the preparation: takes its events (PreparationEvent, from any thread) and keeps what is to be drawn at
 // a given time, for PreparationRenderer. Everything shown is the capture's own data: cameras, points and the pairs of
-// frames as the stages reported them. The steps of the pose correction are magnified (PreparationCorrection); `correction`
-// tells by how much, for the display to say so. Amber: before a step, or far off; mint: matched, corrected.
+// frames as the stages reported them. The first step of the pose correction is shown enlarged (PreparationCorrection), the
+// later ones at their true size; `correction` tells the real distance and whether it is enlarged, for the display to say
+// so. Amber: before a step, or far off; mint: matched, corrected.
 
 import Foundation
 import simd
 
 public final class PreparationScene: @unchecked Sendable {
     /// A point as the shader reads it (64 bytes, `Point` there). A step that begins at `move` shows it at `old`, then
-    /// gliding from `from` (magnified) to `to`.
+    /// gliding from `from` (enlarged in the first step) to `to`.
     struct PointVertex {
         var fx: Float, fy: Float, fz: Float
         var birth: Float
@@ -74,8 +75,6 @@ public final class PreparationScene: @unchecked Sendable {
     private struct CameraState {
         var motion: PreparationCorrection.Camera
         var halfSize: SIMD2<Float>
-        /// Its last move against the large ones of the step, 0 … 1.
-        var share: Float = 0
         var lit: Float = -100
         /// Its place in the order the cameras were lit.
         var turn = -1000
@@ -85,12 +84,19 @@ public final class PreparationScene: @unchecked Sendable {
     }
     /// A step of the correction that waits until the one before has been seen; later ones join it.
     private struct Step { var cameras: [Int: [Float]] = [:], points: [PreparationPoint] = [], errors: [Float] = [] }
-    /// How the current step of the correction is shown.
+    /// The current step of the correction, for the display to tell.
     public struct Correction: Sendable, Equatable {
         /// How many times larger than they are the moves are shown.
         public var factor: Int
-        /// The cameras' real moves (m): nine tenths are shorter than `typical`.
+        /// The cameras' real moves (m): nine tenths are shorter than `typical`, none is longer than `largest`.
         public var typical: Float, largest: Float
+        /// The picture is not to scale: the display must say so.
+        public var enlarged: Bool { factor > 1 }
+        /// `largest` in whole millimeters, from 10 cm on in whole centimeters.
+        public var distance: Measurement<UnitLength> {
+            let mm = max(1, (Double(largest) * 1000).rounded())
+            return mm < 100 ? Measurement(value: mm, unit: .millimeters) : Measurement(value: (mm / 10).rounded(), unit: .centimeters)
+        }
     }
     private struct Link { var a: Int, b: Int, at: Float, kind: PreparationEvent.Comparison, shared: [SIMD3<Float>] }
     private struct Depths { var start: Int, count: Int }
@@ -101,11 +107,13 @@ public final class PreparationScene: @unchecked Sendable {
 
     private(set) var layers: [Layer] = LayerKind.allCases.map { (_: LayerKind) -> Layer in Layer() }
     public private(set) var stage = Stage.waiting
-    /// The magnified step being shown; nil while everything is at its true place. The display must tell the factor.
+    /// The step being shown, nil between and after the steps.
     public private(set) var correction: Correction?
     private var cameras: [CameraState] = []
     private var links: [Link] = [], waitingLinks: [(a: Int, b: Int, kind: PreparationEvent.Comparison, matched: Bool)] = []
-    private var step: Step?, stepStart: Float = -100, nextStep: Float = 0
+    private var step: Step?, nextStep: Float = 0
+    /// When the first step began, the only one that is enlarged.
+    private var firstStep: Float?
     /// The cameras with the largest moves of the step near its focus: they are drawn larger, with their old places.
     private var heroes: [Int] = []
     private var tracks: [Int: [UInt64: SIMD3<Float>]] = [:]
@@ -115,7 +123,6 @@ public final class PreparationScene: @unchecked Sendable {
     private var rays: (frame: Int, points: [SIMD3<Float>], at: Float)?
     private var adjustedReady = false
     private var now: Float = 0
-    private var pathGlow: Float = 1
     private var cameraOpacity: Float = 1
     private var linkCredit: Float = 0
     private var turns = 0
@@ -129,7 +136,7 @@ public final class PreparationScene: @unchecked Sendable {
 
     public init() {}
 
-    /// For the time before the preparation: the capture's camera path and ARKit's points.
+    /// For the time before the preparation: the capture's cameras and ARKit's points.
     public convenience init(capture: CapturedScene) {
         self.init()
         receive(.started(cameras: PreparationReporter.cameras(of: capture),
@@ -179,9 +186,7 @@ public final class PreparationScene: @unchecked Sendable {
         case .depth(let frame, let points):
             if stage != .depth {
                 stage = .depth
-                // No more steps to be seen: the depth maps belong to the final poses.
-                for (i, v) in step?.cameras ?? [:] where cameras.indices.contains(i) { cameras[i].motion.pose = PreparationReporter.pose(v) }
-                step = nil
+                endSteps()
                 set(.captured, 0); set(.features, 0); set(.adjusted, 0.5); set(.depth, 1)
                 change(.depth) { $0.vertices = [] }
                 depthRange = [:]
@@ -211,7 +216,7 @@ public final class PreparationScene: @unchecked Sendable {
         cameras = list.map { (c: PreparationCamera) -> CameraState in
             CameraState(motion: PreparationCorrection.Camera(PreparationReporter.pose(c.viewmat)), halfSize: c.halfSize) }
         (links, waitingLinks, rays, tracks) = ([], [], nil, [:])
-        (step, correction, heroes, focus) = (nil, nil, [], nil)
+        (step, firstStep, correction, heroes, focus) = (nil, nil, nil, [], nil)
         (featureRange, knownTracks, depthRange, adjustedReady) = ([:], [], [:], false)
         for k in LayerKind.allCases { change(k) { $0.vertices = [] } }
         frame(list)
@@ -304,16 +309,17 @@ public final class PreparationScene: @unchecked Sendable {
         for (k, p) in waitingLinks.prefix(n).enumerated() where cameras.indices.contains(p.a) && cameras.indices.contains(p.b) {
             if p.matched { (cameras[p.a].matched, cameras[p.b].matched) = (true, true) }
             guard p.matched, p.kind == .wideLoop || k % every == 0 else { continue }
-            var shared: [SIMD3<Float>] = []
-            if p.kind != .neighbours, let a = tracks[p.a], let b = tracks[p.b] {
-                shared = a.filter { (e: (key: UInt64, value: SIMD3<Float>)) -> Bool in b[e.key] != nil }.sorted { $0.key < $1.key }.map(\.value)
-                shared = PreparationReporter.subset(shared, p.kind == .wideLoop ? 12 : 5)
-            }
-            links.append(Link(a: p.a, b: p.b, at: t, kind: p.kind, shared: shared))
             light(p.a)
             light(p.b)
             let ranges = [featureRange[p.a], featureRange[p.b]].compactMap { $0 }
             change(.features) { l in for r in ranges { for i in r { l.vertices[i].flash = t } } }
+            guard p.kind != .neighbours else { continue }   // a line between them would draw the path
+            var shared: [SIMD3<Float>] = []
+            if let a = tracks[p.a], let b = tracks[p.b] {
+                shared = a.filter { (e: (key: UInt64, value: SIMD3<Float>)) -> Bool in b[e.key] != nil }.sorted { $0.key < $1.key }.map(\.value)
+                shared = PreparationReporter.subset(shared, p.kind == .wideLoop ? 12 : 5)
+            }
+            links.append(Link(a: p.a, b: p.b, at: t, kind: p.kind, shared: shared))
         }
         waitingLinks.removeFirst(n)
         links.removeAll { (l: Link) -> Bool in t - l.at > (l.kind == .wideLoop ? Self.loopStays : Self.linkSeconds(l.kind)) }
@@ -352,38 +358,53 @@ public final class PreparationScene: @unchecked Sendable {
     /// Shows the waiting step when the one before has been seen. The steps' moves are between the states shown, so they
     /// are real however many of the solver's rounds they join.
     private func takeStep() {
-        if correction != nil, now > stepStart + PreparationCorrection.seconds + PreparationCorrection.trace { correction = nil }
-        if focus != nil, step == nil, now > stepStart + PreparationCorrection.seconds + 1.5 || stage.rawValue > Stage.adjusting.rawValue { focus = nil }
+        if now >= nextStep { correction = nil }
+        if let first = firstStep, now > first + PreparationCorrection.seconds + PreparationCorrection.trace { focus = nil }
         guard let s = step, now >= nextStep else { return }
-        step = nil
-        let t = now, eye = viewDirection
-        var moves: [Int: Float] = [:], turns: [Float] = []
+        (step, heroes, nextStep) = (nil, [], now + PreparationCorrection.seconds)
+        let eye = viewDirection, moves = moveCameras(s), sorted = moves.values.sorted()
+        guard let largest = sorted.last, largest > 0 else { return movePoints(s, factor: 1) }
+        let typical = sorted[min(sorted.count - 1, sorted.count * 9 / 10)]
+        var factor = 1
+        if firstStep == nil {
+            firstStep = now
+            factor = PreparationCorrection.factor(moves: sorted, turns: cameras.filter(\.kept).map { simd_length($0.motion.turn) }, size: frustumDepth * 0.45)
+            // Too small to be seen even so: not worth a show
+            if typical * Float(factor) < frustumDepth * 0.2 { factor = 1 } else { aim(moves, from: eye, factor: Float(factor)) }
+            for i in cameras.indices { cameras[i].motion.factor = Float(factor) }
+        }
+        movePoints(s, factor: Float(factor))
+        if !heroes.isEmpty { nextStep += PreparationCorrection.trace }
+        if largest >= 0.0005 { correction = Correction(factor: factor, typical: typical, largest: largest) }
+    }
+
+    /// Brings the cameras of a step on their way, at true size; how far each one goes.
+    private func moveCameras(_ s: Step) -> [Int: Float] {
+        var moves: [Int: Float] = [:]
         for (i, v) in s.cameras where cameras.indices.contains(i) {
             cameras[i].motion.go(to: PreparationReporter.pose(v))
-            cameras[i].motion.start = t
-            guard cameras[i].kept else { continue }
-            moves[i] = simd_length(cameras[i].motion.back)
-            turns.append(simd_length(cameras[i].motion.turn))
+            (cameras[i].motion.start, cameras[i].motion.factor) = (now, 1)
+            if cameras[i].kept { moves[i] = simd_length(cameras[i].motion.back) }
         }
-        let sorted = moves.values.sorted(), typical = sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, sorted.count * 9 / 10)]
-        var factor = PreparationCorrection.factor(moves: sorted, turns: turns, size: frustumDepth * 1.5)
-        // Too small to be seen even so: not worth a show
-        if typical * Float(factor) < frustumDepth * 0.3 { factor = 1 }
-        for i in s.cameras.keys where cameras.indices.contains(i) {
-            cameras[i].motion.factor = Float(factor)
-            cameras[i].share = min(1, (moves[i] ?? 0) / max(typical, 1e-9))
+        return moves
+    }
+
+    /// The depth maps belong to the final poses: what waits is taken at true size, and nothing stays enlarged.
+    private func endSteps() {
+        if correction?.enlarged == true {
+            for i in cameras.indices { cameras[i].motion.start = -100 }
+            change(.adjusted) { l in for i in l.vertices.indices { l.vertices[i].move = -100 } }
         }
-        if !s.points.isEmpty { movePoints(s, factor: Float(factor)) }
-        heroes = []
-        nextStep = t + (factor > 1 ? PreparationCorrection.seconds + PreparationCorrection.trace * 0.8 : 0.5)
-        guard factor > 1 else { correction = nil; return }
-        stepStart = t
-        correction = Correction(factor: factor, typical: typical, largest: sorted.last ?? 0)
-        aim(moves, from: eye, factor: Float(factor))
+        if let s = step {
+            _ = moveCameras(s)
+            movePoints(s, factor: 1)
+        }
+        (step, correction, heroes, focus) = (nil, nil, [], nil)
     }
 
     private func movePoints(_ s: Step, factor: Float) {
-        let t = now, c = centerGoal, reach = radiusGoal * Self.reach, longest = radiusGoal * 0.3
+        guard !s.points.isEmpty else { return }
+        let t = now, c = centerGoal, reach = radiusGoal * Self.reach, longest = radiusGoal * (factor > 1 ? 0.2 : 0.05)
         change(.adjusted) { l in
             for (i, p) in s.points.enumerated() where i < l.vertices.count {
                 let gone = s.errors[i] < 0 || simd_distance(p.position, c) > reach, was = l.vertices[i].death < t
@@ -401,7 +422,7 @@ public final class PreparationScene: @unchecked Sendable {
             let sum = places.reduce(Float(0)) { $0 + $1.1 * exp(-simd_distance_squared($1.2, p) / (near * near)) }
             return sum * (1 + 0.7 * simd_dot(eye, simd_normalize(p - centerGoal + SIMD3<Float>(0, 1e-4, 0))))
         }
-        var best = focus, high = focus.map { score(at: $0) * 1.5 } ?? -1   // stays unless another place is much better
+        var best: SIMD3<Float>?, high: Float = -1
         for p in PreparationReporter.subset(places, 80) {
             let s = score(at: p.2)
             if s > high { (best, high) = (p.2, s) }
@@ -455,7 +476,6 @@ public final class PreparationScene: @unchecked Sendable {
         var size = SIMD2<Float>(radius, zoom), speed = SIMD2<Float>(radiusSpeed, zoomSpeed)
         follow(&size, &speed, SIMD2<Float>(radiusGoal, zoomGoal))
         (radius, zoom, radiusSpeed, zoomSpeed) = (size.x, size.y, speed.x, speed.y)
-        pathGlow += ((stage == .waiting ? 1 : 0.35) - pathGlow) * min(1, dt * 3)
         cameraOpacity += ((stage == .seed ? 0 : stage == .depth ? 0.6 : 1) - cameraOpacity) * min(1, dt * 1.5)
         phase += dt * (focus != nil ? 0.5 : 1)
     }
@@ -519,41 +539,32 @@ public final class PreparationScene: @unchecked Sendable {
             if inFront { front.append(s) } else { lines.append(s) }
         }
         let poses = self.poses
-        let age = now - stepStart, trace = PreparationCorrection.trace(age), dip = PreparationCorrection.shown(age)
+        let age = now - (firstStep ?? -100), trace = heroes.isEmpty ? 0 : PreparationCorrection.trace(age)
+        let dip = correction?.enlarged == true ? PreparationCorrection.shown(age) : 1
         func alive(_ i: Int) -> Float { cameras[i].kept ? 1 : max(0, 1 - (now - cameras[i].gone) / 1.5) }
-        var last = -1, shown = 0
+        var shown = 0
         for i in cameras.indices {
             let c = cameras[i], life = alive(i)
             guard life > 0 else { continue }
-            // The path, brighter where the work has been
+            if c.kept { shown += 1 }
+            // Brighter where the work has been
             let done: Bool = stage == .reading ? c.read : stage == .comparing ? c.matched : stage != .waiting
-            let glow: Float = (done ? 0.42 : pathGlow * 0.6) * cameraOpacity * dip
-            if last >= 0, c.kept {
-                let color = Self.packed(done ? Self.lavender : Self.purple, glow)
-                line(poses[last].center, poses[i].center, color, color, done ? 1.3 : 1.1, inFront: false)
-                if trace > 0, c.motion.factor > 1 {   // where the path was
-                    let old = Self.packed(Self.amber, 0.45 * trace * c.share)
-                    line(cameras[last].motion.first.center, c.motion.first.center, old, old, 1.2, inFront: false)
-                }
-            }
-            if c.kept { last = i; shown += 1 }
             // The last few are lit, however fast they follow each other.
             let light = max(0, 1 - (now - c.lit) / 0.9) * max(0, 1 - Float(turns - c.turn) / 8)
             guard (c.kept ? shown : i) % frustumStep == 0 || light > 0 else { continue }
             let color = simd_mix(c.kept ? Self.lavender : Self.amber, Self.white, SIMD3<Float>(repeating: light))
-            let alpha = max(light, (done && c.kept ? 0.45 : 0.3) * cameraOpacity) * life * dip
+            let alpha = max(light, (done && c.kept ? 0.6 : 0.42) * cameraOpacity) * life * dip
             frustum(poses[i], c.halfSize, depth: frustumDepth * (1 + 0.6 * light), Self.packed(color, alpha), 1.1 + 1.2 * light) {
                 line($0, $1, $2, $2, $3, inFront: light > 0)
             }
         }
         for l in links where alive(l.a) > 0 && alive(l.b) > 0 {
             let fade = max(0, 1 - (now - l.at) / Self.linkSeconds(l.kind)), a = poses[l.a].center, b = poses[l.b].center
-            let color = l.kind == .neighbours ? Self.white : Self.mint
             let stays: Float = l.kind == .wideLoop ? 0.45 * max(0, 1 - (now - l.at) / Self.loopStays) : 0
-            let c = Self.packed(color, max(fade, stays) * cameraOpacity)
-            line(a, b, c, c, 1.4 + (l.kind == .neighbours ? 1 : 2) * fade, inFront: true)
+            let c = Self.packed(Self.mint, max(fade, stays) * cameraOpacity)
+            line(a, b, c, c, 1.4 + 2 * fade, inFront: true)
             for p in l.shared where fade > 0 {
-                let near = Self.packed(color, (l.kind == .wideLoop ? 0.5 : 0.25) * fade), far = Self.packed(color, 0.1 * fade)
+                let near = Self.packed(Self.mint, (l.kind == .wideLoop ? 0.5 : 0.25) * fade), far = Self.packed(Self.mint, 0.1 * fade)
                 line(a, p, near, far, 1, inFront: true)
                 line(b, p, near, far, 1, inFront: true)
             }
@@ -568,8 +579,8 @@ public final class PreparationScene: @unchecked Sendable {
         return (lines + front, lines.count)
     }
 
-    /// The cameras of the step to look at: their (magnified) old places and the way from there in amber, themselves
-    /// turning to mint as they arrive.
+    /// The cameras of the first step to look at: their (enlarged) old places in amber, themselves turning to mint as they
+    /// arrive.
     private func showStep(_ poses: [PreparationCorrection.Pose], trace: Float, left: Float,
                           _ line: (SIMD3<Float>, SIMD3<Float>, UInt32, UInt32, Float) -> Void) {
         let depth = frustumDepth * 1.5
@@ -577,7 +588,6 @@ public final class PreparationScene: @unchecked Sendable {
         for i in heroes {
             let first = cameras[i].motion.first
             frustum(first, cameras[i].halfSize, depth: depth, old, 1.3) { line($0, $1, $2, $2, $3) }
-            line(first.center, poses[i].center, old, here, 2.4)
             frustum(poses[i], cameras[i].halfSize, depth: depth, here, 2.4) { line($0, $1, $2, $2, $3) }
         }
     }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
-// How PreparationScene shows a step of the pose correction. The real moves are millimeters to a few centimeters, too
-// small to be seen, so a step is shown magnified: everything starts at final + factor · (before - final) and glides to
-// its final place. The factor is one for the whole step, from the step's own moves, and the display tells it
-// (PreparationScene.correction). What did not move stays still at any factor.
+// How PreparationScene shows a step of the pose correction: everything glides from where it was to its new place. The
+// real moves are millimeters to a few centimeters, too small to be seen, so the first step is shown enlarged: it starts
+// at final + factor · (before - final). The factor is one for the whole step, from the step's own moves, 10 at most, and
+// the display tells that it is enlarged (PreparationScene.correction). What did not move stays still at any factor.
 
 import Foundation
 import simd
@@ -12,7 +12,7 @@ import simd
 struct PreparationCorrection {
     typealias Pose = (rotation: simd_float3x3, center: SIMD3<Float>)
 
-    // The parts of a step (s): the old state gives way to the magnified one, which is held, glides, and leaves its trace.
+    // The parts of a step (s): the old state gives way to the enlarged one, which is held, glides, and leaves its trace.
     static let swap: Float = 0.5, hold: Float = 0.35, glide: Float = 1.6, trace: Float = 1.0
     static let seconds = swap + hold + glide
 
@@ -23,15 +23,15 @@ struct PreparationCorrection {
     }
     /// 1 … 0 … 1 while the old state gives way.
     static func shown(_ age: Float) -> Float { min(1, max(0, abs(age / swap * 2 - 1))) }
-    /// The visibility of the traces (old places, trails).
+    /// The visibility of the old places.
     static func trace(_ age: Float) -> Float { max(0, min(1, age / swap * 2 - 1)) * max(0, min(1, 1 - (age - seconds) / trace)) }
 
     /// The factor for a step whose cameras moved by `moves` and turned by `turns` (radians): the 90th percentile move
-    /// comes out about as large as `size`, and the turn stays readable.
+    /// comes out about as large as `size`, if ten times are enough for that, and the turn stays readable.
     static func factor(moves: [Float], turns: [Float], size: Float) -> Int {
         func high(_ v: [Float]) -> Float { v.isEmpty ? 0 : v.sorted()[min(v.count - 1, v.count * 9 / 10)] }
         let wanted = min(size / max(high(moves), 1e-9), 0.6 / max(high(turns), 1e-9))
-        let steps: [Int] = [1, 2, 5, 10, 20, 50]
+        let steps: [Int] = [1, 2, 5, 10]
         return steps.min { (a: Int, b: Int) -> Bool in abs(log(Float(a) / wanted)) < abs(log(Float(b) / wanted)) } ?? 1
     }
 
@@ -61,7 +61,7 @@ struct PreparationCorrection {
             guard angle > 1e-7 else { return (pose.rotation, pose.center + back * times) }
             return (simd_float3x3(simd_quatf(angle: angle, axis: simd_normalize(turn))) * pose.rotation, pose.center + back * times)
         }
-        /// The magnified start of the step.
+        /// The (enlarged) start of the step.
         var first: Pose { placed(factor) }
         func at(_ time: Float) -> Pose {
             let age = time - start
