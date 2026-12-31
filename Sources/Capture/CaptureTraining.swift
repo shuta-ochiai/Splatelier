@@ -246,8 +246,6 @@ public enum CaptureTraining {
         // all frames). 0 disables; nil is the app's `recommendedTrainingViewCap` for the capture.
         trainingViewCap: Int? = nil,
         maxInitGaussians: Int? = nil,
-        // How MVS and LiDAR share the initial Gaussians (`SeedAllocation`).
-        seedAllocation: SeedAllocation = .even,
         // Color the LiDAR seed points from the frame images (mid-grey otherwise). Worth +0.8 to
         // +1.3 dB held-out where LiDAR is a large share of the seed.
         lidarColors: Bool = true,
@@ -335,7 +333,7 @@ public enum CaptureTraining {
                 syntheticSparseCount: syntheticSparseCount, seed: seed,
                 extraSeedClouds: mvsCloud.map { [$0] } ?? [],
                 fusionVoxelSize: fusionVoxelSize,
-                allocation: seedAllocation, maxPoints: maxInitGaussians,
+                maxPoints: maxInitGaussians,
                 lidarColors: lidarColors,
                 sparseGapFill: sparseSeed,
                 log: log

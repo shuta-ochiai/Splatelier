@@ -35,12 +35,10 @@ extension CaptureTraining {
             let pos = cloud.positions.asArray(Float.self)
             let col = cloud.colors.asArray(Float.self)
             let conf = cloud.confidences.asArray(Float.self)
-            let depth = cloud.observedDepths.asArray(Float.self)
             let n = cloud.positions.shape[0]
             var keptP = [Float](); keptP.reserveCapacity(pos.count)
             var keptC = [Float](); keptC.reserveCapacity(col.count)
             var keptConf = [Float](); keptConf.reserveCapacity(conf.count)
-            var keptDepth = [Float](); keptDepth.reserveCapacity(depth.count)
             var dropped = 0
             for i in 0..<n {
                 let dx = pos[i * 3] - c.x, dy = pos[i * 3 + 1] - c.y, dz = pos[i * 3 + 2] - c.z
@@ -48,7 +46,6 @@ extension CaptureTraining {
                     keptP.append(pos[i * 3]); keptP.append(pos[i * 3 + 1]); keptP.append(pos[i * 3 + 2])
                     keptC.append(col[i * 3]); keptC.append(col[i * 3 + 1]); keptC.append(col[i * 3 + 2])
                     keptConf.append(conf[i])
-                    keptDepth.append(depth[i])
                 } else { dropped += 1 }
             }
             if dropped > 0 {
@@ -61,9 +58,8 @@ extension CaptureTraining {
             let p = MLXArray(keptP, [kept, 3])
             let cc = MLXArray(keptC, [kept, 3])
             let cf = MLXArray(keptConf, [kept])
-            let cd = MLXArray(keptDepth, [kept])
-            eval(p, cc, cf, cd)
-            return SeedCloud(label: cloud.label, positions: p, colors: cc, confidences: cf, observedDepths: cd)
+            eval(p, cc, cf)
+            return SeedCloud(label: cloud.label, positions: p, colors: cc, confidences: cf)
         }
     }
 
@@ -125,8 +121,7 @@ extension CaptureTraining {
         var result: SeedCloud?
         if let mvs, mvs.positions.shape[0] > 0 {
             result = farClip(SeedCloud(
-                label: "MVS", positions: mvs.positions, colors: mvs.colors, confidences: mvs.confidences,
-                observedDepths: mvs.observedDepths), log: log)
+                label: "MVS", positions: mvs.positions, colors: mvs.colors, confidences: mvs.confidences), log: log)
         }
         log(memorySnapshot("post-mvs"))
         return result
@@ -168,7 +163,6 @@ extension CaptureTraining {
         syntheticSparseCount: Int, seed: UInt64,
         extraSeedClouds: [SeedCloud] = [],
         fusionVoxelSize: Float = seedFusionVoxelSize,
-        allocation: SeedAllocation = .even,
         maxPoints: Int? = nil,
         // Color the LiDAR points from the frame images (mid-grey otherwise).
         lidarColors: Bool = true,
@@ -185,36 +179,14 @@ extension CaptureTraining {
                        lidarSamples.count, lidarPoints.count, lidarVoxelSize * 1000,
                        lidarPoints.reduce(0) { $0 + $1.confidence } / Float(Swift.max(1, lidarPoints.count))))
         }
-        var lidarCloud = HostCloud(
-            positions: lidarPoints.map(\.position),
-            colors: lidarPoints.map(\.color),
-            confidences: lidarPoints.map(\.confidence),
-            depths: lidarPoints.map(\.depth))
-        var others = extraSeedClouds
-        if case .confidence(let cellPixels, let lidarWeight) = allocation {
-            let cells = AdaptiveCells(frames: scene.frames, cellPixels: cellPixels)
-            let mvsIndex = others.firstIndex(where: { $0.label == "MVS" })
-            var mvs = mvsIndex.map { hostCloud(others[$0]) } ?? HostCloud()
-            if lidarCloud.count > 0, mvs.count > 0 {
-                let keep = selectSources(mvs: mvs, lidar: lidarCloud, cells: cells,
-                                         lidarWeight: lidarWeight, log: log)
-                mvs = mvs.subset(keep.mvsKeep)
-                lidarCloud = lidarCloud.subset(keep.lidarKeep)
-            }
-            // Cap before fusion: fusion only merges points, so the count stays within the cap.
-            if let maxPoints, mvs.count + lidarCloud.count > maxPoints {
-                let all = lidarCloud.appending(mvs)
-                let keep = capPerCell(all, cells: cells, budget: maxPoints)
-                let lidarCount = lidarCloud.count
-                lidarCloud = lidarCloud.subset(Array(keep[..<lidarCount]))
-                mvs = mvs.subset(Array(keep[lidarCount...]))
-                log("[seed alloc] cap per cell: \(all.count) → \(lidarCloud.count + mvs.count) points "
-                    + "(LiDAR \(lidarCloud.count), MVS \(mvs.count))")
-            }
-            if let i = mvsIndex { others[i] = seedCloud(label: "MVS", mvs) }
+        if !lidarPoints.isEmpty {
+            seedClouds.append(SeedCloud(
+                label: "lidar",
+                positions: MLXArray(lidarPoints.flatMap { [$0.position.x, $0.position.y, $0.position.z] }, [lidarPoints.count, 3]),
+                colors: MLXArray(lidarPoints.flatMap { [$0.color.x, $0.color.y, $0.color.z] }, [lidarPoints.count, 3]),
+                confidences: MLXArray(lidarPoints.map(\.confidence), [lidarPoints.count])))
         }
-        if lidarCloud.count > 0 { seedClouds.append(seedCloud(label: "lidar", lidarCloud)) }
-        seedClouds += others.filter { $0.count > 0 }
+        seedClouds += extraSeedClouds.filter { $0.count > 0 }
         if !seedClouds.isEmpty {
             let fused = concatenateSeedClouds(seedClouds, voxelSize: fusionVoxelSize, log: log)
             guard sparseGapFill, let ba = scene.baRefinedPoints else { return fused }
@@ -242,24 +214,6 @@ extension CaptureTraining {
             frames: scene.frames, count: syntheticSparseCount,
             radius: sceneScale, seed: seed
         )
-    }
-
-    static func hostCloud(_ c: SeedCloud) -> HostCloud {
-        let p = c.positions.asArray(Float.self), col = c.colors.asArray(Float.self)
-        return HostCloud(
-            positions: Swift.stride(from: 0, to: p.count, by: 3).map { SIMD3(p[$0], p[$0 + 1], p[$0 + 2]) },
-            colors: Swift.stride(from: 0, to: col.count, by: 3).map { SIMD3(col[$0], col[$0 + 1], col[$0 + 2]) },
-            confidences: c.confidences.asArray(Float.self),
-            depths: c.observedDepths.asArray(Float.self))
-    }
-
-    static func seedCloud(label: String, _ c: HostCloud) -> SeedCloud {
-        SeedCloud(
-            label: label,
-            positions: MLXArray(c.positions.flatMap { [$0.x, $0.y, $0.z] }, [c.count, 3]),
-            colors: MLXArray(c.colors.flatMap { [$0.x, $0.y, $0.z] }, [c.count, 3]),
-            confidences: MLXArray(c.confidences, [c.count]),
-            observedDepths: MLXArray(c.depths, [c.count]))
     }
 
     /// Voxel for `sparseGapPoints`: a BA point counts as covered when an MVS / LiDAR point shares
@@ -323,14 +277,33 @@ extension CaptureTraining {
     /// surfaces, so it trades density for averaging: 5 mm keeps four times the points of 1 cm.
     static let lidarVoxelSize: Float = 0.005
 
+    /// Mean of the samples in each voxel of edge `voxelSize`, weighted by confidence (position and
+    /// color); the voxel's confidence and depth are the means of its samples'.
+    static func voxelAverage(
+        _ samples: [CapturedScene.WorldLiDARSample], voxelSize: Float
+    ) -> [CapturedScene.WorldLiDARSample] {
+        precondition(voxelSize > 0)
+        var cells: [SIMD3<Int32>: (sum: SIMD3<Float>, color: SIMD3<Float>, weight: Float, confidence: Float,
+                                   depth: Float, count: Int)] = [:]
+        cells.reserveCapacity(samples.count / 4)
+        for s in samples {
+            let key = SIMD3<Int32>((s.position / voxelSize).rounded(.down))
+            let w = Swift.max(s.confidence, 1e-4)
+            let c = cells[key] ?? (.zero, .zero, 0, 0, 0, 0)
+            cells[key] = (c.sum + s.position * w, c.color + s.color * w, c.weight + w,
+                          c.confidence + s.confidence, c.depth + s.depth, c.count + 1)
+        }
+        return cells.values.map {
+            ($0.sum / $0.weight, $0.confidence / Float($0.count), $0.depth / Float($0.count), $0.color / $0.weight)
+        }
+    }
+
     struct SeedCloud {
         let label: String
         let positions: MLXArray
         let colors: MLXArray
         /// Weight for Operator G's confidence-weighted fusion (`SeedFusion.fuse`).
         let confidences: MLXArray
-        /// Depth (m) at which the frames saw each point (sets its pixel footprint).
-        let observedDepths: MLXArray
 
         var count: Int { positions.shape[0] }
     }
