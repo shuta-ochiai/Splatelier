@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Test hooks of the recovery (InstantGSRecovery.swift): the partial writes of an injected abort (IGS_INJECT_ABORT), the

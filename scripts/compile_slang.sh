@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: AGPL-3.0-only
 #
 # Generates (.metal, .refl.json) for each compute entry in ./slang/*.slang
 # into ./Sources/Trainer/Resources/Slang/.

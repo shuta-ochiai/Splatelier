@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Gaussian opacity field: per-pixel 0.5 depth (`gof_depth`).

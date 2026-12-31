@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0
 // Copyright 2026 Splatelier contributors
 //
 // Multi-scale structure tensor of the InstantGS port: training/densification/structure_tensor_kernels.cu and

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: AGPL-3.0-only
 #
 # Downloads the fonts the animation scripts draw with into scripts/media/fonts/ (not committed).
 # All three are licensed under the SIL Open Font License 1.1; the license texts are saved next to

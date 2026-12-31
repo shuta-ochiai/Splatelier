@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0
 // Copyright 2026 Splatelier contributors
 //
 // Training storage of the InstantGS port (training/storage/storage.{h,cpp} and gather.cpp of InstantGS,

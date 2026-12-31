@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // `render-path <cameras.json> <outDir> <layer>=<file>...`: a model along a camera path as the app's

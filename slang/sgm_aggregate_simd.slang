@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0
 // Copyright 2026 Splatelier contributors
 //
 // SGM aggregation along one path (Hirschmüller 2005/2008, PocketGS Sec. III-A 3), 1 path per dispatch.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // About sheet: version, links and the open source licenses the app ships with.
@@ -34,7 +34,7 @@ private struct LicenseEntry: Identifiable {
 }
 
 private let licenseEntries: [LicenseEntry] = [
-    LicenseEntry(name: "Splatelier", license: "Apache-2.0", file: "Splatelier"),
+    LicenseEntry(name: "Splatelier", license: "AGPL-3.0", file: "Splatelier"),
     // The trainer: a Swift and Metal port of InstantGS's code.
     LicenseEntry(name: "InstantGS", license: "Apache-2.0", file: "InstantGS"),
     LicenseEntry(name: "MLX Swift", license: "MIT", file: "mlx-swift"),

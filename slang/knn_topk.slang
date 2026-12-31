@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // K nearest neighbors (PocketGS Operator I, Sec. III-B 1). 1 thread / query scans all points

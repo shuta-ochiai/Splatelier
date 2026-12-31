@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Exact nearest neighbours among a few hundred thousand points, on the CPU: a balanced k-d tree cut at the medians of

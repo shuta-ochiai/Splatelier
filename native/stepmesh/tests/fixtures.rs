@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Converts the furniture fixtures written by `scripts/make_step_fixtures.py`.
 
 use std::path::PathBuf;

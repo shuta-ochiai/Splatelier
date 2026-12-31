@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0
 // Copyright 2026 Splatelier contributors
 //
 // The tiles' splat lists without a sort of all pairs (P2, P4): the same lists as the radix sort and tie ranking of

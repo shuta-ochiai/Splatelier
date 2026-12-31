@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // The app variant's parts on one trainer (not upstream): `init(attaching:to:)` sets the trainer's options and hooks

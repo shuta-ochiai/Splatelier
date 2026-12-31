@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // The fp8 (e4m3) helpers of igs_common.metal against the format written out: every code, and floats of every exponent.

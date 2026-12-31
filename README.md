@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a>
   <a href="https://github.com/shuta-ochiai/Splatelier/tags"><img alt="Version" src="https://img.shields.io/github/v/tag/shuta-ochiai/Splatelier?label=version"></a>
   <img alt="Platform: iOS 18+" src="https://img.shields.io/badge/platform-iOS%2018%2B-blue">
   <img alt="Swift 6.0" src="https://img.shields.io/badge/Swift-6.0-orange?logo=swift&logoColor=white">
@@ -360,4 +360,17 @@ Main papers:
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE). Third-party components keep their own licenses.
+From v0.8.0 on, Splatelier is licensed under the [GNU Affero General Public License v3.0](LICENSE)
+(AGPL-3.0-only): you may use, change and share it, also commercially, but whoever you give the app or a
+modified version to, or let use a modified version over a network, must be able to get its complete source
+under the same license.
+
+**Commercial license**: to use the code in a product without these terms, for example in a closed-source
+app, ask for a commercial license by [opening an issue](https://github.com/shuta-ochiai/Splatelier/issues/new/choose)
+(no confidential details there, issues are public).
+
+Models, meshes and videos you make with Splatelier are yours; the license does not cover them.
+
+v0.7.0 and earlier, and the code published up to pull request #100, stay available under the Apache License
+2.0. Third-party components keep their own licenses, and files that contain ported code name both licenses
+in their first line. See [CONTRIBUTING.md](CONTRIBUTING.md) before you send a pull request.

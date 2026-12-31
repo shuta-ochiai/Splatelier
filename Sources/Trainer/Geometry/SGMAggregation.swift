@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // SGM aggregation (PocketGS Operator G 3b-3). Dispatches the 1-path kernel `sgm_aggregate_simd` (modeled on
