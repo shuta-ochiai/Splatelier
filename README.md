@@ -24,8 +24,8 @@ Gaussian Splatting scene. Capture, camera pose refinement, training and viewing 
 device: no server, no upload, no desktop GPU.
 
 Under the hood, the app trains with a port of [InstantGS](https://github.com/jonggul2/InstantGS) to Swift
-and Metal. Bundle adjustment, multi-view stereo, meshing and the evaluation renderer are written in Swift
-on [MLX-Swift](https://github.com/ml-explore/mlx-swift) with kernels in
+and Metal, in about a minute on an iPhone 16 Pro. Bundle adjustment, multi-view stereo and meshing are
+written in Swift on [MLX-Swift](https://github.com/ml-explore/mlx-swift) with kernels in
 [Slang](https://github.com/shader-slang/slang) compiled to Metal.
 
 > **Status:** early release. The app is built from source with Xcode and is not on the App Store.
@@ -33,15 +33,16 @@ on [MLX-Swift](https://github.com/ml-explore/mlx-swift) with kernels in
 
 ## Features
 
-- **Guided capture**: ARKit images and poses, a live splat preview that shows which parts of the
-  scene are covered, and frames that would come out motion-blurred left out of training. Before
-  training, the app shows the captured frames and how many of them pass the check.
-- **On-device training**: bundle adjustment refines the ARKit poses, multi-view stereo provides dense
-  seed points, and the Gaussians are trained on the iPhone's GPU, with each frame's exposure and
-  white balance compensated and a live preview of the model. Training adapts to the device's
-  temperature.
+- **Guided capture**: ARKit images and poses for about two minutes of walking, a live preview that shows
+  which parts of the scene are covered, and motion-blurred frames left out of training. Before training,
+  the app shows the captured frames and how many of them pass the check.
+- **On-device training**: bundle adjustment refines the ARKit poses and the lens, multi-view stereo
+  provides depth maps and dense seed points, and the Gaussians are trained on the iPhone's GPU while a
+  preview shows the model. Differences in exposure and white balance between the photos are evened out,
+  haze is removed from the finished model, and training slows down when the device gets hot.
+- **Mesh**: every trained scene also becomes a vertex-colored mesh, as fine as one pixel of the depth maps.
 - **Built-in viewer**: orbit the result, choose the layers to show, measure distances, grade the
-  colours, crop the splats with a box, sphere or lasso, and select and delete floaters. The Library
+  colors, crop the splats with a box, sphere or lasso, and select and delete floaters. The Library
   lists your captures and opens `.ply`, `.splat` and `.spz` files you import; Orient stands a model
   that comes in on its side upright with quarter turns.
 - **CAD models**: import a STEP model into a capture and place it by hand: drag it (it settles on
@@ -190,11 +191,11 @@ is ignored).
 ### Versions
 
 The release version is `Splatelier.version` (`Sources/Trainer/Splatelier.swift`) and
-`MARKETING_VERSION` in `App/Config/Version.xcconfig`; `scripts/version.sh set 0.7.0` writes both. The
+`MARKETING_VERSION` in `App/Config/Version.xcconfig`; `scripts/version.sh set 0.8.0` writes both. The
 app's build number is the number of commits up to the commit built, so every upload to App Store
 Connect has a higher one; the app build writes it and the commit into the Info.plist. A trained PLY
 names the version that wrote it in a header comment, and in the app the build and commit too:
-`comment splatelier: written by Splatelier 0.7.0 (build 412, 1a2b3c4d5e6f)`.
+`comment splatelier: written by Splatelier 0.8.0 (build 412, 1a2b3c4d5e6f)`.
 
 ### Continuous integration
 
@@ -205,39 +206,42 @@ run the tests, because most of them need a Metal GPU: run `make test` locally.
 ### How it works
 
 - **Frame selection**: frames whose recorded camera motion would blur them by more than 3 px over the
-  exposure are left out (for datasets without the motion, an image-based blur test); badly exposed
-  frames are left out too.
-- **Poses and seed points**: bundle adjustment over ORB and ARKit feature tracks, with loop closures
-  between frames that see the same ARKit feature points (the points are eliminated by per-point QR
-  and the reduced system is solved with Accelerate); the cameras are held to ARKit's frame-to-frame
-  motion more than to its absolute poses, which its own loop closure can bend; a last bundle adjustment
-  also solves the lens, one scale of ARKit's focal lengths and the radial distortion for all frames, and
-  each frame's principal point near ARKit's, as the image stabilization shifts the lens from frame to
-  frame. Captures whose photos hold few corners (a small object on a plain surface) are searched for
-  fainter corners and solved more carefully. Dense seed
-  points come from multi-view stereo (plane sweep + SGM, coarse to fine: the whole depth range at 1/8 of
-  the frame, then a narrow band around that depth at 1/2). With the wide-angle loop closure,
-  frames that see the same place from directions 45° or more apart (the two faces of a sign, the
-  start and end of an orbit) are matched with [FlexGlue](https://github.com/cvg/FlexGlue) on the
-  Neural Engine, and a pose graph closes those loops before bundle adjustment. With the experimental
-  LiDAR switch, LiDAR depth, reprojected with the refined poses, joins the seed points.
-- **Training**: a port of [InstantGS](https://github.com/jonggul2/InstantGS) (its schedule of 1000
-  iterations from a quarter of the resolution to all of it, its densification and its spherical
-  harmonics of degree 3), with changes for the app: the surface is held to the MVS depth with normal
-  consistency, so flat surfaces stay flat in the mesh; from 60 % of the iterations on, patches of the
-  surface are compared between neighbouring photos; Gaussians floating in front of the measured
-  surface are thinned out; per-frame exposure and white balance gains; a near plane of 1 cm; a cap on
-  the number of Gaussians; thermal throttling. The background is black. The finished model gets black and white levels and a
-  gentle S curve from the capture's own photos, and is saved without its haze: soft Gaussians in the open that
-  no depth map confirms and that hardly show in the photos, but veil the views between them. See
-  [PARITY.md](Sources/Trainer/InstantGS/PARITY.md).
-- **Output**: a standard 3DGS PLY in the usual 3DGS axes (SH degree 3), and a TSDF mesh with
-  voxels of one depth pixel (two where memory is short), generated automatically after training. Models from before the app trained with InstantGS still
-  open: they have SH degree 2 in the degree-3 layout, and their background is a far shell of faint
-  Gaussians, counted in a `.background.json` file beside the PLY.
+  exposure are left out (for datasets without the motion, an image-based blur test), and so are badly
+  exposed ones.
+- **Poses and lens**: bundle adjustment over ORB and ARKit feature tracks, with loop closures between
+  frames that see the same ARKit feature points. The cameras are held to ARKit's frame-to-frame motion
+  more than to its absolute poses, which its own loop closure can bend. A last bundle adjustment also
+  solves the lens: one focal scale and the radial distortion for all frames, and the principal point of
+  each frame, which the image stabilization shifts. Captures with few corners (a small object on a plain
+  surface) are searched for fainter ones.
+- **Wide-angle loop closure**: frames that see the same place from directions 45° or more apart (the two
+  faces of a sign, the start and end of an orbit) are matched with
+  [FlexGlue](https://github.com/cvg/FlexGlue) on the Neural Engine. A pose graph closes those loops, and
+  bundle adjustment then uses the matches. This needs the models described above.
+- **Depth and seed points**: multi-view stereo (plane sweep and SGM), coarse to fine: the whole depth range
+  at 1/8 of the frame, then a narrow band around that depth at 1/2. With the experimental LiDAR switch,
+  LiDAR depth joins the seed points.
+- **Training**: a port of [InstantGS](https://github.com/jonggul2/InstantGS) with its schedule of 1000
+  iterations, from a quarter of the resolution to all of it, its densification and its spherical harmonics
+  of degree 3. The app adds:
+  - terms that hold the surface to the multi-view stereo depth, keep its normals consistent and, from 60 %
+    of the iterations on, compare patches of it between neighbouring photos;
+  - a term that thins out Gaussians floating in front of the measured surface;
+  - an exposure and white balance gain per frame;
+  - a soft cap on the number of Gaussians, a near plane of 1 cm, and pauses when the device gets hot.
+- **Finish**: the model gets black and white levels and a gentle S curve from the capture's own photos. It
+  is saved without its haze: soft Gaussians in the open that no depth map confirms and that hardly show in
+  the photos, but veil the views between them.
+- **Output**: a standard 3DGS PLY (SH degree 3, black background), and a mesh: the depth of the Gaussians'
+  surface is fused into a TSDF with voxels of one depth pixel (two where memory is short), extracted with
+  Marching Cubes and simplified where it is flat and evenly colored. Models from earlier versions still
+  open.
 - **Viewer**: [MetalSplatter](https://github.com/scier/MetalSplatter) with local patches: blending that
-  matches training, stochastic transparency while the camera moves, a mesh overlay, hiding the
-  background and distance measurement. See [VENDORED.md](Vendor/MetalSplatter/VENDORED.md).
+  matches training, stochastic transparency while the camera moves, a mesh overlay and distance
+  measurement. See [VENDORED.md](Vendor/MetalSplatter/VENDORED.md).
+
+[PARITY.md](Sources/Trainer/InstantGS/PARITY.md) compares the port with the original and lists what the app
+changes, with measurements, and what was tried and not adopted.
 
 ### Repository layout
 
@@ -273,7 +277,7 @@ correspondence head is ported to MLX, both from FlexGlue's code.
 We referred to the code of these projects while writing our own:
 
 - [gsplat](https://github.com/nerfstudio-project/gsplat) (Apache-2.0): the numerical reference for
-  the rasterizer, projection, spherical harmonics and the PLY layout
+  the evaluation renderer (projection, rasterizer, spherical harmonics) and the PLY layout
 - [VkSplat](https://github.com/harry7557558/vksplat) (Apache-2.0): the 32-bit tile and depth sort key
 - [libSGM](https://github.com/fixstars/libSGM) (Apache-2.0): splitting SGM aggregation across a SIMD
   group, and the ratio of the default penalties
@@ -299,9 +303,11 @@ Main papers:
 - [InstantGS: Redesigning 3D Gaussian Splatting for Subsecond Training](https://arxiv.org/abs/2612.29510):
   the app's trainer
 - [PocketGS: On-Device Training of 3D Gaussian Splatting for High Perceptual Modeling](https://arxiv.org/abs/2601.17354):
-  disc-like initialization, geometry prior
+  frame selection, bundle adjustment and multi-view stereo before the training
 - [PPISP: Physically-Plausible Compensation and Control of Photometric Variations in Radiance Field Reconstruction](https://arxiv.org/abs/2601.18336)
   ([code](https://github.com/nv-tlabs/ppisp), Apache-2.0): per-frame exposure and white balance gain
+- [Geometry-Grounded Gaussian Splatting](https://arxiv.org/abs/2601.17835): the surface of the Gaussians, and
+  its comparison between photos during training
 - [Semi-Global Matching](https://doi.org/10.1109/TPAMI.2007.1166) and Mobile3DRecon (ISMAR 2020):
   multi-view stereo
 - [Bundle Adjustment — A Modern Synthesis](https://doi.org/10.1007/3-540-44480-7_21)
@@ -317,9 +323,9 @@ Main papers:
 | EWA splatting (viewer's 2D covariance) | Zwicker et al. 2001, IEEE Visualization |
 | SteadySplats (viewer's temporal accumulation while moving) | Windisch et al. 2026, arXiv 2610.05576 |
 | InstantGS (the app's trainer) | Kim & Won 2026, arXiv 2612.29510 |
-| PocketGS | arXiv 2601.17354 |
+| PocketGS (preparation before the training) | arXiv 2601.17354 |
 | Mobile3DRecon | Yang et al. 2020, ISMAR |
-| PPISP (exposure and colour part) | arXiv 2601.18336 |
+| PPISP (exposure and white balance part) | arXiv 2601.18336 |
 | Space-sweep multi-view matching | Collins 1996 |
 | Semi-Global Matching | Hirschmüller 2005, 2008 |
 | Census transform | Zabih & Woodfill 1994; Fife & Archibald 2013 |
@@ -340,9 +346,11 @@ Main papers:
 | TSDF fusion | Curless & Levoy 1996 |
 | Surfel fusion | Keller et al. 2013, 3DV |
 | Marching Cubes | Lorensen & Cline 1987 |
+| Quadric error metrics (mesh simplification) | Garland & Heckbert 1997, SIGGRAPH |
 | Gaussian Opacity Fields | Yu et al. 2024, ACM TOG 43(6) |
 | Sorted Opacity Fields | Radl et al. 2025, SIGGRAPH Asia |
 | Geometry-Grounded Gaussian Splatting | Zhang et al. 2026, arXiv 2601.17835 |
+| PGSR (patch comparison between photos, through the paper above) | Chen et al. 2024 |
 | SSIM | Wang et al. 2004 |
 | Spherical harmonics constants | Sloan 2008 |
 | Closed-form 3×3 eigenvalues | Smith 1961 |
