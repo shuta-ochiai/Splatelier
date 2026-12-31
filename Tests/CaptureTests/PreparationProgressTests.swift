@@ -200,6 +200,42 @@ struct PreparationProgressTests {
         #expect(abs(scene.poses[0].center.x - 0.02) < 1e-6)
     }
 
+    /// With Reduce Motion the view does not turn or travel, and the first step is at true size.
+    @Test
+    func calmStandsStill() throws {
+        let scene = PreparationScene()
+        scene.calm = true
+        scene.receive(.started(cameras: [Self.camera(0), Self.camera(1), Self.camera(2)], points: []))
+        scene.advance(to: 0)
+        let view = scene.viewProjection(aspect: 1)
+        scene.receive(.adjusted(cameras: [0: Self.camera(0.01).viewmat, 2: Self.camera(2.01).viewmat], points: [], errors: []))
+        var told: PreparationScene.Correction?
+        for _ in 0..<120 {
+            scene.advance(by: 1 / 30)
+            told = told ?? scene.correction
+            #expect(scene.viewProjection(aspect: 1) == view && scene.poses[0].center.x > -1e-5)
+        }
+        #expect(told?.enlarged == false && abs(scene.poses[0].center.x - 0.01) < 1e-6)
+    }
+
+    /// The orbit's center comes to the middle of what the texts leave free, and what filled the smaller side fills that.
+    @Test
+    func textsKeepTheirRoom() {
+        let scene = PreparationScene()
+        scene.receive(.started(cameras: [Self.camera(0), Self.camera(1), Self.camera(2)], points: []))
+        scene.advance(to: 0)
+        let size = SIMD2<Float>(400, 500), center = SIMD4<Float>(scene.subject.x, scene.subject.y, scene.subject.z, 1)
+        let plain = scene.viewProjection(aspect: 0.8), roomy = scene.viewProjection(viewport: size, top: 150, bottom: 50)
+        func pixel(_ m: simd_float4x4, _ p: SIMD4<Float>) -> SIMD2<Float> {
+            let c = m * p
+            return SIMD2<Float>(1 + c.x / c.w, 1 - c.y / c.w) / 2 * size
+        }
+        #expect(simd_distance(pixel(plain, center), SIMD2<Float>(200, 250)) < 0.1)
+        #expect(simd_distance(pixel(roomy, center), SIMD2<Float>(200, 300)) < 0.1)
+        let aside = center + SIMD4<Float>(0, 0.3, 0, 0)
+        #expect(abs((pixel(roomy, aside).y - 300) / (pixel(plain, aside).y - 250) - 0.75) < 1e-3)
+    }
+
     /// The depth maps can come in the middle of the enlarged step: it ends there, also what is told of it.
     @Test
     func depthEndsTheCorrection() {

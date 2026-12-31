@@ -105,6 +105,9 @@ public final class PreparationScene: @unchecked Sendable {
     private let lock = NSLock()
     private var inbox: [PreparationEvent] = []
 
+    /// For Reduce Motion: the view stands still and no step is enlarged. Set it on the drawing thread.
+    public var calm = false
+
     private(set) var layers: [Layer] = LayerKind.allCases.map { (_: LayerKind) -> Layer in Layer() }
     public private(set) var stage = Stage.waiting
     /// The step being shown, nil between and after the steps.
@@ -161,6 +164,9 @@ public final class PreparationScene: @unchecked Sendable {
         releaseLinks(dt)
         settle(dt)
     }
+
+    /// `advance(to:)`, `seconds` after the last time.
+    public func advance(by seconds: Double) { advance(to: Double(now) + seconds) }
 
     // MARK: Events
 
@@ -370,7 +376,7 @@ public final class PreparationScene: @unchecked Sendable {
             firstStep = now
             factor = PreparationCorrection.factor(moves: sorted, turns: cameras.filter(\.kept).map { simd_length($0.motion.turn) }, size: frustumDepth * 0.45)
             // Too small to be seen even so: not worth a show
-            if typical * Float(factor) < frustumDepth * 0.2 { factor = 1 } else { aim(moves, from: eye, factor: Float(factor)) }
+            if calm || typical * Float(factor) < frustumDepth * 0.2 { factor = 1 } else { aim(moves, from: eye, factor: Float(factor)) }
             for i in cameras.indices { cameras[i].motion.factor = Float(factor) }
         }
         movePoints(s, factor: Float(factor))
@@ -477,7 +483,7 @@ public final class PreparationScene: @unchecked Sendable {
         follow(&size, &speed, SIMD2<Float>(radiusGoal, zoomGoal))
         (radius, zoom, radiusSpeed, zoomSpeed) = (size.x, size.y, speed.x, speed.y)
         cameraOpacity += ((stage == .seed ? 0 : stage == .depth ? 0.6 : 1) - cameraOpacity) * min(1, dt * 1.5)
-        phase += dt * (focus != nil ? 0.5 : 1)
+        if calm { (center, radius, zoom) = (centerGoal, radiusGoal, 0.85) } else { phase += dt * (focus != nil ? 0.5 : 1) }
     }
 
     var time: Float { now }
@@ -489,6 +495,16 @@ public final class PreparationScene: @unchecked Sendable {
         let speed: Float = 0.12, elevation: Float = 0.42
         let angle = sweep.isFinite ? azimuth + sweep * sin(phase * speed / sweep) : azimuth + phase * speed
         return SIMD3<Float>(sin(angle) * cos(elevation), sin(elevation), cos(angle) * cos(elevation))
+    }
+
+    /// `viewProjection(aspect:)` with what fills the picture's smaller side fitted between `top` and `bottom` (pixels
+    /// that texts cover; at most 0.3 of the height each).
+    func viewProjection(viewport: SIMD2<Float>, top: Float, bottom: Float) -> simd_float4x4 {
+        let t = min(top, 0.3 * viewport.y), b = min(bottom, 0.3 * viewport.y)
+        let size = min(viewport.x, viewport.y - t - b) / min(viewport.x, viewport.y)
+        let place = simd_float4x4(SIMD4<Float>(size, 0, 0, 0), SIMD4<Float>(0, size, 0, 0), SIMD4<Float>(0, 0, 1, 0),
+                                  SIMD4<Float>(0, (b - t) / viewport.y, 0, 1))
+        return place * viewProjection(aspect: viewport.x / viewport.y)
     }
 
     /// World→clip for a picture `aspect` wide against its height. The world is ARKit's: +y up, right-handed.

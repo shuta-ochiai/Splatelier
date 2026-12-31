@@ -320,8 +320,15 @@ final class TrainingViewModel: ObservableObject {
         meshSource = nil
         beginProgress()
         previewImage = nil
-        // Already on screen when the card was shown before training (prepareFrameSlides).
-        if frameSlides.isEmpty { loadFrameSlides() }
+        // Already there when the card was shown before training; not after a failure during training.
+        if preparation == nil { makePreparation() }
+        // Weak: the events' closure must not keep the picture's data through the training.
+        let progress: (@Sendable (PreparationEvent) -> Void)?
+        if let picture = preparation {
+            progress = { [weak picture] (event: PreparationEvent) -> Void in picture?.receive(event) }
+        } else {
+            progress = nil
+        }
 
         // GPU training stops if the app is suspended by screen lock, so disable auto-lock during
         // training. Always set it back to false on completion/failure.
@@ -438,7 +445,7 @@ final class TrainingViewModel: ObservableObject {
                 if wideLoopModels != nil { logHandler("[wide-angle loop closure] FlexGlue: on") }
                 logHandler("[thermal] at the start: \(ProcessInfo.processInfo.thermalState.rawValue) (0 nominal … 3 critical)")
                 let geometry = try CaptureTraining.prepareGeometry(
-                    scene: captured, wideLoopModels: wideLoopModels, log: logHandler)
+                    scene: captured, progress: progress, wideLoopModels: wideLoopModels, log: logHandler)
                 geometryCache.geometry = geometry
                 // The training views' cameras beside the PLY (`<capture>.cams.json`, the format of the CLI's
                 // MESH_CAMERAS_OUT). The viewer finds what the capture looked at from them, to turn about it
@@ -764,25 +771,26 @@ final class TrainingViewModel: ObservableObject {
     /// Counts the pictures (changes with each new one, so the screen can animate the swap).
     @Published private(set) var previewCount = 0
 
-    /// A few of the captured frames, evenly spread over the capture. The preview shows them one
-    /// after another while the frames are prepared, before the first picture of the model exists;
-    /// they are dropped when that arrives.
-    @Published private(set) var frameSlides: [UIImage] = []
+    /// The capture's cameras and points as the preparation works on them, for the preview card until the
+    /// training starts; nil then, so that its memory is free for the training.
+    @Published private(set) var preparation: PreparationScene?
+    /// The card shows the preparation: until the first picture of the model, also when `preparation` is
+    /// gone already (its last picture stays).
+    @Published private(set) var showsPreparation = false
 
-    private func loadFrameSlides(count: Int = 12) {
-        let frames = scene.frames
-        let n = Swift.min(count, frames.count)
-        guard n > 0 else { frameSlides = []; return }
-        frameSlides = (0..<n).compactMap { i in
-            FrameThumbnail.makeThumbnail(frames[i * frames.count / n], maxDim: 480, original: true)
-        }
+    /// `SPLATELIER_PREPVIEW=0` leaves the picture and its reports out of an unattended run, to measure
+    /// what they cost.
+    private func makePreparation() {
+        guard AppFeatures.developerEnvironment["SPLATELIER_PREPVIEW"] != "0" else { return }
+        preparation = PreparationScene(capture: scene)
+        showsPreparation = true
     }
 
-    /// Before training: the captured frames in the preview card, where the model's picture will
-    /// appear (the screen without training settings shows the card from the start).
-    func prepareFrameSlides() {
-        guard case .idle = phase, frameSlides.isEmpty, previewImage == nil else { return }
-        loadFrameSlides()
+    /// Before training: the capture's cameras and points in the preview card, where the model's
+    /// picture will appear.
+    func showCapture() {
+        guard case .idle = phase, preparation == nil, previewImage == nil else { return }
+        makePreparation()
     }
 
     // MARK: - Frame quality before training
@@ -843,7 +851,7 @@ final class TrainingViewModel: ObservableObject {
                 guard let self else { return }
                 self.previewImage = image
                 self.previewCount += 1
-                self.frameSlides = []
+                self.showsPreparation = false
             }
         }
     }
@@ -914,6 +922,7 @@ final class TrainingViewModel: ObservableObject {
             if i == Self.preStages.count - 1 { trainingStarted = true }
         }
         if msg.hasPrefix("iter ") { trainingStarted = true }
+        if trainingStarted { preparation = nil }
         refreshProgress()
     }
 

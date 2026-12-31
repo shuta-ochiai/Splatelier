@@ -88,9 +88,11 @@ public final class PreparationRenderer {
     }
 
     /// Draws the scene as it is (`PreparationScene.advance` first, on the same thread). `viewport` in pixels, `scale`
-    /// pixels per point. `viewProjection`: another view than the scene's orbit.
-    public func draw(in encoder: MTLRenderCommandEncoder, viewport: SIMD2<Float>, scale: Float, viewProjection: simd_float4x4? = nil) {
-        var u = Uniforms(viewProjection: viewProjection ?? scene.viewProjection(aspect: viewport.x / viewport.y),
+    /// pixels per point. `top`, `bottom`: points at the picture's edges to leave to texts. `viewProjection`: another view
+    /// than the scene's orbit.
+    public func draw(in encoder: MTLRenderCommandEncoder, viewport: SIMD2<Float>, scale: Float, top: Float = 0, bottom: Float = 0,
+                     viewProjection: simd_float4x4? = nil) {
+        var u = Uniforms(viewProjection: viewProjection ?? scene.viewProjection(viewport: viewport, top: top * scale, bottom: bottom * scale),
                          background: SIMD4<Float>(PreparationScene.background, 1), viewport: viewport, time: scene.time, opacity: 1,
                          step: SIMD4<Float>(PreparationCorrection.swap, PreparationCorrection.hold, PreparationCorrection.glide, 0),
                          subject: scene.subject, size: scale, distance: scene.orbitDistance)

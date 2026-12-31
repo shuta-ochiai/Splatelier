@@ -10,40 +10,6 @@ import Trainer
 import Capture
 import SplatViewerKit
 
-/// The captured frames, one after another with a cross-fade.
-private struct FrameSlideshow: View {
-    let images: [UIImage]
-    @State private var index = 0
-
-    var body: some View {
-        ZStack {
-            Image(uiImage: images[index % images.count])
-                .resizable()
-                .scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: DesignSystem.cardRadius, style: .continuous))
-                .id(index)
-                .transition(.opacity)
-        }
-        // Says what the pictures are: they are not the model yet.
-        .overlay(alignment: .top) {
-            Label("Your captured frames", systemImage: "photo.on.rectangle")
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
-                .padding(.top, 10)
-        }
-        // On the ZStack, not the image: the image is rebuilt on every change (its id), which would
-        // restart the loop.
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2.6))
-                withAnimation(.easeInOut(duration: 1.0)) { index += 1 }
-            }
-        }
-    }
-}
-
 /// A soft band of light sweeping over the picture from left to right, again and again.
 private struct MeshShimmer: View {
     var body: some View {
@@ -86,6 +52,8 @@ struct TrainingView: View {
     @State private var activeHelp: TrainingHelp?
     @State private var showTrainingSettings = false
     @State private var showDiscardConfirm = false
+    /// The picture of the preparation could not be set up; the card stays plain.
+    @State private var preparationFailed = false
 
     /// Thermal banner. critical (thermalPaused) means paused, serious (thermalThrottled) means
     /// slowed down. critical takes display priority; the banner disappears once the device cools
@@ -145,7 +113,7 @@ struct TrainingView: View {
             // Without type erasure via AnyView the generic metadata gets deep, and on device the
             // SubstGenericParametersFromMetadata recursion overflows the stack.
             // What the model looks like now (it sharpens as it trains), then the progress and the
-            // measurements. Before training the card shows the captured frames, with what is being
+            // measurements. Before training the card shows the capture's cameras and points, with what is being
             // trained, the training settings (a row that opens them in a sheet) and Start training
             // under it; it stays in place when training starts, so the screen does not jump.
             VStack(spacing: 16) {
@@ -167,7 +135,7 @@ struct TrainingView: View {
             .padding(.horizontal)
             .padding(.top, 12)
             .padding(.bottom, 12)
-            .onAppear { vm.prepareFrameSlides() }
+            .onAppear { vm.showCapture() }
         }
         .sheet(isPresented: $showTrainingSettings) { AnyView(trainingSettingsSheet) }
         .overlay(alignment: .top) { thermalPausedBanner }
@@ -246,15 +214,16 @@ struct TrainingView: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
+                    .accessibilityLabel("Preview of the model")
                     .clipShape(RoundedRectangle(cornerRadius: DesignSystem.cardRadius, style: .continuous))
                     // While the mesh is made the picture stops changing; a light sweeps over it.
                     .overlay { if vm.isGeneratingMesh { MeshShimmer() } }
                     .id(vm.previewCount)
                     .transition(.opacity)
-            } else if !vm.frameSlides.isEmpty {
-                // Before training, or while the frames are prepared: show them, so the card is
-                // not empty.
-                FrameSlideshow(images: vm.frameSlides)
+            } else if vm.showsPreparation && !preparationFailed {
+                // Before training, and while the capture is prepared for it.
+                PreparationView(scene: vm.preparation, showsKeepOpen: vm.isBusy, failed: $preparationFailed)
+                    .clipShape(RoundedRectangle(cornerRadius: DesignSystem.cardRadius, style: .continuous))
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "sparkles").font(.title2)
@@ -264,8 +233,7 @@ struct TrainingView: View {
             }
         }
         // Training runs on the GPU, which iOS does not give to an app that is not on screen, so
-        // leaving the app stops it. A chip on the picture, in the same shape as the one at the
-        // top of the frames.
+        // leaving the app stops it. A chip on the picture; PreparationView leaves it room.
         .overlay(alignment: .bottom) {
             if vm.isBusy {
                 Label("Keep the app open", systemImage: "iphone")
@@ -278,7 +246,6 @@ struct TrainingView: View {
             }
         }
         .animation(.easeInOut(duration: 0.5), value: vm.previewCount)
-        .accessibilityLabel("Preview of the model")
     }
 
     /// Time and GPU memory in one small line under the progress. Builds without the developer info
