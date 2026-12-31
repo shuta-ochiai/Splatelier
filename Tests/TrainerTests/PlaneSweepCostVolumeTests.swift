@@ -6,65 +6,23 @@
 
 import Foundation
 import MLX
+import simd
 import Testing
 @testable import Trainer
 
-/// Census transform of a random texture.
-private func randomTexturedCensus(width: Int, height: Int, seed: UInt32) -> MLXArray {
-    var lcg = TestLCG(seed: seed)
-    var pixels: [Float] = []
-    for _ in 0..<(height * width) {
-        pixels.append(lcg.next())
-    }
-    let luma = MLXArray(pixels, [height, width])
-    return CensusTransform.compute(luma: luma)
-}
-
 // MARK: - relativePose
 
-/// Identical viewmats give an identity relative pose (R=I, t=0).
+/// target → ref: the point p of the target camera's axes is R·p + t in the ref camera's.
 @Test
-func relativePoseIdentity() {
-    let vm: [Float] = [
-        1, 0, 0, 2,
-        0, 1, 0, 3,
-        0, 0, 1, 4,
-        0, 0, 0, 1,
-    ]
-    let rt = PlaneSweepCostVolume.relativePose(targetViewmat: vm, refViewmat: vm)
-    // R = I
-    let eye: [Float] = [1, 0, 0, 0, 1, 0, 0, 0, 1]
-    for i in 0..<9 {
-        #expect(abs(rt[i] - eye[i]) < 1e-5,
-            "R[\(i)] = \(rt[i]) (expected \(eye[i]))")
+func relativePoseMapsBetweenCameras() {
+    let target = viewmat(rotation(degrees: 30, axis: SIMD3(0.3, 1, -0.2)), center: SIMD3(2, 3, 4))
+    let ref = viewmat(rotation(degrees: -50, axis: SIMD3(1, 0.1, 0.5)), center: SIMD3(-1, 0.5, 2))
+    let rt = PlaneSweepCostVolume.relativePose(targetViewmat: target, refViewmat: ref)
+    let R = simd_float3x3(rows: [SIMD3(rt[0], rt[1], rt[2]), SIMD3(rt[3], rt[4], rt[5]), SIMD3(rt[6], rt[7], rt[8])])
+    for world in [SIMD3<Float>(0, 0, 0), SIMD3(1, -2, 5), SIMD3(-3, 4, 1)] {
+        let mapped = R * toCamera(world, target) + SIMD3(rt[9], rt[10], rt[11])
+        #expect(simd_distance(mapped, toCamera(world, ref)) < 1e-4)
     }
-    // t = 0
-    for i in 9..<12 {
-        #expect(abs(rt[i]) < 1e-5, "t[\(i - 9)] = \(rt[i])")
-    }
-}
-
-/// With target = identity and ref w2c translation (1, 0, 0), the target→ref relative pose is R = I,
-/// t = (1, 0, 0).
-@Test
-func relativePosePureTranslation() {
-    let targetVM: [Float] = [
-        1, 0, 0, 0,
-        0, 1, 0, 0,
-        0, 0, 1, 0,
-        0, 0, 0, 1,
-    ]
-    let refVM: [Float] = [
-        1, 0, 0, 1,
-        0, 1, 0, 0,
-        0, 0, 1, 0,
-        0, 0, 0, 1,
-    ]
-    let rt = PlaneSweepCostVolume.relativePose(targetViewmat: targetVM, refViewmat: refVM)
-    let expectedR: [Float] = [1, 0, 0, 0, 1, 0, 0, 0, 1]
-    let expectedT: [Float] = [1, 0, 0]
-    for i in 0..<9 { #expect(abs(rt[i] - expectedR[i]) < 1e-5) }
-    for i in 0..<3 { #expect(abs(rt[9 + i] - expectedT[i]) < 1e-5) }
 }
 
 // MARK: - plane sweep kernel: same viewpoint
@@ -74,13 +32,8 @@ func relativePosePureTranslation() {
 @Test
 func planeSweepIdentityCostIsZero() {
     let w = 16, h = 16
-    let census = randomTexturedCensus(width: w, height: h, seed: 7)
-    let vm: [Float] = [
-        1, 0, 0, 0,
-        0, 1, 0, 0,
-        0, 0, 1, 0,
-        0, 0, 0, 1,
-    ]
+    let census = CensusTransform.compute(luma: randomTexture(width: w, height: h, seed: 7))
+    let vm = viewmat(center: .zero)
     let rt = PlaneSweepCostVolume.relativePose(targetViewmat: vm, refViewmat: vm)
     let intr: [Float] = [20, 20, 8, 8]
     let depths: [Float] = [1.0, 2.0, 5.0, 10.0]
@@ -92,19 +45,11 @@ func planeSweepIdentityCostIsZero() {
     let arr = cv.asArray(Int32.self)
     // Projections can fall outside near the border, so only check the central region that is surely
     // inside the frustum.
-    var zeros = 0
-    var total = 0
+    var worst: Int32 = 0
     for y in 4..<(h - 4) {
-        for x in 4..<(w - 4) {
-            for k in 0..<depths.count {
-                let cost = arr[(y * w + x) * depths.count + k]
-                if cost == 0 { zeros += 1 }
-                total += 1
-            }
-        }
+        for i in ((y * w + 4) * depths.count)..<((y * w + w - 4) * depths.count) { worst = max(worst, arr[i]) }
     }
-    #expect(zeros == total,
-        "identity-pose center cost should be all 0; got \(zeros)/\(total)")
+    #expect(worst == 0)
 }
 
 // MARK: - plane sweep kernel: minimum cost at the true depth
@@ -119,33 +64,18 @@ func planeSweepMinimumNearTrueDepth() {
     let trueDepth: Float = 5.0
     let shiftPixels = Int((fx * baseline / trueDepth).rounded())   // = 10
 
-    var lcg = TestLCG(seed: 13)
     // The ref camera is on the world -x side, so the same point appears at u_r = u_t + fx·B/Z = u_t
     // + 10. Reproduce this by slicing target from the center and ref from left of center of a
     // shared canvas.
     let extW = w + shiftPixels + 4
-    var pixels: [Float] = []
-    for _ in 0..<(h * extW) { pixels.append(lcg.next()) }
-    let extLuma = MLXArray(pixels, [h, extW])
+    let extLuma = randomTexture(width: extW, height: h, seed: 13)
     let targetLuma = extLuma[0..., shiftPixels..<(shiftPixels + w)]
     let refLuma = extLuma[0..., 0..<w]
     let targetCensus = CensusTransform.compute(luma: targetLuma)
     let refCensus = CensusTransform.compute(luma: refLuma)
 
-    // ref w2c translation +baseline = camera center (-baseline, 0, 0)
-    let targetVM: [Float] = [
-        1, 0, 0, 0,
-        0, 1, 0, 0,
-        0, 0, 1, 0,
-        0, 0, 0, 1,
-    ]
-    let refVM: [Float] = [
-        1, 0, 0, baseline,
-        0, 1, 0, 0,
-        0, 0, 1, 0,
-        0, 0, 0, 1,
-    ]
-    let rt = PlaneSweepCostVolume.relativePose(targetViewmat: targetVM, refViewmat: refVM)
+    let rt = PlaneSweepCostVolume.relativePose(
+        targetViewmat: viewmat(center: .zero), refViewmat: viewmat(center: SIMD3(-baseline, 0, 0)))
 
     // Depth hypotheses: a wide set containing the true value 5.0
     let depths: [Float] = [2.0, 3.0, 4.0, 4.5, 5.0, 5.5, 6.0, 8.0, 12.0]
@@ -157,30 +87,13 @@ func planeSweepMinimumNearTrueDepth() {
     )
     let arr = cv.asArray(Int32.self)
 
-    // Mean cost per depth hypothesis over the central region inside the frustum.
-    var meanCostPerDepth = [Float](repeating: 0, count: depths.count)
-    var countPerDepth = 0
+    // Total cost per depth hypothesis over the central region inside the frustum.
+    var costPerDepth = [Int](repeating: 0, count: depths.count)
     for y in 4..<(h - 4) {
         for x in 8..<(w - 8) {
-            for k in 0..<depths.count {
-                meanCostPerDepth[k] += Float(arr[(y * w + x) * depths.count + k])
-            }
-            countPerDepth += 1
+            for k in depths.indices { costPerDepth[k] += Int(arr[(y * w + x) * depths.count + k]) }
         }
     }
-    for k in 0..<depths.count {
-        meanCostPerDepth[k] /= Float(countPerDepth)
-    }
-
-    var minK = 0
-    var minVal = meanCostPerDepth[0]
-    for k in 1..<depths.count {
-        if meanCostPerDepth[k] < minVal {
-            minVal = meanCostPerDepth[k]
-            minK = k
-        }
-    }
-    // The minimum lands at the true value 5.0 ± 0.5 (index 3..5).
-    #expect([3, 4, 5].contains(minK),
-        "argmin should be near true depth 5.0; got depth index \(minK), depth=\(depths[minK]), profile=\(meanCostPerDepth)")
+    let best = depths.indices.min { costPerDepth[$0] < costPerDepth[$1] }!
+    #expect(abs(depths[best] - trueDepth) <= 0.5, "minimum at \(depths[best]), costs \(costPerDepth)")
 }

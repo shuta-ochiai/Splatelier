@@ -203,7 +203,17 @@ extension CaptureTraining {
     ) throws -> CaptureGeometry {
         precondition(!scene.frames.isEmpty, "CapturedScene has no frames")
         logIntake(scene: scene, log: log)
+        // The quality filter, the pose stage and MVS take the frames one after another, and training reads only
+        // its views. Release the captured images a saved dataset backs (a .valset; the app saves one before
+        // training), so that the full-size frames of a whole capture are never resident together; every reader
+        // reloads its frame from disk.
+        let released = scene.releaseSavedImages()
+        if released > 0 {
+            MLX.Memory.clearCache()   // where the released buffers went
+            log("released \(released) captured image(s) from memory to the saved dataset")
+        }
 
+        let memory = MemoryFootprintSampler(interval: 0.02, resetMLXPeak: false)
         // [timing] Diagnostic log of per-phase preprocessing wall-clock.
         let t0 = Date()
         var tMark = t0
@@ -219,6 +229,7 @@ extension CaptureTraining {
                 opticalFlowDiagnostics: opticalFlowDiagnostics, flowSoftWeight: flowSoftWeight, log: log)
         }
         phaseMs("intake(outlier+quality+flow)")
+        ProcessMemoryProbe.mark("intake", log: log)
 
         var workingScene = try GPUStage.run("poses", log: log) {
             try refinePoses(
@@ -232,6 +243,8 @@ extension CaptureTraining {
                 sparseFeatures: sparseFeatures, log: log)
         }
         phaseMs("BA+geomrefine(ORB/match/loop/triangulate/BA/undistort)")
+        log(memory.stageLine("poses"))
+        ProcessMemoryProbe.mark("BA", log: log)
         if let poseDumpURL {
             writePoseDump(before: intake.scene, after: workingScene, to: poseDumpURL, log: log)
         }
@@ -244,27 +257,20 @@ extension CaptureTraining {
             log("pose source: ARKit (BA poses discarded; frame set and undistortion kept)")
         }
 
-        // From here MVS reads each frame once (at 1/4 size) and training reads only its views.
-        // Release the captured images a saved dataset backs (a .valset; the app saves one before
-        // training) so the full-size frames are not resident through MVS; MVS, the training views,
-        // held-out eval and so on reload them from disk.
-        let released = scene.releaseSavedImages()
-        if released > 0 {
-            log("released \(released) captured image(s) from memory to the saved dataset")
-        }
-
         let sceneScale = sceneScale(workingScene.frames)
         let farClip = SeedFarClip(frames: workingScene.frames, sceneScale: sceneScale, factor: seedFarClipFactor)
         // The depth maps go to disk as MVS produces them (for meshing after training).
         var depthMaps: DepthMapFile?
-        do {
-            depthMaps = try DepthMapFile()
-        } catch {
-            log("[warn] could not create a file for the MVS depth maps (\(error)); meshing is unavailable")
+        let cloud = try GPUStage.run("MVS", log: log) {
+            do {
+                depthMaps = try DepthMapFile()   // a new one for each attempt
+            } catch {
+                log("[warn] could not create a file for the MVS depth maps (\(error)); meshing is unavailable")
+            }
+            return try mvsSeedCloud(
+                scene: workingScene, parameters: mvsParameters, downscale: mvsDownscale, farClip: farClip,
+                depthMaps: depthMaps.map { file in { file.append($0) } }, log: log)
         }
-        let cloud = mvsSeedCloud(
-            scene: workingScene, parameters: mvsParameters, downscale: mvsDownscale, farClip: farClip,
-            depthMaps: depthMaps.map { file in { file.append($0) } }, log: log)
         if let file = depthMaps {
             do {
                 try file.finishWriting()
@@ -277,6 +283,7 @@ extension CaptureTraining {
         }
         log(String(format: "[timing] === geometry total (intake+BA+MVS) = %.2fs ===",
                    Date().timeIntervalSince(t0)))
+        ProcessMemoryProbe.mark("MVS", log: log)
         return CaptureGeometry(
             capturedFrameCount: scene.frames.count, scene: workingScene,
             weightByTimestamp: intake.weightByTimestamp,

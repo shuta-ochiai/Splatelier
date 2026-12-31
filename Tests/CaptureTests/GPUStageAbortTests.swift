@@ -17,6 +17,7 @@ struct GPUStageAbortTests {
     private static let lines = [
         "intake": ("CapturedScene:", "pre-BA scene scale"),
         "poses": ("pre-BA scene scale", "post-BA scene scale"),
+        "MVS": ("MVS depth-range source", "[MVS diag] postDedup"),
     ]
 
     /// Prepares the plane's geometry with the `chosen` command buffers of `stage` aborted, in its first `attempts`
@@ -34,7 +35,7 @@ struct GPUStageAbortTests {
                     committed = counts.committed
                     aborted += counts.aborted
                 }
-                if line.hasPrefix(first) || (started > 0 && retries == started) {
+                if line.hasPrefix(first) || (started > 0 && retries == started && stage == "intake") {
                     started += 1
                     MetalAborts.arm(started <= attempts ? chosen : [], code: code)
                 }
@@ -45,7 +46,7 @@ struct GPUStageAbortTests {
 
     /// The first, a middle and the last command buffer of each stage: it is run again, and the geometry comes out as
     /// without the abort.
-    @Test(arguments: ["intake", "poses"])
+    @Test(arguments: ["intake", "poses", "MVS"])
     func geometryStageRunsAgain(stage: String) throws {
         let plain = try prepare(stage, aborting: [])
         #expect(plain.committed > 2 && plain.retries == 0)
@@ -69,11 +70,11 @@ struct GPUStageAbortTests {
     func geometryStageGivesUp() throws {
         for (code, retried) in [(3, true), (8, false)] {
             let error = #expect(throws: GPUStage.Failure.self) {
-                try prepare("poses", aborting: [2], attempts: 3, code: code)
+                try prepare("MVS", aborting: [2], attempts: 3, code: code)
             }
-            #expect(error?.stage == "poses" && (error?.abort != nil) == retried)
+            #expect(error?.stage == "MVS" && (error?.abort != nil) == retried)
         }
-        #expect(try prepare("poses", aborting: [2], attempts: 2).retries == 2)
+        #expect(try prepare("MVS", aborting: [2], attempts: 2).retries == 2)
     }
 
     private func sweep(_ committed: Int) -> [Int] {

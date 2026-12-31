@@ -71,8 +71,6 @@ func usage() {
     print("         BA_FOCAL=0 keeps ARKit's focal lengths; by default, as in the app, that BA also solves one scale of them")
     print("           (<sigma> of its prior, default 0.01) and the lens distortion, together with the poses; read by the")
     print("           same commands")
-    print("         SEED_ALLOC=confidence keeps MVS or LiDAR per cell by confidence and caps per cell")
-    print("           (cells SEED_CELL_PX=<pixels across at the seen depth>, default 16; SEED_LIDAR_WEIGHT=<w>, default 1)")
     print("         LIDAR_COLOR=0 leaves the LiDAR seed points mid-grey instead of colored from the images")
     print("         LIDAR_SURFACE=0 lets pixels where LiDAR measured a surface count as background again")
     print("         MESH_OBJ=<path.obj> after training, builds the mesh as the app does after training: from the trained")
@@ -353,6 +351,8 @@ case "train-capture":
     }
     let env = ProcessInfo.processInfo.environment
     let capMax = env["CAP_MAX"].flatMap { Int($0) } ?? CaptureTraining.AppPreset.defaultGaussianCap
+    // MEM_PROBE=1: memory lines at the pipeline's stage boundaries (ProcessMemoryProbe).
+    if env["MEM_PROBE"] == "1" { ProcessMemoryProbe.start() }
     // <start>[,<end>] for MCMC_SCALE_LR (a single value means constant).
     func scaleLRPair(_ key: String) -> (start: Float, end: Float)? {
         guard let lr = env[key]?.split(separator: ",").compactMap({ Float($0) }),
@@ -523,12 +523,6 @@ case "train-capture":
             trainingViewCap: env["VIEW_CAP"].flatMap { Int($0) },
             maxInitGaussians: env["INIT_CAP"].flatMap { Int($0) }
                 ?? CaptureTraining.AppPreset.initialGaussianCap(cap: capMax),
-            // SEED_ALLOC=confidence: per cell keep MVS or LiDAR by mean confidence and cap per cell
-            // (SEED_CELL_PX=<pixels across>, default 16; SEED_LIDAR_WEIGHT=<w>, default 1).
-            seedAllocation: env["SEED_ALLOC"]?.lowercased() == "confidence"
-                ? .confidence(cellPixels: env["SEED_CELL_PX"].flatMap { Float($0) } ?? 16,
-                              lidarWeight: env["SEED_LIDAR_WEIGHT"].flatMap { Float($0) } ?? 1)
-                : .even,
             // LIDAR_COLOR=0: leave the LiDAR seed points mid-grey (colored from the images as in the
             // app).
             lidarColors: env["LIDAR_COLOR"] != "0",

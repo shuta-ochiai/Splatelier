@@ -101,19 +101,19 @@ public enum TrainingDriver {
 
     /// Builds a dense point cloud with MVS (CostVolumeMVS / PocketGS Operator G) (displacement gate
     /// → scene center → build). nil if no points come out. `depthMaps` receives the per-frame
-    /// depth maps behind the points (for meshing, see `CostVolumeMVS.build`).
+    /// depth maps behind the points (for meshing, see `CostVolumeMVS.build`). `image` gives a frame's
+    /// [H, W, 3] float image; it is called once for each frame that passes the gate, and only what MVS
+    /// needs of the image is kept (`CostVolumeMVS.Image`).
     public static func runGeometryPrior(
         viewmats: [[Float]],
         intrinsics: [Intrinsics],
-        images: [MLXArray],
+        image: (Int) -> MLXArray,
         sparsePoints: [SIMD3<Float>],
         parameters: CostVolumeMVS.Parameters,
         depthMaps: ((CostVolumeMVS.DepthView) -> Void)? = nil,
         log: (String) -> Void = { print($0) }
-    ) -> (positions: MLXArray, colors: MLXArray, confidences: MLXArray, observedDepths: MLXArray)? {
-        precondition(viewmats.count == intrinsics.count
-                     && intrinsics.count == images.count,
-                     "viewmats / intrinsics / images counts must match")
+    ) throws -> (positions: MLXArray, colors: MLXArray, confidences: MLXArray)? {
+        precondition(viewmats.count == intrinsics.count, "viewmats / intrinsics counts must match")
 
         // 1. FrameSubsampler: drop redundant (low-parallax) viewpoints. Blurred frames were already
         // dropped by the intake quality filter (CaptureFrameQualityFilter).
@@ -121,7 +121,7 @@ public enum TrainingDriver {
         log("MVS frame subsampling kept \(keptIndices.count)/\(viewmats.count) frames")
         let mvsViewmats = keptIndices.map { viewmats[$0] }
         let mvsIntrTuples = keptIndices.map { intrinsics[$0] }
-        let mvsImages = keptIndices.map { images[$0] }
+        let mvsImages = keptIndices.map { CostVolumeMVS.Image(image($0), parameters: parameters) }
 
         // 2. scene center = centroid of camera centers.
         var cx: Float = 0, cy: Float = 0, cz: Float = 0
@@ -135,10 +135,10 @@ public enum TrainingDriver {
         // 3. CostVolumeMVS
         log("running MVS geometry prior (CostVolumeMVS) over \(mvsViewmats.count) views...")
         func mvsLog(_ msg: String) { log(msg) }
-        let mvs = CostVolumeMVS.build(
+        let mvs = try CostVolumeMVS.build(
             inputs: CostVolumeMVS.Inputs(
                 viewmats: mvsViewmats, intrinsics: mvsIntrTuples,
-                rgbImages: mvsImages, sparsePoints: sparsePoints,
+                images: mvsImages, sparsePoints: sparsePoints,
                 sceneCenter: sceneCenter
             ),
             parameters: parameters,
@@ -157,8 +157,7 @@ public enum TrainingDriver {
         guard denseCount > 0 else { return nil }
         // Each point's weight in Operator G's confidence-weighted fusion is the peak-ratio
         // confidence of the pixels behind it.
-        return (positions: mvs.positions, colors: mvs.colors, confidences: mvs.confidences,
-                observedDepths: mvs.observedDepths)
+        return (positions: mvs.positions, colors: mvs.colors, confidences: mvs.confidences)
     }
 
     /// Reads a COLMAP scene, initializes from its point cloud, and trains for `iterations`
