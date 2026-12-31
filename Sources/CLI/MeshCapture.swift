@@ -79,10 +79,9 @@ func runGaussianMeshCommand(valsetURL: URL, plyURL: URL, log: (String) -> Void) 
     }
     if let appOBJ = env["MESH_APP"].map({ URL(fileURLWithPath: $0) }) {
         let cameras = CaptureTraining.evaluationSplit(geometry: geometry, holdoutEvery: 0).training.map { $0.camera() }
-        let parameters = CaptureTraining.AppPreset.meshParameters
         if let mesh = try CaptureMeshing.reconstruct(
             model: model, cameras: cameras, shDegree: GaussianModel.maxShDegree,
-            parameters: parameters, log: log) {
+            parameters: appMeshParametersFromEnvironment(), log: log) {
             try MeshOBJWriter.write(mesh, to: appOBJ,
                                     comment: "source: \(valsetURL.lastPathComponent) + \(plyURL.lastPathComponent) "
                                         + "(app mesh: Gaussian surface depth over \(cameras.count) views)")
