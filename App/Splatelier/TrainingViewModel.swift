@@ -288,6 +288,21 @@ final class TrainingViewModel: ObservableObject {
         AppFeatures.developerEnvironment["SPLATELIER_WIDE_LOOP"] == "0" ? nil : bundledWideLoopModels
     }
 
+    /// How the mesh is made: the app's (`AppPreset.meshPreset`, by the memory free now), or in an unattended A/B run
+    /// (developer builds) with `SPLATELIER_FINE_MESH=1|2` the `fine` or `finest` preset, whatever memory is free.
+    static func meshSettings() -> (parameters: CaptureMeshing.Parameters, depth: GaussianOpacityField.DepthParameters,
+                                   note: String) {
+        let free = os_proc_available_memory()
+        let preset: CaptureTraining.AppPreset.MeshPreset = switch AppFeatures.developerEnvironment["SPLATELIER_FINE_MESH"] {
+        case "1": .fine
+        case "2": .finest
+        default: CaptureTraining.AppPreset.meshPreset(freeMemory: free)
+        }
+        var depth = GaussianOpacityField.DepthParameters(profile: .stochasticSolid)
+        depth.maxViews = preset.maxDepthViews
+        return (preset.parameters, depth, "\(preset.rawValue), \(free >> 20) MB free")
+    }
+
     /// Launched for an unattended run (`SPLATELIER_AUTOTRAIN`): no naming popup; the capture is
     /// named after its resolution plan instead.
     private let unattended = AppFeatures.developerEnvironment["SPLATELIER_AUTOTRAIN"] != nil
@@ -763,15 +778,20 @@ final class TrainingViewModel: ObservableObject {
             : resumableSession == nil
                 ? "[mesh] source: MVS depth (no trained Gaussians kept in memory)"
                 : "[mesh] source: MVS depth (training ran without the geometric regularization)"
-        let parameters = CaptureTraining.AppPreset.meshParameters
+        let (parameters, depthParameters, presetNote) = Self.meshSettings()
         trainQueue.async { [weak self] in
             logHandler(sourceNote)
+            logHandler("[thermal] before the mesh: \(ProcessInfo.processInfo.thermalState.rawValue)")
+            logHandler("[mesh] preset: \(presetNote)")
+            // The mesh step's peak physical footprint, for the mesh log.
+            let footprint = MemoryFootprintSampler(interval: 0.02, resetMLXPeak: false)
             var built: (mesh: TriangleMesh, source: String)?
             if let session {
                 do {
                     if let mesh = try CaptureMeshing.reconstruct(
                         model: session.trainer.model, cameras: session.views.map(\.camera),
-                        shDegree: session.maxShDegree, parameters: parameters, log: logHandler) {
+                        shDegree: session.maxShDegree, parameters: parameters, depth: depthParameters,
+                        log: logHandler) {
                         built = (mesh, "Gaussian surface depth")
                     }
                 } catch {
@@ -780,16 +800,22 @@ final class TrainingViewModel: ObservableObject {
                 MLX.Memory.clearCache()
                 if built == nil { logHandler("[mesh] falling back to the MVS depth") }
             }
-            if built == nil, let geometry = geometryCache.geometry, let mesh = CaptureMeshing.reconstruct(
-                geometry: geometry, parameters: parameters, log: logHandler) {
-                built = (mesh, "MVS depth")
+            if built == nil, let geometry = geometryCache.geometry {
+                do {
+                    built = try CaptureMeshing.reconstruct(geometry: geometry, parameters: parameters, log: logHandler)
+                        .map { ($0, "MVS depth") }
+                } catch {
+                    logHandler("[mesh] MVS depth failed: \(error)")
+                }
             }
             let outcome: MeshPhase
             if let (mesh, source) = built {
                 do {
                     try MeshOBJWriter.write(
                         mesh, to: objURL,
-                        comment: "\(source) → TSDF (voxel \(parameters.tsdf.voxelSize) m) → marching cubes")
+                        comment: "\(source) → TSDF (voxel "
+                            + (parameters.adaptiveVoxel != nil ? "from the depth pixels" : "\(parameters.tsdf.voxelSize) m")
+                            + ") → marching cubes")
                     outcome = .completed(
                         objURL: objURL, vertexCount: mesh.vertexCount, triangleCount: mesh.triangleCount)
                 } catch {
@@ -798,6 +824,10 @@ final class TrainingViewModel: ObservableObject {
             } else {
                 outcome = .failed(String(localized: "Couldn't reconstruct a surface"))
             }
+            let memory = footprint.stop()
+            logHandler("[memory] mesh(app) peak footprint \(MemoryFootprintSampler.megabytes(memory.peak)) "
+                       + "(+\(MemoryFootprintSampler.megabytes(memory.delta)) over its start), thermal state "
+                       + "\(ProcessInfo.processInfo.thermalState.rawValue)")
             logHandler(String(format: "[timing] mesh(app) = %.2fs", Date().timeIntervalSince(startTime)))
             try? logHandle?.close()
             MLX.Memory.clearCache()

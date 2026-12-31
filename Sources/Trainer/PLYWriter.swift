@@ -150,4 +150,14 @@ public enum PLYWriter {
         let json = "{\"version\":1,\"backgroundSplatCount\":\(splatCount)}"
         try Data(json.utf8).write(to: metaURL, options: .atomic)
     }
+
+    /// The count in the `<base>.background.json` next to a PLY, as it is written there: nil without the file or
+    /// without a count in it. Throws if the file is not JSON; a caller that reads a damaged file as "no
+    /// background" uses `try?`.
+    public static func readBackgroundSidecar(siblingOf url: URL) throws -> Int? {
+        let metaURL = url.deletingPathExtension().appendingPathExtension("background.json")
+        guard let data = try? Data(contentsOf: metaURL) else { return nil }
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return json?["backgroundSplatCount"] as? Int
+    }
 }

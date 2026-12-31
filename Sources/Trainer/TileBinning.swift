@@ -44,7 +44,7 @@ public enum TileBinning {
         var rng = SystemRandomNumberGenerator()
         for n in [1000, 8192] {
             let keys = (0..<n).map { _ in Int32(truncatingIfNeeded: rng.next() & 0x7fff_ffff) }
-            guard ArgSortCheck.sorts(keys, by: MLX.argSort(MLXArray(keys, [n])).asArray(Int32.self)) else {
+            guard ArgSortCheck.sorts(keys, by: MLX.argSort(MLXArray(keys, [n])).hostValues(Int32.self)) else {
                 return false
             }
         }
@@ -247,8 +247,8 @@ public enum TileBinning {
         // Read only n_isects back to the host to fix the output size (the only sync on this path).
         let nIsects: Int
         eval(inclusive)
-        nIsects = Int(inclusive[n - 1].item(Int32.self))
-        stage("cumsum readback", [starts], &t)
+        let total = Int(inclusive[n - 1].hostValues(Int32.self)[0])
+        nIsects = GPUStage.failed ? 0 : total
 
         if nIsects == 0 {
             return (TileBinningResult(

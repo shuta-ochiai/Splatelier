@@ -124,99 +124,111 @@ public enum MarchingCubes {
     /// `minWeight` times (prevents false surfaces in unobserved regions). One vertex per grid edge,
     /// shared with adjacent cubes.
     public static func extract(volume: TSDFFusion.Volume, minWeight: Float = 3) -> TriangleMesh {
-        extract(volume: volume, minWeight: minWeight, recordEdges: false).mesh
+        var builder = SlabMeshBuilder()
+        builder.add(volume: volume, minWeight: minWeight, voxelZOffset: 0, ownedVoxelZ: .max)
+        return builder.finish()
     }
 
-    /// The grid edge a vertex was placed on: world positions of its two corner samples, the inside
-    /// (negative) one first.
-    struct VertexEdge {
-        var inside: SIMD3<Float>
-        var outside: SIMD3<Float>
-    }
-
-    /// `extract`, also returning each vertex's grid edge (`edges[v]` for vertex v) when
-    /// `recordEdges` is set, so callers can refine vertex positions along the edge.
-    static func extract(
-        volume: TSDFFusion.Volume, minWeight: Float, recordEdges: Bool
-    ) -> (mesh: TriangleMesh, edges: [VertexEdge]) {
-        let table = triangleTable
-        let corners = edgeCorners
-        let vs = volume.voxelSize
-        // Size of the full voxel grid, for edge keys
-        let gx = Int64(volume.blockDims.x) * 8, gy = Int64(volume.blockDims.y) * 8
+    /// Marching cubes over a volume fused slab by slab (`TSDFFusion.integrateInSlabs`): `add` each
+    /// slab in order of z, then `finish`. The vertices on the plane between two slabs are shared,
+    /// as within one volume, so the result equals `extract` over the whole grid.
+    public struct SlabMeshBuilder {
         var positions: [SIMD3<Float>] = []
         var colors: [SIMD3<Float>] = []
         var indices: [UInt32] = []
-        var edges: [VertexEdge] = []
+        /// Vertex of each grid edge of the current slab, and of the slab before it (a slab's cubes
+        /// read the plane its predecessor's top cubes wrote, and no farther).
         var vertexOfEdge: [Int64: UInt32] = [:]
-        var slots = [Int](repeating: 0, count: 8)
-        var values = [Float](repeating: 0, count: 8)
+        var previousVertexOfEdge: [Int64: UInt32] = [:]
 
-        func unpack(_ c: UInt32) -> SIMD3<Float> {
-            SIMD3(Float(c & 0xFF), Float((c >> 8) & 0xFF), Float((c >> 16) & 0xFF)) / 255
-        }
+        public init() {}
 
-        volume.tsdf.withUnsafeBufferPointer { tsdf in
-        volume.weight.withUnsafeBufferPointer { weight in
-            for (bi, bc) in volume.blockCoords.enumerated() {
-                for l in 0..<TSDFFusion.Volume.voxelsPerBlock {
-                    let s0 = bi * TSDFFusion.Volume.voxelsPerBlock + l
-                    if weight[s0] < minWeight { continue }
-                    let x = bc.x * 8 + Int32(l & 7)
-                    let y = bc.y * 8 + Int32((l >> 3) & 7)
-                    let z = bc.z * 8 + Int32(l >> 6)
-                    var mask = 0
-                    var valid = true
-                    for c in 0..<8 {
-                        let s: Int
-                        if c == 0 {
-                            s = s0
-                        } else {
-                            guard let sc = volume.slot(
-                                x + Int32(c & 1), y + Int32((c >> 1) & 1), z + Int32((c >> 2) & 1)),
-                                  weight[sc] >= minWeight else { valid = false; break }
-                            s = sc
+        /// Adds the surface of the cubes whose base voxel lies below `ownedVoxelZ` (in the slab's
+        /// voxels; the rest is the halo for the next slab). `voxelZOffset` places the slab's voxels
+        /// in the whole grid, whose corner is the volume's `origin`.
+        public mutating func add(volume: TSDFFusion.Volume, minWeight: Float, voxelZOffset: Int32, ownedVoxelZ: Int32) {
+            previousVertexOfEdge = vertexOfEdge
+            vertexOfEdge = [:]
+            let table = triangleTable
+            let corners = edgeCorners
+            let vs = volume.voxelSize
+            // Size of the full voxel grid, for edge keys
+            let gx = Int64(volume.blockDims.x) * 8, gy = Int64(volume.blockDims.y) * 8
+            var slots = [Int](repeating: 0, count: 8)
+            var values = [Float](repeating: 0, count: 8)
+
+            func unpack(_ c: UInt32) -> SIMD3<Float> {
+                SIMD3(Float(c & 0xFF), Float((c >> 8) & 0xFF), Float((c >> 16) & 0xFF)) / 255
+            }
+
+            volume.tsdf.withUnsafeBufferPointer { tsdf in
+            volume.weight.withUnsafeBufferPointer { weight in
+                for (bi, bc) in volume.blockCoords.enumerated() where bc.z * 8 < ownedVoxelZ {
+                    for l in 0..<TSDFFusion.Volume.voxelsPerBlock {
+                        let s0 = bi * TSDFFusion.Volume.voxelsPerBlock + l
+                        if weight[s0] < minWeight { continue }
+                        let x = bc.x * 8 + Int32(l & 7)
+                        let y = bc.y * 8 + Int32((l >> 3) & 7)
+                        let z = bc.z * 8 + Int32(l >> 6)
+                        if z >= ownedVoxelZ { continue }
+                        var mask = 0
+                        var valid = true
+                        for c in 0..<8 {
+                            let s: Int
+                            if c == 0 {
+                                s = s0
+                            } else {
+                                guard let sc = volume.slot(
+                                    x + Int32(c & 1), y + Int32((c >> 1) & 1), z + Int32((c >> 2) & 1)),
+                                      weight[sc] >= minWeight else { valid = false; break }
+                                s = sc
+                            }
+                            slots[c] = s
+                            values[c] = tsdf[s]
+                            if values[c] < 0 { mask |= 1 << c }
                         }
-                        slots[c] = s
-                        values[c] = tsdf[s]
-                        if values[c] < 0 { mask |= 1 << c }
-                    }
-                    if !valid || mask == 0 || mask == 255 { continue }
-                    for e in table[mask] {
-                        let (a, b) = corners[Int(e)]
-                        let axis = Int64(e / 4)
-                        let ax = Int64(x) + Int64(a & 1)
-                        let ay = Int64(y) + Int64((a >> 1) & 1)
-                        let az = Int64(z) + Int64((a >> 2) & 1)
-                        let key = ((az * gy + ay) * gx + ax) * 3 + axis
-                        if let v = vertexOfEdge[key] {
+                        if !valid || mask == 0 || mask == 255 { continue }
+                        for e in table[mask] {
+                            let (a, b) = corners[Int(e)]
+                            let axis = Int64(e / 4)
+                            let ax = Int64(x) + Int64(a & 1)
+                            let ay = Int64(y) + Int64((a >> 1) & 1)
+                            let az = Int64(voxelZOffset) + Int64(z) + Int64((a >> 2) & 1)
+                            let key = ((az * gy + ay) * gx + ax) * 3 + axis
+                            if let v = vertexOfEdge[key] ?? previousVertexOfEdge[key] {
+                                indices.append(v)
+                                continue
+                            }
+                            // a and b differ in sign, so the denominator is never 0
+                            let t = values[a] / (values[a] - values[b])
+                            let pa = SIMD3<Float>(Float(ax) + 0.5, Float(ay) + 0.5, Float(az) + 0.5)
+                            var pb = pa
+                            pb[Int(axis)] += 1
+                            let p = volume.origin + (pa + t * (pb - pa)) * vs
+                            let ca = unpack(volume.color[slots[a]]), cb = unpack(volume.color[slots[b]])
+                            let v = UInt32(positions.count)
+                            positions.append(p)
+                            colors.append(ca + t * (cb - ca))
+                            vertexOfEdge[key] = v
                             indices.append(v)
-                            continue
                         }
-                        // a and b differ in sign, so the denominator is never 0
-                        let t = values[a] / (values[a] - values[b])
-                        let pa = SIMD3<Float>(Float(ax) + 0.5, Float(ay) + 0.5, Float(az) + 0.5)
-                        var pb = pa
-                        pb[Int(axis)] += 1
-                        let p = volume.origin + (pa + t * (pb - pa)) * vs
-                        let ca = unpack(volume.color[slots[a]]), cb = unpack(volume.color[slots[b]])
-                        let v = UInt32(positions.count)
-                        positions.append(p)
-                        colors.append(ca + t * (cb - ca))
-                        if recordEdges {
-                            let wa = volume.origin + pa * vs, wb = volume.origin + pb * vs
-                            edges.append(values[a] < 0
-                                ? VertexEdge(inside: wa, outside: wb) : VertexEdge(inside: wb, outside: wa))
-                        }
-                        vertexOfEdge[key] = v
-                        indices.append(v)
                     }
                 }
             }
+            }
         }
+
+        /// The triangles added, with area-weighted vertex normals. Moves the arrays out instead of
+        /// copying them, leaving the builder without them (a fine mesh's run to hundreds of MB).
+        public mutating func finish() -> TriangleMesh {
+            vertexOfEdge = [:]
+            previousVertexOfEdge = [:]
+            var p: [SIMD3<Float>] = [], c: [SIMD3<Float>] = [], i: [UInt32] = []
+            swap(&p, &positions)
+            swap(&c, &colors)
+            swap(&i, &indices)
+            let normals = TriangleMesh.vertexNormals(positions: p, indices: i)
+            return TriangleMesh(positions: p, normals: normals, colors: c, indices: i)
         }
-        let normals = TriangleMesh.vertexNormals(positions: positions, indices: indices)
-        let mesh = TriangleMesh(positions: positions, normals: normals, colors: colors, indices: indices)
-        return (mesh, edges)
     }
 }
