@@ -22,11 +22,13 @@ public final class PreparationRenderer {
         var background: SIMD4<Float>
         var viewport: SIMD2<Float>
         var time: Float
-        var moveSeconds: Float
         var opacity: Float
+        /// The parts of a step (PreparationCorrection): swap, hold, glide.
+        var step: SIMD4<Float>
+        /// What the capture is about: center and radius.
+        var subject: SIMD4<Float>
         var size: Float
         var distance: Float
-        var pad: Float = 0
     }
 
     /// Three copies in turn, so that one still being drawn is not written to.
@@ -89,8 +91,9 @@ public final class PreparationRenderer {
     /// pixels per point. `viewProjection`: another view than the scene's orbit.
     public func draw(in encoder: MTLRenderCommandEncoder, viewport: SIMD2<Float>, scale: Float, viewProjection: simd_float4x4? = nil) {
         var u = Uniforms(viewProjection: viewProjection ?? scene.viewProjection(aspect: viewport.x / viewport.y),
-                         background: SIMD4<Float>(PreparationScene.background, 1), viewport: viewport, time: scene.time,
-                         moveSeconds: PreparationScene.moveSeconds, opacity: 1, size: scale, distance: scene.orbitDistance)
+                         background: SIMD4<Float>(PreparationScene.background, 1), viewport: viewport, time: scene.time, opacity: 1,
+                         step: SIMD4<Float>(PreparationCorrection.swap, PreparationCorrection.hold, PreparationCorrection.glide, 0),
+                         subject: scene.subject, size: scale, distance: scene.orbitDistance)
         encoder.setRenderPipelineState(pointPipeline)
         for (i, layer) in scene.layers.enumerated() {
             // ARKit's points lie where the colored ones come and must not hide them.
@@ -163,12 +166,12 @@ public final class PreparationRenderer {
         packed_float3 from; float birth;
         packed_float3 to; float move;
         uint color; float death; float flash; float heatFrom;
-        float heatTo; float pad0; float pad1; float pad2;
+        float heatTo; packed_float3 old;
     };
     struct Segment { packed_float3 a; float width; packed_float3 b; float pad; uint colorA; uint colorB; uint pad1; uint pad2; };
     struct Uniforms {
         float4x4 viewProjection; float4 background; float2 viewport;
-        float time; float moveSeconds; float opacity; float size; float distance; float pad;
+        float time; float opacity; float4 step; float4 subject; float size; float distance;
     };
     struct PointOut { float4 position [[position]]; float size [[point_size]]; float4 color; };
     struct LineOut { float4 position [[position]]; float4 color; float across; float halfWidth; };
@@ -176,17 +179,23 @@ public final class PreparationRenderer {
     vertex PointOut preparation_point_vertex(uint i [[vertex_id]], const device Point* points [[buffer(0)]],
                                              constant Uniforms& u [[buffer(1)]]) {
         Point p = points[i];
-        float s = smoothstep(0.0, 1.0, (u.time - p.move) / u.moveSeconds);
+        // As PreparationCorrection.left and .shown
+        float since = u.time - p.move, s = smoothstep(0.0, 1.0, (since - u.step.x - u.step.y) / u.step.z);
+        float3 from = p.from, to = p.to, old = p.old;
+        float3 at = since < 0.5 * u.step.x ? old : mix(from, to, s);
         PointOut o;
-        o.position = u.viewProjection * float4(mix(float3(p.from), float3(p.to), s), 1);
+        o.position = u.viewProjection * float4(at, 1);
         float age = u.time - p.birth, flash = saturate(1 - (u.time - p.flash) / 0.9) * step(p.flash, u.time);
         float life = saturate(age / 0.35) * (1 - saturate((u.time - p.death) / 0.8));
+        float jump = saturate(distance(from, old) / (0.01 * u.distance));
+        life *= 1 - 0.8 * jump * (1 - saturate(abs(2 * since / u.step.x - 1)));
+        life *= 1 - 0.7 * smoothstep(1.0, 2.0, distance(at, u.subject.xyz) / u.subject.w);
         float heat = mix(p.heatFrom, p.heatTo, s);
         // Lifted a little: the photos' dark tones would vanish on the dark ground
         float3 color = mix(unpack_unorm4x8_to_float(p.color).rgb, float3(1), 0.12);
-        color = mix(color, float3(1, 0.62, 0.2), saturate(heat * 1.1));
-        color = mix(color, float3(1), 0.5 * flash);
-        color = mix(color, float3(1, 0.62, 0.2), 0.7 * step(p.death, u.time));
+        color = mix(color, float3(1, 0.62, 0.2), 0.75 * heat);
+        color = mix(color, float3(1), 0.25 * flash);
+        color = mix(color, float3(1, 0.62, 0.2), 0.4 * step(p.death, u.time));
         float depth = max(o.position.w, 1e-4);
         color = mix(color, u.background.rgb, 0.55 * saturate((depth / u.distance - 1.0) * 0.8));
         o.color = float4(color, 1) * (life * u.opacity);

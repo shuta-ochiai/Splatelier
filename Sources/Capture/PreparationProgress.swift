@@ -70,7 +70,7 @@ public enum PreparationEvent: Sendable {
 /// The observer is called on the threads of the stages and must return at once.
 public struct PreparationReporter: Sendable {
     /// Most points of a kind it reports.
-    static let sparseBudget = 12_000, adjustedBudget = 16_000, depthBudget = 36_000, seedBudget = 40_000
+    static let sparseBudget = 18_000, adjustedBudget = 24_000, depthBudget = 36_000, seedBudget = 40_000
 
     let send: @Sendable (PreparationEvent) -> Void
     private let indexOfTimestamp: [TimeInterval: Int]

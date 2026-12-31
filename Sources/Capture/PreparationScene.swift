@@ -3,14 +3,15 @@
 //
 // The picture of the preparation: takes its events (PreparationEvent, from any thread) and keeps what is to be drawn at
 // a given time, for PreparationRenderer. Everything shown is the capture's own data: cameras, points and the pairs of
-// frames as the stages reported them. Moves are drawn at their true size; how far off a point or how large a step was
-// shows as color (amber: far off, large), because most steps are millimeters.
+// frames as the stages reported them. The steps of the pose correction are magnified (PreparationCorrection); `correction`
+// tells by how much, for the display to say so. Amber: before a step, or far off; mint: matched, corrected.
 
 import Foundation
 import simd
 
 public final class PreparationScene: @unchecked Sendable {
-    /// A point as the shader reads it (64 bytes, `Point` there). It moves `from` → `to` within `moveSeconds` of `move`.
+    /// A point as the shader reads it (64 bytes, `Point` there). A step that begins at `move` shows it at `old`, then
+    /// gliding from `from` (magnified) to `to`.
     struct PointVertex {
         var fx: Float, fy: Float, fz: Float
         var birth: Float
@@ -22,15 +23,21 @@ public final class PreparationScene: @unchecked Sendable {
         /// 0 (fits) … 1 (far off) before and after the move.
         var heatFrom: Float = 0
         var heatTo: Float = 0
-        var pad0: Float = 0, pad1: Float = 0, pad2: Float = 0
+        var ox: Float, oy: Float, oz: Float
 
         init(_ p: SIMD3<Float>, color: UInt32, birth: Float) {
             (fx, fy, fz) = (p.x, p.y, p.z)
             (tx, ty, tz) = (p.x, p.y, p.z)
+            (ox, oy, oz) = (p.x, p.y, p.z)
             (self.birth, move, self.color) = (birth, -100, color)
         }
-        mutating func go(to p: SIMD3<Float>, heat: Float, at time: Float) {
-            (fx, fy, fz) = (tx, ty, tz)
+        var to: SIMD3<Float> { SIMD3<Float>(tx, ty, tz) }
+        /// `reach`: a point that would start further off than this is not shown moving, only at its new place.
+        mutating func go(to p: SIMD3<Float>, factor: Float, reach: Float, heat: Float, at time: Float) {
+            let way = to - p
+            let start = simd_length(way) * factor < reach ? p + way * factor : p
+            (ox, oy, oz) = (tx, ty, tz)
+            (fx, fy, fz) = (start.x, start.y, start.z)
             (tx, ty, tz) = (p.x, p.y, p.z)
             (heatFrom, heatTo, move) = (heatTo, heat, time)
         }
@@ -57,7 +64,6 @@ public final class PreparationScene: @unchecked Sendable {
     }
     enum LayerKind: Int, CaseIterable { case captured, features, adjusted, depth, seed }
 
-    static let moveSeconds: Float = 0.9
     /// Points further from the center than this many radii of the orbit are left out.
     private static let reach: Float = 2.5
     public static let background = SIMD3<Float>(22, 27, 70) / 255
@@ -66,11 +72,10 @@ public final class PreparationScene: @unchecked Sendable {
     private static let white = SIMD3<Float>(0.96, 0.95, 1), amber = SIMD3<Float>(1, 0.68, 0.25), mint = SIMD3<Float>(0.45, 0.95, 0.85)
 
     private struct CameraState {
-        var from: [Float], to: [Float]
-        var move: Float = -100
+        var motion: PreparationCorrection.Camera
         var halfSize: SIMD2<Float>
-        /// Size of the last step against the largest of its round.
-        var step: Float = 0
+        /// Its last move against the large ones of the step, 0 … 1.
+        var share: Float = 0
         var lit: Float = -100
         /// Its place in the order the cameras were lit.
         var turn = -1000
@@ -78,19 +83,31 @@ public final class PreparationScene: @unchecked Sendable {
         var gone: Float = .greatestFiniteMagnitude
         var read = false, matched = false
     }
-    private struct Link { var a: Int, b: Int, at: Float, kind: PreparationEvent.Comparison, matched: Bool, shared: [SIMD3<Float>] }
-    private struct Trail { var a: SIMD3<Float>, b: SIMD3<Float>, at: Float, strength: Float }
+    /// A step of the correction that waits until the one before has been seen; later ones join it.
+    private struct Step { var cameras: [Int: [Float]] = [:], points: [PreparationPoint] = [], errors: [Float] = [] }
+    /// How the current step of the correction is shown.
+    public struct Correction: Sendable, Equatable {
+        /// How many times larger than they are the moves are shown.
+        public var factor: Int
+        /// The cameras' real moves (m): nine tenths are shorter than `typical`.
+        public var typical: Float, largest: Float
+    }
+    private struct Link { var a: Int, b: Int, at: Float, kind: PreparationEvent.Comparison, shared: [SIMD3<Float>] }
     private struct Depths { var start: Int, count: Int }
-    enum Stage: Int { case waiting, reading, comparing, adjusting, depth, seed }
+    public enum Stage: Int, Sendable { case waiting, reading, comparing, adjusting, depth, seed }
 
     private let lock = NSLock()
     private var inbox: [PreparationEvent] = []
 
     private(set) var layers: [Layer] = LayerKind.allCases.map { (_: LayerKind) -> Layer in Layer() }
-    private(set) var stage = Stage.waiting
+    public private(set) var stage = Stage.waiting
+    /// The magnified step being shown; nil while everything is at its true place. The display must tell the factor.
+    public private(set) var correction: Correction?
     private var cameras: [CameraState] = []
     private var links: [Link] = [], waitingLinks: [(a: Int, b: Int, kind: PreparationEvent.Comparison, matched: Bool)] = []
-    private var trails: [Trail] = []
+    private var step: Step?, stepStart: Float = -100, nextStep: Float = 0
+    /// The cameras with the largest moves of the step near its focus: they are drawn larger, with their old places.
+    private var heroes: [Int] = []
     private var tracks: [Int: [UInt64: SIMD3<Float>]] = [:]
     private var featureRange: [Int: Range<Int>] = [:]
     private var knownTracks: Set<UInt64> = []
@@ -103,10 +120,11 @@ public final class PreparationScene: @unchecked Sendable {
     private var linkCredit: Float = 0
     private var turns = 0
     // The orbit
-    private var center = SIMD3<Float>(0, 0, 0), centerGoal = SIMD3<Float>(0, 0, 0)
-    private var radius: Float = 1, radiusGoal: Float = 1
+    private var center = SIMD3<Float>(0, 0, 0), centerGoal = SIMD3<Float>(0, 0, 0), centerSpeed = SIMD3<Float>(0, 0, 0)
+    private var radius: Float = 1, radiusGoal: Float = 1, radiusSpeed: Float = 0
     private var azimuth: Float = 0, sweep: Float = .pi, phase: Float = 0
-    private var zoom: Float = 1
+    private var zoom: Float = 1, zoomSpeed: Float = 0
+    private var focus: SIMD3<Float>?
     private var frustumDepth: Float = 0.05, frustumStep = 1
 
     public init() {}
@@ -132,6 +150,7 @@ public final class PreparationScene: @unchecked Sendable {
             return e
         }
         for e in events { apply(e) }
+        takeStep()
         releaseLinks(dt)
         settle(dt)
     }
@@ -154,13 +173,16 @@ public final class PreparationScene: @unchecked Sendable {
             waitingLinks.append((a, b, kind, matched))
         case .adjusted(let moved, let points, let errors): adjust(moved, points, errors)
         case .posesFinished(let moved):
-            move(moved)
+            correct(Step(cameras: moved))
             for i in cameras.indices where moved[i] == nil && cameras[i].kept { (cameras[i].kept, cameras[i].gone) = (false, now) }
             waitingLinks = []
         case .depth(let frame, let points):
             if stage != .depth {
                 stage = .depth
-                set(.captured, 0); set(.features, 0); set(.adjusted, 0.35); set(.depth, 1)
+                // No more steps to be seen: the depth maps belong to the final poses.
+                for (i, v) in step?.cameras ?? [:] where cameras.indices.contains(i) { cameras[i].motion.pose = PreparationReporter.pose(v) }
+                step = nil
+                set(.captured, 0); set(.features, 0); set(.adjusted, 0.5); set(.depth, 1)
                 change(.depth) { $0.vertices = [] }
                 depthRange = [:]
             }
@@ -186,8 +208,10 @@ public final class PreparationScene: @unchecked Sendable {
     private func start(_ list: [PreparationCamera], _ points: [SIMD3<Float>]) {
         let again = !cameras.isEmpty   // shown before the start: keep the orbit where it is
         stage = .waiting
-        cameras = list.map { (c: PreparationCamera) -> CameraState in CameraState(from: c.viewmat, to: c.viewmat, halfSize: c.halfSize) }
-        (links, waitingLinks, trails, rays, tracks) = ([], [], [], nil, [:])
+        cameras = list.map { (c: PreparationCamera) -> CameraState in
+            CameraState(motion: PreparationCorrection.Camera(PreparationReporter.pose(c.viewmat)), halfSize: c.halfSize) }
+        (links, waitingLinks, rays, tracks) = ([], [], nil, [:])
+        (step, correction, heroes, focus) = (nil, nil, [], nil)
         (featureRange, knownTracks, depthRange, adjustedReady) = ([:], [], [:], false)
         for k in LayerKind.allCases { change(k) { $0.vertices = [] } }
         frame(list)
@@ -199,11 +223,11 @@ public final class PreparationScene: @unchecked Sendable {
         }
         set(.captured, 0.8); set(.features, 0.9); set(.adjusted, 1); set(.depth, 1); set(.seed, 1)
         layers[LayerKind.captured.rawValue].opacity = again ? 0.8 : 0
-        layers[LayerKind.captured.rawValue].size = 1.7
-        layers[LayerKind.features.rawValue].size = 3
-        layers[LayerKind.adjusted.rawValue].size = 2.4
-        layers[LayerKind.depth.rawValue].size = 2.4
-        layers[LayerKind.seed.rawValue].size = 2.8
+        layers[LayerKind.captured.rawValue].size = 2
+        layers[LayerKind.features.rawValue].size = 3.8
+        layers[LayerKind.adjusted.rawValue].size = 3.4
+        layers[LayerKind.depth.rawValue].size = 3
+        layers[LayerKind.seed.rawValue].size = 3.2
         if !again { (center, radius) = (centerGoal, radiusGoal) }
     }
 
@@ -227,7 +251,7 @@ public final class PreparationScene: @unchecked Sendable {
         let distances = all.map { (p: SIMD3<Float>) -> Float in simd_distance(p, c) }.sorted()
         radiusGoal = max(0.15, distances[distances.count * 9 / 10] * 1.02)
         frustumDepth = radiusGoal * 0.07
-        frustumStep = max(1, list.count / 90)
+        frustumStep = max(1, list.count / 30)
         // From behind the cameras; all the way round if they looked from all sides, else swinging before the subject.
         look /= Float(list.count)
         let side = SIMD2<Float>(look.x, look.z)
@@ -264,7 +288,8 @@ public final class PreparationScene: @unchecked Sendable {
     private func light(_ frame: Int, rays points: [SIMD3<Float>]) {
         guard cameras.indices.contains(frame) else { return }
         light(frame)
-        rays = (frame, PreparationReporter.subset(points, 14), now)
+        let c = centerGoal, near = radiusGoal * 1.3   // not into the background
+        rays = (frame, PreparationReporter.subset(points.filter { (p: SIMD3<Float>) -> Bool in simd_distance(p, c) < near }, 8), now)
     }
 
     /// Shows the compared pairs one after another: the quick comparison hands over a burst of hundreds. The pairs of a
@@ -278,62 +303,118 @@ public final class PreparationScene: @unchecked Sendable {
         let t = now, every = max(1, n / 2)
         for (k, p) in waitingLinks.prefix(n).enumerated() where cameras.indices.contains(p.a) && cameras.indices.contains(p.b) {
             if p.matched { (cameras[p.a].matched, cameras[p.b].matched) = (true, true) }
-            guard p.kind == .wideLoop || k % every == 0 else { continue }
+            guard p.matched, p.kind == .wideLoop || k % every == 0 else { continue }
             var shared: [SIMD3<Float>] = []
-            if p.matched, let a = tracks[p.a], let b = tracks[p.b] {
+            if p.kind != .neighbours, let a = tracks[p.a], let b = tracks[p.b] {
                 shared = a.filter { (e: (key: UInt64, value: SIMD3<Float>)) -> Bool in b[e.key] != nil }.sorted { $0.key < $1.key }.map(\.value)
                 shared = PreparationReporter.subset(shared, p.kind == .wideLoop ? 12 : 5)
             }
-            links.append(Link(a: p.a, b: p.b, at: t, kind: p.kind, matched: p.matched, shared: shared))
+            links.append(Link(a: p.a, b: p.b, at: t, kind: p.kind, shared: shared))
             light(p.a)
             light(p.b)
-            if p.matched {
-                let ranges = [featureRange[p.a], featureRange[p.b]].compactMap { $0 }
-                change(.features) { l in for r in ranges { for i in r { l.vertices[i].flash = t } } }
-            }
+            let ranges = [featureRange[p.a], featureRange[p.b]].compactMap { $0 }
+            change(.features) { l in for r in ranges { for i in r { l.vertices[i].flash = t } } }
         }
         waitingLinks.removeFirst(n)
-        links.removeAll { (l: Link) -> Bool in t - l.at > (l.kind == .wideLoop && l.matched ? 1e6 : Self.linkSeconds(l.kind)) }
+        links.removeAll { (l: Link) -> Bool in t - l.at > (l.kind == .wideLoop ? Self.loopStays : Self.linkSeconds(l.kind)) }
     }
 
     private func adjust(_ moved: [Int: [Float]], _ points: [PreparationPoint], _ errors: [Float]) {
+        if stage != .adjusting { nextStep = now + 0.9 }   // the matching's last pictures first
         stage = .adjusting
         waitingLinks = []
-        move(moved)
-        guard !points.isEmpty else { return }
-        let t = now, fresh = !adjustedReady || layer(.adjusted).vertices.count != points.count
-        let c = centerGoal, reach = radiusGoal * Self.reach
+        guard !points.isEmpty, !adjustedReady || layer(.adjusted).vertices.count != points.count else {
+            return correct(Step(cameras: moved, points: points, errors: errors))
+        }
+        // The points as they are before they are adjusted
+        let t = now, c = centerGoal, reach = radiusGoal * Self.reach
         change(.adjusted) { l in
-            if fresh { l.vertices = points.map { (p: PreparationPoint) -> PointVertex in PointVertex(p.position, color: p.color, birth: t) } }
-            for (i, p) in points.enumerated() {
-                let heat = min(1, max(0, errors[i]) / 3)
-                if fresh { l.vertices[i].heatTo = heat }
-                l.vertices[i].go(to: p.position, heat: heat, at: t)
-                if errors[i] < 0 || simd_distance(p.position, c) > reach { l.vertices[i].death = min(l.vertices[i].death, t) }
-                else { l.vertices[i].death = .greatestFiniteMagnitude }
+            l.vertices = zip(points, errors).map { (p: PreparationPoint, e: Float) -> PointVertex in
+                var v = PointVertex(p.position, color: p.color, birth: t)
+                (v.heatFrom, v.heatTo) = (Self.heat(e), Self.heat(e))
+                if e < 0 || simd_distance(p.position, c) > reach { v.death = t - 10 }
+                return v
             }
         }
         adjustedReady = true
         set(.features, 0); set(.captured, 0.12)
+        correct(Step(cameras: moved))
+    }
+    private static func heat(_ error: Float) -> Float { min(1, max(0, error) / 3) }
+
+    private func correct(_ next: Step) {
+        var s = step ?? Step()
+        s.cameras.merge(next.cameras) { $1 }
+        if !next.points.isEmpty { (s.points, s.errors) = (next.points, next.errors) }
+        step = s
     }
 
-    private func move(_ moved: [Int: [Float]]) {
-        var steps: [Int: Float] = [:]
-        for (i, v) in moved where cameras.indices.contains(i) {
-            let a = PreparationReporter.pose(cameras[i].to), b = PreparationReporter.pose(v)
-            // How far a thing at the scene's distance seems to move: the step and the turn.
-            let turn = simd_distance(a.rotation.columns.2, b.rotation.columns.2) * radius
-            steps[i] = simd_distance(a.center, b.center) + turn
-            if simd_distance(a.center, b.center) > 1e-5 { trails.append(Trail(a: a.center, b: b.center, at: now, strength: 1)) }
-            cameras[i].from = pose(i)
-            cameras[i].to = v
-            cameras[i].move = now
+    /// Shows the waiting step when the one before has been seen. The steps' moves are between the states shown, so they
+    /// are real however many of the solver's rounds they join.
+    private func takeStep() {
+        if correction != nil, now > stepStart + PreparationCorrection.seconds + PreparationCorrection.trace { correction = nil }
+        if focus != nil, step == nil, now > stepStart + PreparationCorrection.seconds + 1.5 || stage.rawValue > Stage.adjusting.rawValue { focus = nil }
+        guard let s = step, now >= nextStep else { return }
+        step = nil
+        let t = now, eye = viewDirection
+        var moves: [Int: Float] = [:], turns: [Float] = []
+        for (i, v) in s.cameras where cameras.indices.contains(i) {
+            cameras[i].motion.go(to: PreparationReporter.pose(v))
+            cameras[i].motion.start = t
+            guard cameras[i].kept else { continue }
+            moves[i] = simd_length(cameras[i].motion.back)
+            turns.append(simd_length(cameras[i].motion.turn))
         }
-        // Against the largest step, but steps under a thousandth of the scene stay faint.
-        let largest = max(steps.values.max() ?? 0, radius * 0.004)
-        for (i, s) in steps { cameras[i].step = s / largest }
-        let t = now
-        trails.removeAll { (e: Trail) -> Bool in t - e.at > 4 }
+        let sorted = moves.values.sorted(), typical = sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, sorted.count * 9 / 10)]
+        var factor = PreparationCorrection.factor(moves: sorted, turns: turns, size: frustumDepth * 1.5)
+        // Too small to be seen even so: not worth a show
+        if typical * Float(factor) < frustumDepth * 0.3 { factor = 1 }
+        for i in s.cameras.keys where cameras.indices.contains(i) {
+            cameras[i].motion.factor = Float(factor)
+            cameras[i].share = min(1, (moves[i] ?? 0) / max(typical, 1e-9))
+        }
+        if !s.points.isEmpty { movePoints(s, factor: Float(factor)) }
+        heroes = []
+        nextStep = t + (factor > 1 ? PreparationCorrection.seconds + PreparationCorrection.trace * 0.8 : 0.5)
+        guard factor > 1 else { correction = nil; return }
+        stepStart = t
+        correction = Correction(factor: factor, typical: typical, largest: sorted.last ?? 0)
+        aim(moves, from: eye, factor: Float(factor))
+    }
+
+    private func movePoints(_ s: Step, factor: Float) {
+        let t = now, c = centerGoal, reach = radiusGoal * Self.reach, longest = radiusGoal * 0.3
+        change(.adjusted) { l in
+            for (i, p) in s.points.enumerated() where i < l.vertices.count {
+                let gone = s.errors[i] < 0 || simd_distance(p.position, c) > reach, was = l.vertices[i].death < t
+                l.vertices[i].go(to: p.position, factor: factor, reach: longest, heat: gone ? l.vertices[i].heatTo : Self.heat(s.errors[i]), at: t)
+                if gone { l.vertices[i].death = min(l.vertices[i].death, t) }
+                else if was { (l.vertices[i].death, l.vertices[i].birth) = (.greatestFiniteMagnitude, t + PreparationCorrection.swap / 2) }
+            }
+        }
+    }
+
+    /// Turns the view to where the cameras moved most, on the side the view is on, and picks the cameras to look at.
+    private func aim(_ moves: [Int: Float], from eye: SIMD3<Float>, factor: Float) {
+        let near = radiusGoal * 0.4, places = moves.sorted { $0.key < $1.key }.map { (i: Int, m: Float) -> (Int, Float, SIMD3<Float>) in (i, m, cameras[i].motion.pose.center) }
+        func score(at p: SIMD3<Float>) -> Float {
+            let sum = places.reduce(Float(0)) { $0 + $1.1 * exp(-simd_distance_squared($1.2, p) / (near * near)) }
+            return sum * (1 + 0.7 * simd_dot(eye, simd_normalize(p - centerGoal + SIMD3<Float>(0, 1e-4, 0))))
+        }
+        var best = focus, high = focus.map { score(at: $0) * 1.5 } ?? -1   // stays unless another place is much better
+        for p in PreparationReporter.subset(places, 80) {
+            let s = score(at: p.2)
+            if s > high { (best, high) = (p.2, s) }
+        }
+        guard let at = best else { return }
+        focus = at
+        let ranked = places.map { (i: Int, m: Float, p: SIMD3<Float>) -> (Int, Float, SIMD3<Float>) in
+            (i, m * exp(-simd_distance_squared(p, at) / (near * near)), p) }.sorted { ($0.1, $1.0) > ($1.1, $0.0) }
+        // Apart from each other as the eye sees them
+        func seen(_ p: SIMD3<Float>) -> SIMD3<Float> { p - eye * simd_dot(p, eye) }
+        for (i, _, p) in ranked where heroes.count < 4 && (moves[i] ?? 0) * factor > frustumDepth * 0.3 {
+            if heroes.allSatisfy({ simd_distance(seen(cameras[$0].motion.pose.center), seen(p)) > frustumDepth * 2.6 }) { heroes.append(i) }
+        }
     }
 
     private func plant(_ points: [PreparationPoint]) {
@@ -363,26 +444,38 @@ public final class PreparationScene: @unchecked Sendable {
 
     private func settle(_ dt: Float) {
         for i in layers.indices { layers[i].opacity += (layers[i].opacityGoal - layers[i].opacity) * min(1, dt * 1.8) }
-        let slow = min(1, dt * 0.8)
-        center += (centerGoal - center) * slow
-        radius += (radiusGoal - radius) * slow
-        zoom += ((stage == .adjusting ? 0.78 : stage == .seed ? 0.74 : 1) - zoom) * slow
+        // Critically damped, so that the view starts and stops softly
+        let quick: Float = stage == .adjusting ? 1.9 : 1.3
+        func follow<V: SIMD>(_ x: inout V, _ speed: inout V, _ goal: V) where V.Scalar == Float {
+            speed += (quick * quick * (goal - x) - 2 * quick * speed) * dt
+            x += speed * dt
+        }
+        let zoomGoal: Float = focus != nil ? 0.5 : stage == .seed ? 0.7 : stage == .waiting || stage == .reading ? 1 : 0.74
+        follow(&center, &centerSpeed, focus.map { simd_mix(centerGoal, $0, SIMD3<Float>(repeating: 0.55)) } ?? centerGoal)
+        var size = SIMD2<Float>(radius, zoom), speed = SIMD2<Float>(radiusSpeed, zoomSpeed)
+        follow(&size, &speed, SIMD2<Float>(radiusGoal, zoomGoal))
+        (radius, zoom, radiusSpeed, zoomSpeed) = (size.x, size.y, speed.x, speed.y)
         pathGlow += ((stage == .waiting ? 1 : 0.35) - pathGlow) * min(1, dt * 3)
-        cameraOpacity += ((stage == .seed ? 0 : stage == .depth ? 0.55 : 1) - cameraOpacity) * min(1, dt * 1.5)
-        phase += dt
+        cameraOpacity += ((stage == .seed ? 0 : stage == .depth ? 0.6 : 1) - cameraOpacity) * min(1, dt * 1.5)
+        phase += dt * (focus != nil ? 0.5 : 1)
     }
 
     var time: Float { now }
+    /// The center and the radius of what the cameras are around.
+    var subject: SIMD4<Float> { SIMD4<Float>(centerGoal, radiusGoal) }
+
+    /// From the center of the orbit to the eye.
+    private var viewDirection: SIMD3<Float> {
+        let speed: Float = 0.12, elevation: Float = 0.42
+        let angle = sweep.isFinite ? azimuth + sweep * sin(phase * speed / sweep) : azimuth + phase * speed
+        return SIMD3<Float>(sin(angle) * cos(elevation), sin(elevation), cos(angle) * cos(elevation))
+    }
 
     /// World→clip for a picture `aspect` wide against its height. The world is ARKit's: +y up, right-handed.
     func viewProjection(aspect: Float) -> simd_float4x4 {
-        let speed: Float = 0.12
-        let angle = sweep.isFinite ? azimuth + sweep * sin(phase * speed / sweep) : azimuth + phase * speed
-        let elevation: Float = 0.42
         let fov: Float = 0.7
         let distance = radius * zoom / (tan(fov / 2) * min(1, aspect)) * 0.98
-        let back = SIMD3<Float>(sin(angle) * cos(elevation), sin(elevation), cos(angle) * cos(elevation))
-        let view = Self.lookAt(eye: center + back * distance, target: center)
+        let view = Self.lookAt(eye: center + viewDirection * distance, target: center)
         return Self.perspective(fov: fov, aspect: aspect, near: distance * 0.05, far: distance * 12) * view
     }
     /// The view of one of the capture's cameras, to compare the picture with its photo.
@@ -407,19 +500,16 @@ public final class PreparationScene: @unchecked Sendable {
                              SIMD4<Float>(0, 0, far / (near - far), -1), SIMD4<Float>(0, 0, near * far / (near - far), 0))
     }
 
+    /// How long a wide loop's line can be seen (s).
+    private static let loopStays: Float = 4
     private static func linkSeconds(_ kind: PreparationEvent.Comparison) -> Float { kind == .wideLoop ? 1.4 : 0.35 }
-    private static func ease(_ x: Float) -> Float { let t = max(0, min(1, x)); return t * t * (3 - 2 * t) }
     private static func packed(_ c: SIMD3<Float>, _ alpha: Float = 1) -> UInt32 {
         func byte(_ v: Float) -> UInt32 { UInt32(max(0, min(1, v)) * 255) }
         return byte(c.x) | byte(c.y) << 8 | byte(c.z) << 16 | byte(alpha) << 24
     }
 
-    /// A camera's pose now, between its last two.
-    private func pose(_ i: Int) -> [Float] {
-        let c = cameras[i], s = Self.ease((now - c.move) / Self.moveSeconds)
-        if s >= 1 { return c.to }
-        return zip(c.from, c.to).map { (a: Float, b: Float) -> Float in a + (b - a) * s }
-    }
+    /// The cameras as they are shown now.
+    var poses: [PreparationCorrection.Pose] { cameras.map { (c: CameraState) -> PreparationCorrection.Pose in c.motion.at(now) } }
 
     /// The lines now. The first `behind` are hidden by points before them, the others always show.
     func segments() -> (lines: [Segment], behind: Int) {
@@ -428,7 +518,8 @@ public final class PreparationScene: @unchecked Sendable {
             let s = Segment(ax: a.x, ay: a.y, az: a.z, width: width, bx: b.x, by: b.y, bz: b.z, colorA: ca, colorB: cb)
             if inFront { front.append(s) } else { lines.append(s) }
         }
-        let poses = cameras.indices.map { (i: Int) -> (rotation: simd_float3x3, center: SIMD3<Float>) in PreparationReporter.pose(pose(i)) }
+        let poses = self.poses
+        let age = now - stepStart, trace = PreparationCorrection.trace(age), dip = PreparationCorrection.shown(age)
         func alive(_ i: Int) -> Float { cameras[i].kept ? 1 : max(0, 1 - (now - cameras[i].gone) / 1.5) }
         var last = -1, shown = 0
         for i in cameras.indices {
@@ -436,50 +527,59 @@ public final class PreparationScene: @unchecked Sendable {
             guard life > 0 else { continue }
             // The path, brighter where the work has been
             let done: Bool = stage == .reading ? c.read : stage == .comparing ? c.matched : stage != .waiting
-            let glow: Float = (done ? 0.8 : pathGlow * 0.8) * cameraOpacity
+            let glow: Float = (done ? 0.42 : pathGlow * 0.6) * cameraOpacity * dip
             if last >= 0, c.kept {
                 let color = Self.packed(done ? Self.lavender : Self.purple, glow)
-                line(poses[last].center, poses[i].center, color, color, done ? 1.8 : 1.3, inFront: false)
+                line(poses[last].center, poses[i].center, color, color, done ? 1.3 : 1.1, inFront: false)
+                if trace > 0, c.motion.factor > 1 {   // where the path was
+                    let old = Self.packed(Self.amber, 0.45 * trace * c.share)
+                    line(cameras[last].motion.first.center, c.motion.first.center, old, old, 1.2, inFront: false)
+                }
             }
             if c.kept { last = i; shown += 1 }
             // The last few are lit, however fast they follow each other.
             let light = max(0, 1 - (now - c.lit) / 0.9) * max(0, 1 - Float(turns - c.turn) / 8)
-            let settling = stage == .adjusting || stage == .depth ? c.step * max(0, 1 - (now - c.move - 0.4) / 2.4) : 0
-            guard (c.kept && shown % frustumStep == 0) || light > 0 || !c.kept else { continue }
-            var color: SIMD3<Float> = c.kept ? simd_mix(Self.lavender, Self.amber, SIMD3<Float>(repeating: min(1, settling))) : Self.amber
-            color = simd_mix(color, Self.white, SIMD3<Float>(repeating: light))
-            let alpha = max(light, (done ? 0.6 : 0.35) * cameraOpacity + 0.4 * settling) * life
-            frustum(poses[i], c.halfSize, depth: frustumDepth * (1 + 0.6 * light), Self.packed(color, alpha), 1.2 + 1.2 * light) {
+            guard (c.kept ? shown : i) % frustumStep == 0 || light > 0 else { continue }
+            let color = simd_mix(c.kept ? Self.lavender : Self.amber, Self.white, SIMD3<Float>(repeating: light))
+            let alpha = max(light, (done && c.kept ? 0.45 : 0.3) * cameraOpacity) * life * dip
+            frustum(poses[i], c.halfSize, depth: frustumDepth * (1 + 0.6 * light), Self.packed(color, alpha), 1.1 + 1.2 * light) {
                 line($0, $1, $2, $2, $3, inFront: light > 0)
             }
         }
         for l in links where alive(l.a) > 0 && alive(l.b) > 0 {
-            let age = now - l.at, fade = max(0, 1 - age / Self.linkSeconds(l.kind)), a = poses[l.a].center, b = poses[l.b].center
-            if l.matched {
-                let color = l.kind == .neighbours ? Self.white : Self.mint
-                let stays: Float = l.kind == .wideLoop && stage.rawValue <= Stage.adjusting.rawValue ? 0.3 : 0
-                let alpha = max(fade, stays) * cameraOpacity
-                line(a, b, Self.packed(color, alpha), Self.packed(color, alpha), 1.4 + (l.kind == .neighbours ? 1.2 : 2.2) * fade, inFront: true)
-                for p in l.shared where fade > 0 {
-                    line(a, p, Self.packed(color, (l.kind == .wideLoop ? 0.6 : 0.3) * fade), Self.packed(color, 0.1 * fade), 1, inFront: true)
-                    line(b, p, Self.packed(color, (l.kind == .wideLoop ? 0.6 : 0.3) * fade), Self.packed(color, 0.1 * fade), 1, inFront: true)
-                }
-            } else {
-                let c = Self.packed(Self.purple, 0.7 * fade)
-                line(a, b, c, c, 1.2, inFront: true)
+            let fade = max(0, 1 - (now - l.at) / Self.linkSeconds(l.kind)), a = poses[l.a].center, b = poses[l.b].center
+            let color = l.kind == .neighbours ? Self.white : Self.mint
+            let stays: Float = l.kind == .wideLoop ? 0.45 * max(0, 1 - (now - l.at) / Self.loopStays) : 0
+            let c = Self.packed(color, max(fade, stays) * cameraOpacity)
+            line(a, b, c, c, 1.4 + (l.kind == .neighbours ? 1 : 2) * fade, inFront: true)
+            for p in l.shared where fade > 0 {
+                let near = Self.packed(color, (l.kind == .wideLoop ? 0.5 : 0.25) * fade), far = Self.packed(color, 0.1 * fade)
+                line(a, p, near, far, 1, inFront: true)
+                line(b, p, near, far, 1, inFront: true)
             }
         }
         if let r = rays, stage == .comparing || stage == .depth {
             let fade = max(0, 1 - (now - r.at) / 0.6)
             for p in r.points where fade > 0 {
-                line(poses[r.frame].center, p, Self.packed(Self.lavender, 0.5 * fade), Self.packed(Self.lavender, 0.05 * fade), 1, inFront: true)
+                line(poses[r.frame].center, p, Self.packed(Self.lavender, 0.25 * fade), Self.packed(Self.lavender, 0.05 * fade), 1, inFront: true)
             }
         }
-        for t in trails {
-            let c = Self.packed(Self.amber, 0.9 * max(0, 1 - (now - t.at) / 4))
-            line(t.a, t.b, c, c, 2, inFront: true)
-        }
+        if trace > 0 { showStep(poses, trace: trace, left: PreparationCorrection.left(age)) { line($0, $1, $2, $3, $4, inFront: true) } }
         return (lines + front, lines.count)
+    }
+
+    /// The cameras of the step to look at: their (magnified) old places and the way from there in amber, themselves
+    /// turning to mint as they arrive.
+    private func showStep(_ poses: [PreparationCorrection.Pose], trace: Float, left: Float,
+                          _ line: (SIMD3<Float>, SIMD3<Float>, UInt32, UInt32, Float) -> Void) {
+        let depth = frustumDepth * 1.5
+        let old = Self.packed(Self.amber, 0.55 * trace), here = Self.packed(simd_mix(Self.mint, Self.amber, SIMD3<Float>(repeating: left)), trace)
+        for i in heroes {
+            let first = cameras[i].motion.first
+            frustum(first, cameras[i].halfSize, depth: depth, old, 1.3) { line($0, $1, $2, $2, $3) }
+            line(first.center, poses[i].center, old, here, 2.4)
+            frustum(poses[i], cameras[i].halfSize, depth: depth, here, 2.4) { line($0, $1, $2, $2, $3) }
+        }
     }
 
     private func frustum(_ pose: (rotation: simd_float3x3, center: SIMD3<Float>), _ half: SIMD2<Float>, depth: Float,

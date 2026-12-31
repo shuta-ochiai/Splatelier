@@ -2,11 +2,13 @@
 // Copyright 2026 Splatelier contributors
 //
 // `splatelier preparation-video <dataset.valset> <output folder>`: runs the preparation before training and writes videos
-// of what the app shows meanwhile (PreparationScene): preparation.mp4 with the stages as long as on a phone, and
-// preparation-short.mp4 of 20 s. The events keep their order and, within a stage, their spacing.
+// of what the app shows meanwhile (PreparationScene): preparation.mp4 with the stages as long as on a phone,
+// preparation-short.mp4 of 20 s and correction.mp4 of the pose correction alone. The events keep their order and, within a
+// stage, their spacing. A caption tells the stage, and how many times larger the moves are shown than they are.
 
 import AVFoundation
 import Capture
+import CoreText
 import Foundation
 import Metal
 import MLX
@@ -27,10 +29,10 @@ private final class PreparationRecorder: @unchecked Sendable {
 private struct PreparationTimes {
     var idle = 4.0, reading = 4.0, comparing = 54.0, adjusting = 16.0, depth = 14.0, seed = 5.0
     var total: Double { idle + reading + comparing + adjusting + depth + seed }
-    func scaled(to length: Double) -> PreparationTimes {
-        let s = length / total
-        return PreparationTimes(idle: idle * s, reading: reading * s, comparing: comparing * s, adjusting: adjusting * s, depth: depth * s, seed: seed * s)
-    }
+    /// 20 s; the correction keeps the time to be followed.
+    static let short = PreparationTimes(idle: 1, reading: 1.5, comparing: 5.5, adjusting: 7, depth: 3, seed: 2)
+    /// The correction, with the stages before it hurried through.
+    static let correction = PreparationTimes(idle: 0.5, reading: 0.5, comparing: 3, adjusting: 11, depth: 0, seed: 0)
 
     /// The events at their times in the video.
     func placed(_ events: [(time: Double, event: PreparationEvent)]) -> [(time: Double, event: PreparationEvent)] {
@@ -67,7 +69,36 @@ private struct PreparationTimes {
     }
 }
 
-private func writePreparationVideo(_ events: [(time: Double, event: PreparationEvent)], length: Double, to url: URL,
+private func caption(_ stage: PreparationScene.Stage) -> String {
+    switch stage {
+    case .waiting: return ""
+    case .reading: return "Reading the photos"
+    case .comparing: return "Matching the photos"
+    case .adjusting: return "Correcting the camera positions"
+    case .depth: return "Measuring depth"
+    case .seed: return "Preparing to train"
+    }
+}
+
+/// Writes `lines` centered at the bottom of a BGRA picture.
+private func write(_ lines: [(text: String, size: CGFloat, color: CGColor)], on base: UnsafeMutableRawPointer, width: Int, height: Int, row: Int) {
+    guard let c = CGContext(data: base, width: width, height: height, bitsPerComponent: 8, bytesPerRow: row, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return }
+    var y: CGFloat = 36
+    for l in lines.reversed() {
+        let font = CTFontCreateUIFontForLanguage(.emphasizedSystem, l.size, nil) ?? CTFontCreateWithName("Helvetica-Bold" as CFString, l.size, nil)
+        let attributes = [kCTFontAttributeName: font, kCTForegroundColorAttributeName: l.color] as CFDictionary
+        defer { y += l.size * 1.45 }
+        guard let text = CFAttributedStringCreate(nil, l.text as CFString, attributes) else { continue }
+        let line = CTLineCreateWithAttributedString(text), w = CTLineGetTypographicBounds(line, nil, nil, nil)
+        c.setShadow(offset: .zero, blur: 8, color: CGColor(red: 0.05, green: 0.06, blue: 0.2, alpha: 1))
+        c.textPosition = CGPoint(x: (CGFloat(width) - w) / 2, y: y)
+        CTLineDraw(line, c)
+    }
+}
+
+/// `from`: the time in the events at which the video begins.
+private func writePreparationVideo(_ events: [(time: Double, event: PreparationEvent)], from: Double = 0, length: Double, to url: URL,
                                    width: Int, height: Int) throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw CocoaError(.featureUnsupported) }
     let scene = PreparationScene(), renderer = try PreparationRenderer(scene: scene, device: device)
@@ -83,7 +114,8 @@ private func writePreparationVideo(_ events: [(time: Double, event: PreparationE
     writer.startWriting()
     writer.startSession(atSourceTime: .zero)
     var next = 0, cpu = 0.0
-    let count = Int(length * 30)
+    let count = Int(length * 30), skipped = Int(from * 30)
+    var told: PreparationScene.Correction?
     for f in 0..<count {
         let time = Double(f) / 30
         let start = Date()
@@ -93,6 +125,12 @@ private func writePreparationVideo(_ events: [(time: Double, event: PreparationE
         }
         scene.advance(to: time)
         cpu += Date().timeIntervalSince(start)
+        if scene.correction != told, let c = scene.correction {
+            print(String(format: "%@ %.1f s: moves shown %dx; real: 90 %% under %.2f mm, largest %.2f mm", url.lastPathComponent,
+                         time - from, c.factor, c.typical * 1000, c.largest * 1000))
+        }
+        told = scene.correction
+        guard f >= skipped else { continue }
         guard let bytes = renderer.image(width: width, height: height, scale: 2), let pool = adaptor.pixelBufferPool else { continue }
         var made: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made)
@@ -103,10 +141,13 @@ private func writePreparationVideo(_ events: [(time: Double, event: PreparationE
             bytes.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Void in
                 for y in 0..<height { (base + y * row).copyMemory(from: raw.baseAddress! + y * width * 4, byteCount: width * 4) }
             }
+            let note = scene.correction.map { "Movement shown \($0.factor)×" } ?? ""
+            write([(caption(scene.stage), 34, CGColor(red: 1, green: 1, blue: 1, alpha: 1)),
+                   (note, 28, CGColor(red: 1, green: 0.72, blue: 0.32, alpha: 1))], on: base, width: width, height: height, row: row)
         }
         CVPixelBufferUnlockBaseAddress(buffer, [])
         while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.002) }
-        adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(f), timescale: 30))
+        adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(f - skipped), timescale: 30))
     }
     input.markAsFinished()
     let done = DispatchSemaphore(value: 0)
@@ -151,11 +192,15 @@ func runPreparationVideoCommand(args: [String]) {
             scene: scene, progress: on ? record : nil, wideLoopModels: env["WIDE_LOOP_MODELS"].map { URL(fileURLWithPath: $0) },
             poseDumpURL: env["POSE_DUMP"].map { URL(fileURLWithPath: $0) })
         guard on, env["PREPARATION_PROGRESS"] != "only" else { return }
-        let events = recorder.events, times = PreparationTimes(), short = PreparationTimes().scaled(to: 20)
+        let events = recorder.events, times = PreparationTimes(), short = PreparationTimes.short, step = PreparationTimes.correction
         print("\(events.count) events")
         try writeCheck(events, frame: geometry.scene.frames[geometry.scene.frames.count / 3], to: folder.appendingPathComponent("check.png"))
-        try writePreparationVideo(times.placed(events), length: times.total, to: folder.appendingPathComponent("preparation.mp4"), width: 720, height: 900)
-        try writePreparationVideo(short.placed(events), length: short.total, to: folder.appendingPathComponent("preparation-short.mp4"), width: 720, height: 900)
+        func video(_ t: PreparationTimes, _ name: String, from: Double = 0) throws {
+            try writePreparationVideo(t.placed(events), from: from, length: t.total, to: folder.appendingPathComponent(name), width: 720, height: 900)
+        }
+        try video(step, "correction.mp4", from: step.total - step.adjusting)
+        try video(short, "preparation-short.mp4")
+        try video(times, "preparation.mp4")
     } catch {
         print("preparation-video failed: \(error)")
         exit(1)

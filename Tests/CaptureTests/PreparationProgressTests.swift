@@ -134,4 +134,52 @@ struct PreparationProgressTests {
         #expect(before[middle] > 150 && after[middle] < 90)
         #expect(scene.segments().lines.count < withFrame)
     }
+
+    @Test
+    func factorFollowsTheMoves() {
+        func factor(_ move: Float, turn: Float = 0) -> Int {
+            PreparationCorrection.factor(moves: [Float](repeating: move, count: 20), turns: [Float](repeating: turn, count: 20), size: 0.1)
+        }
+        #expect([0.0001, 0.002, 0.0049, 0.011, 0.02, 0.05, 0.1, 3].map { factor($0) } == [50, 50, 20, 10, 5, 2, 1, 1])
+        #expect(factor(0) == 50 && factor(0.002, turn: 0.06) == 10)
+        // One camera far off does not make the others' moves invisible.
+        #expect(PreparationCorrection.factor(moves: [Float](repeating: 0.002, count: 19) + [1], turns: [], size: 0.1) == 50)
+    }
+
+    /// The step is shown from final + factor · (before - final), and a camera that did not move is not moved.
+    @Test
+    func stepsAreMagnifiedAndStillCamerasStayStill() throws {
+        func camera(_ x: Float, angle: Float = 0) -> PreparationCamera {
+            // World to camera of a camera at (x, 0, 2), turned about y, looking along -z
+            let (c, s) = (cos(angle), sin(angle))
+            return PreparationCamera(viewmat: [c, 0, s, -(c * x + s * 2), 0, -1, 0, 0, s, 0, -c, -(s * x - c * 2), 0, 0, 0, 1],
+                                     halfSize: SIMD2<Float>(0.5, 0.5), sceneDepth: 2)
+        }
+        let scene = PreparationScene()
+        scene.receive(.started(cameras: [camera(0), camera(1), camera(2)], points: []))
+        scene.advance(to: 0)
+        #expect(scene.correction == nil)
+        let still = camera(1), a = camera(0.004), b = camera(2.004, angle: 0.002)
+        scene.receive(.adjusted(cameras: [0: a.viewmat, 1: still.viewmat, 2: b.viewmat], points: [], errors: []))
+        var time: Float = 0, begun: Float?, factor: Float = 1, places: [[PreparationCorrection.Pose]] = []
+        while time < 6 {
+            time += 1 / 30
+            scene.advance(to: Double(time))
+            if begun == nil, let c = scene.correction {
+                (begun, factor) = (time, Float(c.factor))
+                #expect(abs(c.largest - 0.004) < 1e-5)
+            }
+            places.append(scene.poses)
+        }
+        let start = try #require(begun)
+        #expect(factor >= 5 && scene.correction == nil)
+        for p in places { #expect(p[1].center == SIMD3<Float>(1, 0, 2) && p[1].rotation == places[0][1].rotation) }
+        let held = places[Int((start + PreparationCorrection.swap) * 30) + 1]
+        #expect(abs(held[0].center.x - (0.004 - factor * 0.004)) < 1e-4)
+        #expect(abs(held[2].center.x - (2.004 - factor * 0.004)) < 1e-4)
+        let end = try #require(places.last)
+        #expect(simd_distance(end[0].center, SIMD3<Float>(0.004, 0, 2)) < 1e-6)
+        let turned = acos(min(1, simd_dot(held[2].rotation.columns.2, end[2].rotation.columns.2)))
+        #expect(abs(turned - factor * 0.002) < 1e-3)
+    }
 }
