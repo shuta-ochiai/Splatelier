@@ -58,28 +58,47 @@ public final class FlexGlueMatcher: @unchecked Sendable {
     /// same place, and compiling takes seconds.
     public init(directory: URL, compiledDirectory: URL? = nil, earlyStopCovisibility: Float = 0.6,
                 filterThreshold: Float = 0.1, maxCyclePx: Float = 3) throws {
-        let fm = FileManager.default
-        let cache = compiledDirectory ?? fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("FlexGlue")
-        func load(_ name: String) throws -> MLModel {
-            let c = MLModelConfiguration(); c.computeUnits = .cpuAndNeuralEngine
-            var url = directory.appendingPathComponent("\(name).mlmodelc")
-            if !fm.fileExists(atPath: url.path) {
-                url = cache.appendingPathComponent("\(name).mlmodelc")
-                if !fm.fileExists(atPath: url.path) {
-                    let temp = try MLModel.compileModel(at: directory.appendingPathComponent("\(name).mlpackage"))
-                    try fm.createDirectory(at: cache, withIntermediateDirectories: true)
-                    try fm.moveItem(at: temp, to: url)
-                }
-            }
-            return try Self.loadModel(at: url, configuration: c)
+        let models = try Self.loading.withLock {
+            try Self.modelNames.map { try Self.load($0, from: directory, compiledDirectory: compiledDirectory) }
         }
-        descriptor = try load(Self.modelNames[0])
-        transformerA = try load(Self.modelNames[1])
-        transformerB = try load(Self.modelNames[2])
+        (descriptor, transformerA, transformerB) = (models[0], models[1], models[2])
         head = try MLX.loadArrays(url: directory.appendingPathComponent(Self.headFile)).mapValues { $0.asType(.float32) }
         self.earlyStopCovisibility = earlyStopCovisibility
         self.filterThreshold = filterThreshold
         self.maxCyclePx = maxCyclePx
+    }
+
+    /// One load of the models at a time: `init` waits for a `prepare` that is still running instead of
+    /// having Core ML build the same models twice.
+    private static let loading = NSLock()
+
+    /// Loads each model once and lets it go. The first load after the app was installed or updated has
+    /// Core ML build the models for this device's Neural Engine (about 20 s on an iPhone 16 Pro); the system
+    /// keeps the result, so that the matcher then loads in under a second. Blocks its thread meanwhile.
+    public static func prepare(directory: URL, compiledDirectory: URL? = nil) throws {
+        try loading.withLock {
+            for name in modelNames {
+                try autoreleasepool { _ = try load(name, from: directory, compiledDirectory: compiledDirectory) }
+            }
+        }
+    }
+
+    private static func load(_ name: String, from directory: URL, compiledDirectory: URL?) throws -> MLModel {
+        let fm = FileManager.default
+        let configuration = MLModelConfiguration()
+        configuration.computeUnits = .cpuAndNeuralEngine
+        var url = directory.appendingPathComponent("\(name).mlmodelc")
+        if !fm.fileExists(atPath: url.path) {
+            let cache = compiledDirectory
+                ?? fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("FlexGlue")
+            url = cache.appendingPathComponent("\(name).mlmodelc")
+            if !fm.fileExists(atPath: url.path) {
+                let temp = try MLModel.compileModel(at: directory.appendingPathComponent("\(name).mlpackage"))
+                try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+                try fm.moveItem(at: temp, to: url)
+            }
+        }
+        return try loadModel(at: url, configuration: configuration)
     }
 
     /// Loads a compiled model, waiting for Core ML's asynchronous loader: an encrypted model (as the
