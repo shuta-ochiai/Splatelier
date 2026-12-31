@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Lasso crop: which splats a loop drawn on screen covers, from the front to the back, by their

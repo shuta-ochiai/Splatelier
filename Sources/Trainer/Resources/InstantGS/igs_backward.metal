@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0
 // Copyright 2026 Splatelier contributors
 //
 // Bucket backward of the InstantGS port: rasterizer/backward.cu of InstantGS (Apache-2.0, Copyright 2026

@@ -1,4 +1,6 @@
 // swift-tools-version: 6.0
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Splatelier contributors
 
 import PackageDescription
 

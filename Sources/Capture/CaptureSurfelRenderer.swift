@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Draws the capture-time display (CaptureSurfelMap) directly with Metal in SceneKit's render pass.

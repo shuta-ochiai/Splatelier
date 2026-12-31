@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only AND MIT
+// Copyright 2026 Splatelier contributors. Contains code adapted from SuperSplat (MIT), named below.
+//
 // LOCAL PATCH (see VENDORED.md): stochastic transparency render path.
 // The coverage thresholds and the quad resolve are adapted from SuperSplat
 // (https://github.com/playcanvas/supersplat), Copyright (c) 2011-2026 PlayCanvas Ltd., MIT License.

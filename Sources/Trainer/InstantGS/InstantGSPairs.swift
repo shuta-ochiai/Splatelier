@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0
 // Copyright 2026 Splatelier contributors
 //
 // Pair capacity planning and pair-overflow detection of the InstantGS port: rasterizer/pairs.h, pairs.cpp and

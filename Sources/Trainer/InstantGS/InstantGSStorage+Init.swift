@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0
 // Copyright 2026 Splatelier contributors
 //
 // Creation of the InstantGS port's training storage (interface/gaussian_model.cpp pointCloudParameters,

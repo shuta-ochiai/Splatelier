@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // The mesh of `train-capture` with MESH_OBJ, as the app's automatic mesh (OBJ, vertex colors): after

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // DLT triangulation (1 thread / point). For each observation (u, v), accumulate A = [u·p3 - p1;

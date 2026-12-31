@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Plane-sweep cost volume (Collins 1996, PocketGS Sec. III-A 3). Projects each target pixel into

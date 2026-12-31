@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: AGPL-3.0-only
 """Pose accuracy evaluation by epipolar error of independent correspondences.
 
 Compares camera pose sets (ARKit raw vs. BA-refined) written by

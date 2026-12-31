@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0
 // Copyright 2026 Splatelier contributors
 //
 // PLY I/O of the InstantGS port (utils/ply_utils.py read_ply / write_ply, scene/gaussian_model.py save_ply /

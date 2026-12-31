@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-only AND MIT
+// MetalSplatter, Copyright (c) 2026 Sean Cier (MIT, see LICENSE). Local patches (AGPL-3.0-only, see VENDORED.md):
+// Copyright 2026 Splatelier contributors.
+
 import Foundation
 import PLYIO
 import simd

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // SURFEL_FINAL=1 of `live-mvs-replay` (REPLAY_MODES=surfel): puts the live in-capture MVS next to the

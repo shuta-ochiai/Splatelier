@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a>
   <a href="https://github.com/shuta-ochiai/Splatelier/tags"><img alt="Version" src="https://img.shields.io/github/v/tag/shuta-ochiai/Splatelier?label=version"></a>
   <img alt="Platform: iOS 18+" src="https://img.shields.io/badge/platform-iOS%2018%2B-blue">
   <img alt="Swift 6.0" src="https://img.shields.io/badge/Swift-6.0-orange?logo=swift&logoColor=white">
@@ -263,7 +263,7 @@ Tests/                     unit and GPU tests
 Splatelier is built on [mlx-swift](https://github.com/ml-explore/mlx-swift) (MIT) and
 [Slang](https://github.com/shader-slang/slang), and its viewer is a modified copy of
 [MetalSplatter](https://github.com/scier/MetalSplatter) (MIT, see
-[VENDORED.md](Vendor/MetalSplatter/VENDORED.md)).
+[VENDORED.md](Vendor/MetalSplatter/VENDORED.md)). Our changes to it are under the AGPL-3.0 like the rest of the app.
 
 The app's trainer is a port of [InstantGS](https://github.com/jonggul2/InstantGS) by Jongyoon Kim and
 Jungdam Won (Apache-2.0, [license text](App/Splatelier/Licenses/InstantGS.txt)) from its Python, C++ and
@@ -360,4 +360,17 @@ Main papers:
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE). Third-party components keep their own licenses.
+From v0.8.0 on, Splatelier is licensed under the [GNU Affero General Public License v3.0](LICENSE)
+(AGPL-3.0-only): you may use, change and share it, also commercially, but whoever you give the app or a
+modified version to, or let use a modified version over a network, must be able to get its complete source
+under the same license.
+
+**Commercial license**: if you want to use the code in a product without these terms, for example in a
+closed-source app, please write to [splatelierdgs@gmail.com](mailto:splatelierdgs@gmail.com).
+
+Models, meshes and videos you make with Splatelier are yours; the license does not cover them.
+
+v0.7.0 and earlier, and the code published up to pull request #100, stay available under the Apache License
+2.0. Third-party components keep their own licenses, and files that contain ported code name both licenses
+in their first line. Files without such a line are under the AGPL-3.0, except in `Vendor/`; generated kernels
+follow their Slang source. See [CONTRIBUTING.md](CONTRIBUTING.md) before you send a pull request.

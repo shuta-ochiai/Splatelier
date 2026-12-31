@@ -5,6 +5,14 @@
 - Included: `PLYIO`, `SplatIO`, `MetalSplatter` targets (sources and shaders only).
   Tests, `SampleApp`, `SampleBoxRenderer` and `SplatConverter` are left out.
 
+## License
+
+MetalSplatter is Copyright (c) 2026 Sean Cier, under the MIT License (`LICENSE`). The files without local
+patches stay under it alone. The local patches below are part of Splatelier and under the AGPL-3.0-only (the
+`LICENSE` at the top of the repository); the files that hold them name both licenses in their first line, and
+`StochasticRenderPath.metal` also holds code adapted from SuperSplat (Copyright (c) 2011-2026 PlayCanvas Ltd.,
+MIT). Versions up to pull request #100 were published with the patches under MIT.
+
 ## Why vendored
 
 Upstream converts every splat color to linear (`pow(c, 2.2)`) and blends in linear space

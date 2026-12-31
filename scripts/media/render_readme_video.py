@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: AGPL-3.0-only
 """The video at the top of the README, from a capture, its trained splats and its mesh.
 
   launch  : the end of the launch animation (render_launch.py)

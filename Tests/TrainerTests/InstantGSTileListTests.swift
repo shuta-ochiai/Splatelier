@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // The tiles' splat lists (igs_tile_lists.metal) against the radix sort of all pairs and its tie ranking: the same ranges

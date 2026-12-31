@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // STEP loading through cadmpeg. The furniture fixtures are written by scripts/make_step_fixtures.py

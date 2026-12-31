@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // The InstantGS app variant's appearance terms (not upstream; opt-in): Splatelier's per-view photometric gains

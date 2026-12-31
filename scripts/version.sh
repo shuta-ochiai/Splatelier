@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Splatelier contributors
 # The release version lives in two files: Splatelier.version (the Swift package: the CLI and the
 # version a trained PLY records) and MARKETING_VERSION in App/Config/Version.xcconfig (the app's
 # CFBundleShortVersionString). This script writes both and checks that they agree.

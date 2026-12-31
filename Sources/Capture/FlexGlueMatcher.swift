@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // FlexGlue matching (cvg/FlexGlue, MIT; its descriptor is a DINOv3 ConvNeXt-B under the DINOv3

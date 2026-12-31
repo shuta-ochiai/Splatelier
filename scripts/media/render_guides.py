@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: AGPL-3.0-only
 """Splatelier capture-guide loops. The title and captions are drawn into the frames, in English or
 (--lang ja) in Japanese.
 

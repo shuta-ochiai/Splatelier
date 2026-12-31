@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Memory at stage boundaries, for finding where a pipeline's peak goes (`MEM_PROBE=1` in train-capture): the

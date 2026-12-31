@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Census Transform (PocketGS Operator G 3b-1, Sec. III-A 3). Input to plane sweep / SGM. Reference:
