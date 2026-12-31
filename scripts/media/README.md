@@ -54,16 +54,17 @@ trained model and its mesh, all three as exported from the app:
 scripts/media/build_readme_video.sh --capture <capture.valset> --model <model.ply> --mesh <mesh.obj> --out readme.mp4
 ```
 
-It needs a Mac. The pictures come from the command-line tool: `live-mvs-replay` replays the capture screen's
-view, `render-path` draws the splats and the mesh as the app's viewer does. The script builds the tool with
-`scripts/run-release.sh` unless `SPLATELIER_CLI=<path>` names a built one.
+It needs a Mac with Xcode. The capture scene draws the app's capture screen on an iPhone; when that screen changes,
+change `app_screen` in `render_readme_video.py` too. The other pictures come from the command-line tool:
+`live-mvs-replay` replays the capture screen's view, `render-path` draws the splats and the mesh as the app's viewer
+does. The script builds the tool with `scripts/run-release.sh` unless `SPLATELIER_CLI=<path>` names a built one.
 
 - `--draft`: half the size and a third of the frames, for a quick look.
 - `--work <folder>` keeps the rendered pictures (otherwise they go to a temporary folder). With it,
   `--only launch|capture|splats|mesh|end` renders that scene again and puts the whole video together; without
   it, `--only` writes that scene alone.
 - `--config <config.json>`: what changes per scene. `readme_video.json` holds every setting and its default; a
-  config names only those that differ, as `readme_video_wall.json` does for the painted wall:
+  config names only those that differ, as `readme_video_slide.json` does for the slide in a park:
   - `capture.first`, `capture.keyframes`: the stretch of the capture that is replayed. Each keyframe is shown
     for `seconds.keyframe`.
   - `swing.keys`: the cameras the swing goes through, two or more, each `{"eye": [x, y, z], "target": [x, y, z]}`

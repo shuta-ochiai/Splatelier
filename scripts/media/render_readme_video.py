@@ -22,10 +22,21 @@ SCENES = ["launch", "capture", "splats", "mesh", "end"]
 W, H = 1280, 800                         # the layout; --draft draws it at half the size
 BG = (22, 27, 70)                        # launch-screen colour #161B46
 DARK = (22, 22, 46)                      # behind the mesh, and the caption pills
-BEZEL = (8, 11, 24); LAV = (198, 187, 255); WHITE = (255, 255, 255); URL = (169, 171, 229)
-RED = (235, 67, 57); LABEL = (90, 92, 96); BLACK = (8, 9, 12)
-MATERIAL = (244, 0.52)                   # iOS's blurred panels: this gray at this opacity over the blur
-# The capture screen's text is the system's, as are the captions (macOS has both files).
+LAV = (198, 187, 255); WHITE = (255, 255, 255); URL = (169, 171, 229)
+RIM = (74, 77, 92)                       # the phone's edge
+# The capture screen, as the app draws it on a 402x874 pt iPhone (measured from the same SwiftUI layout in the
+# iOS 27 simulator): positions in points, colours as they come out on the screen.
+SCREEN = (402, 874); PX = 3              # drawn at 3 pixels per point, like the phone, then scaled down
+PHONE_X, PHONE_TOP, PHONE_BOTTOM = 890, 30, 770
+RED = (255, 66, 69); ACCENT = (219, 194, 255)
+SYMBOLS = {"cell": ("cellularbars", "semibold", (277, 26, 296.7, 39.7)),
+           "wifi": ("wifi", "semibold", (306, 25.7, 324.7, 39.3)),
+           "battery": ("battery.100percent", "regular", (333, 25.3, 362, 39)),
+           "stop": ("stop.circle.fill", "regular", (170.7, 725.7, 187.3, 742.3)),
+           "capture": ("camera.viewfinder", "medium", (147, 804, 169.3, 826.3)),
+           "library": ("square.stack.3d.up.fill", "medium", (232.3, 802.3, 255.3, 827))}
+# The text is the system's, as are the captions (macOS has the files).
+SYSTEM = "/System/Library/Fonts/SFNS.ttf"
 HELVETICA = "/System/Library/Fonts/Helvetica.ttc"
 MONO = "/System/Library/Fonts/SFNSMono.ttf"
 
@@ -247,6 +258,9 @@ class Sources:
         # Quarter turns clockwise that stand the pictures up: where the world's up points in the first.
         x, y = frames[0]["viewmat"][1], frames[0]["viewmat"][5]
         turns = (1 if x < 0 else 3) if abs(x) > abs(y) else (0 if y < 0 else 2)
+        symbols = self.fresh(os.path.join("capture", "symbols"))
+        self.run(["xcrun", "swift", os.path.join(HERE, "render_symbols.swift"), symbols]
+                 + [f"{name}={symbol}:{weight}" for name, (symbol, weight, _) in SYMBOLS.items()], "symbols.log")
         info = dict(turns=turns, keyframes=[dict(seconds=s, splats=splats.get(i + 1, 0)) for i, s in enumerate(seconds)])
         with open(os.path.join(out, "info.json"), "w") as f:
             json.dump(info, f)
@@ -365,42 +379,118 @@ class Composer:
         k = 0 if i < self.n["capture_hold"] else 1 + (i - self.n["capture_hold"]) // self.n["keyframe"]
         return self.capture_screen(min(k, len(self.info["keyframes"]) - 1))
 
+    # The phone. The status bar, the title, the panels and the tab bar stand where the app has them.
+    @lru_cache(None)
+    def system_font(self, points, weight):
+        font = ImageFont.truetype(SYSTEM, round(points * PX))
+        font.set_variation_by_axes([100, max(17, points), 400, weight])      # width, optical size, grade, weight
+        return font
+
+    def screen_text(self, im, x, y, text, points, weight=400, colour=WHITE, tracking=0.0, opacity=1.0):
+        """Centred at x on the baseline y (points); digits are equally wide, as in the app."""
+        font = self.system_font(points, weight)
+        widths = [font.getlength("0" if c.isdigit() else c) for c in text]
+        at = x * PX - (sum(widths) + tracking * PX * (len(text) - 1)) / 2
+        ink = Image.new("L", im.size, 0)
+        draw = ImageDraw.Draw(ink)
+        for c, w in zip(text, widths):
+            draw.text((at + w / 2, y * PX), c, font=font, fill=round(255 * opacity), anchor="ms")
+            at += w + tracking * PX
+        im.paste(colour, (0, 0), ink)
+
+    def screen_width(self, text, points, weight):
+        font = self.system_font(points, weight)
+        return sum(font.getlength("0" if c.isdigit() else c) for c in text) / PX
+
+    @lru_cache(None)
+    def screen_mask(self, box, radius):
+        m = Image.new("L", (SCREEN[0] * PX, SCREEN[1] * PX), 0)
+        ImageDraw.Draw(m).rounded_rectangle([round(v * PX) - (n > 1) for n, v in enumerate(box)], radius * PX, fill=255)
+        return m
+
+    @lru_cache(None)
+    def symbol(self, name):
+        """A symbol's shape, fitted to where it stands on the screen."""
+        ink = Image.open(os.path.join(self.work, "capture", "symbols", f"{name}.png")).getchannel("A")
+        x0, y0, x1, y1 = (round(v * PX) for v in SYMBOLS[name][2])
+        return ink.crop(ink.getbbox()).resize((x1 - x0, y1 - y0), Image.LANCZOS), (x0, y0)
+
+    def screen_symbol(self, im, name, colour=WHITE):
+        ink, at = self.symbol(name)
+        im.paste(colour, at, ink)
+
     @lru_cache(2)
-    def capture_screen(self, k):
-        im = self.blank()
-        self.rounded(im, (610, 30, 1170, 770), 52, BEZEL)
-        # The replay's row is camera image | the capture screen's view | a fixed viewpoint.
+    def app_screen(self, k):
+        """The app's capture screen at keyframe k."""
+        # The replay's row is camera image | the capture screen's view | a fixed viewpoint. The view fills the screen.
         row = Image.open(os.path.join(self.work, "capture", "frames", f"{k:04d}.png")).convert("RGB")
         w = row.width // 3
         view = row.crop((w, 0, 2 * w, row.height)).rotate(-90 * self.info["turns"], expand=True)
-        box = self.px(620, 40, 1160, 760)
-        size = (round(box[2] - box[0]), round(box[3] - box[1]))
+        size = (SCREEN[0] * PX, SCREEN[1] * PX)
         fill = max(size[0] / view.width, size[1] / view.height)
         cw, ch = size[0] / fill, size[1] / fill
         x, y = (view.width - cw) / 2, (view.height - ch) / 2
-        screen = im.copy()
-        screen.paste(view.resize(size, Image.LANCZOS, box=(x, y, x + cw, y + ch)), (round(box[0]), round(box[1])))
-        gray, opacity = MATERIAL
-        glass = Image.blend(screen.filter(ImageFilter.GaussianBlur(12 * self.k)), self.blank((gray,) * 3), opacity)
+        im = view.resize(size, Image.LANCZOS, box=(x, y, x + cw, y + ch))
+        # iOS's dark ultra-thin material: a blur, half its colour and contrast, a little gray.
+        small = im.resize((size[0] // 6, size[1] // 6), Image.BOX).filter(ImageFilter.GaussianBlur(20 * PX / 6))
+        blur = np.asarray(small, np.float32)
+        gray = blur @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+        def tinted(contrast, colour, base):
+            out = contrast * gray[..., None] + colour * (blur - gray[..., None]) + base
+            return Image.fromarray(np.uint8(np.clip(out, 0, 255) + 0.5)).resize(size, Image.BICUBIC)
+        material = tinted(0.56, 0.5, 30)
+        # status bar and title
+        self.screen_text(im, 81.5, 39, "9:41", 18, 600, tracking=-1)
+        for name in ("cell", "wifi", "battery"):
+            self.screen_symbol(im, name)
+        self.rounded_on(im, (138.5, 14, 263.5, 50.5), 18.25, (0, 0, 0))
+        self.screen_text(im, 201, 90.3, "Capture", 17, 600, tracking=-0.43)
+        # how the capture is going
         key, limit = self.info["keyframes"][k], self.config["capture"]["frame_limit"]
         seconds = int(key["seconds"])
-        columns = [("Tracking", "normal"), ("Frames", f"{k + 1}/{limit}"),
+        columns = [("Tracking", "Normal"), ("Frames", f"{k + 1}/{limit}"),
                    ("Time", f"{seconds // 60}:{seconds % 60:02d}"), ("Splats", str(key["splats"]))]
-        label, value = self.font(18.6), self.font(20.2, 1)
-        widths = [max(label.getlength(a), value.getlength(b)) / self.k for a, b in columns]
-        total = sum(widths) + 22 * (len(columns) - 1)
-        x = 890 - total / 2
-        screen.paste(glass, (0, 0), self.mask((x - 20, 57, x + total + 20, 126), 32, im.size))
+        widths = [max(self.screen_width(a, 11, 400), self.screen_width(b, 12, 600)) for a, b in columns]
+        total = sum(widths) + 16 * (len(columns) - 1)
+        x = SCREEN[0] / 2 - total / 2
+        im.paste(material, (0, 0), self.screen_mask((round(x - 14, 1), 124, round(x + total + 14, 1), 173.7), 24.8))
         for (a, b), w in zip(columns, widths):
-            self.words(screen, x + w / 2, 83, a, label, LABEL, "ms")
-            self.words(screen, x + w / 2, 105, b, value, BLACK, "ms")
-            x += w + 22
-        screen.paste(glass, (0, 0), self.cached_mask((641, 623, 1139, 739), 26, im.size))
-        self.rounded(screen, (661, 643, 1120, 720), 18, RED)
-        self.rounded(screen, (839, 667, 869, 697), 15, WHITE)
-        self.rounded(screen, (848, 676, 860, 688), 1.5, RED)
-        self.words(screen, 877, 692, "Stop", self.font(28.4, 1), WHITE)
-        im.paste(screen, (0, 0), self.cached_mask((620, 40, 1160, 760), 42, im.size))
+            self.screen_text(im, x + w / 2, 144, a, 11, opacity=0.5)
+            self.screen_text(im, x + w / 2, 160.7, b, 12, 600)
+            x += w + 16
+        # the stop button on its panel
+        im.paste(material, (0, 0), self.screen_mask((16, 692.7, 386, 775), 16))
+        self.rounded_on(im, (32, 708.7, 370, 759), 25.1, RED)
+        self.screen_symbol(im, "stop")
+        self.screen_text(im, 214.8, 740, "Stop", 17, tracking=-0.43)
+        # the tab bar
+        bar, chosen = (106.7, 791.3, 295.3, 852.7), (111, 795.3, 204.7, 848.7)
+        self.rounded_on(im, bar, 30.7, (196, 194, 192))
+        inner = tuple(v + d for v, d in zip(bar, (0.4, 0.4, -0.4, -0.4)))
+        im.paste(tinted(0.97, 0.8, 9), (0, 0), self.screen_mask(inner, 30.3))
+        im.paste(tinted(0.62, 0.5, 19), (0, 0), self.screen_mask(chosen, 26.7))
+        self.screen_symbol(im, "capture", ACCENT)
+        self.screen_text(im, 158, 839.7, "Capture", 10, 600, ACCENT)
+        self.screen_symbol(im, "library")
+        self.screen_text(im, 244.2, 839.7, "Library", 10, 600)
+        return im
+
+    def rounded_on(self, im, box, radius, colour):
+        im.paste(colour, (0, 0), self.screen_mask(box, radius))
+
+    @lru_cache(2)
+    def capture_screen(self, k):
+        im = self.blank()
+        height = PHONE_BOTTOM - PHONE_TOP
+        width = height * SCREEN[0] / SCREEN[1]
+        box = (PHONE_X - width / 2, PHONE_TOP, PHONE_X + width / 2, PHONE_BOTTOM)
+        radius = 62 * height / SCREEN[1]
+        for d, colour in ((9, RIM), (7.5, (0, 0, 0))):
+            self.rounded(im, (box[0] - d, box[1] - d, box[2] + d, box[3] + d), radius + d, colour)
+        x0, y0, x1, y1 = (round(v) for v in self.px(*box))
+        shown = self.blank()
+        shown.paste(self.app_screen(k).resize((x1 - x0, y1 - y0), Image.LANCZOS), (x0, y0))
+        im.paste(shown, (0, 0), self.cached_mask(box, radius, im.size))
         return im
 
     def splats(self, i):
