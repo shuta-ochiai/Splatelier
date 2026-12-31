@@ -59,8 +59,18 @@ final class MPSArgSort: @unchecked Sendable {
                 return false
             }
             let data = MPSGraphTensorData(buffer, shape: [NSNumber(value: padded)], dataType: .int32)
-            let result = graph.run(with: queue, feeds: [self.input: data], targetTensors: [output],
-                                   targetOperations: nil)
+            // `run` does not say when its command buffer failed (`GPUStage`); the CPU sorts then.
+            let done = DispatchSemaphore(value: 0)
+            nonisolated(unsafe) var failure: Error?
+            let descriptor = MPSGraphExecutionDescriptor()
+            descriptor.completionHandler = { _, error in
+                failure = error
+                done.signal()
+            }
+            let result = graph.runAsync(with: queue, feeds: [self.input: data], targetTensors: [output],
+                                        targetOperations: nil, executionDescriptor: descriptor)
+            done.wait()
+            guard failure == nil else { return false }
             result[output]?.mpsndarray().readBytes(&order, strideBytes: nil)
             withExtendedLifetime(input) {}
             return true
@@ -74,7 +84,7 @@ final class MPSArgSort: @unchecked Sendable {
     /// The same order on the CPU: each key packed with its index, so one sort of 64-bit values
     /// gives it.
     static func cpuArgSort(_ keys: MLXArray) -> MLXArray {
-        let k = keys.asArray(Int32.self)
+        let k = keys.hostValues(Int32.self)
         var packed = [UInt64](repeating: 0, count: k.count)
         for i in 0..<k.count { packed[i] = UInt64(UInt32(bitPattern: k[i])) << 32 | UInt64(i) }
         packed.sort()
@@ -85,7 +95,7 @@ final class MPSArgSort: @unchecked Sendable {
         var rng = SystemRandomNumberGenerator()
         for n in [1000, 70_000] {
             let keys = (0..<n).map { _ in Int32(truncatingIfNeeded: rng.next() & 0x7fff_ffff) }
-            let order = argSort(MLXArray(keys, [n])).asArray(Int32.self)
+            let order = argSort(MLXArray(keys, [n])).hostValues(Int32.self)
             guard ArgSortCheck.sorts(keys, by: order) else { return false }
         }
         return true

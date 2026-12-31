@@ -172,7 +172,7 @@ public enum CaptureFrameQualityFilter {
                 stride: parameters.sharpnessStride
             )
             // Blur metrics and exposure stats share the same host array (one full-res readback).
-            let flat = img.asArray(Float.self)
+            let flat = img.hostValues(Float.self)
             let (h, w) = (img.shape[0], img.shape[1])
             let blurScore = edgeWidthBlurScore(flat: flat, height: h, width: w, lineStride: parameters.blurEdgeStride)
             let exposure = exposureStats(
@@ -477,7 +477,7 @@ public enum CaptureFrameQualityFilter {
     static func edgeWidthBlurScore(rgb: MLXArray, lineStride: Int = 2) -> Float {
         precondition(rgb.shape.count == 3 && rgb.shape[2] == 3, "rgb must be [H, W, 3]")
         return edgeWidthBlurScore(
-            flat: rgb.asArray(Float.self), height: rgb.shape[0], width: rgb.shape[1], lineStride: lineStride)
+            flat: rgb.hostValues(Float.self), height: rgb.shape[0], width: rgb.shape[1], lineStride: lineStride)
     }
 
     /// `flat` is a [H, W, 3] host array.
