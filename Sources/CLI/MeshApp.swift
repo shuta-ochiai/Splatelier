@@ -144,9 +144,9 @@ func appMeshDepthParametersFromEnvironment() -> GaussianOpacityField.DepthParame
     return depth
 }
 
-/// A trained PLY with the background splats of its `<base>.background.json` marked as environment.
+/// A trained PLY before its tone finish, with the background splats of its `<base>.background.json` marked as environment.
 func readTrainedModel(_ plyURL: URL) throws -> GaussianModel {
-    let model = try PLYReader.readGaussianPLY(url: plyURL)
+    let model = try PLYReader.readTrainedGaussianPLY(url: plyURL)
     if let count = try PLYWriter.readBackgroundSidecar(siblingOf: plyURL) {
         model.environmentCount = Swift.min(count, model.count)
     }
@@ -178,11 +178,12 @@ func runMeshAppCommand(camerasURL: URL, plyURL: URL, outputOBJ: URL, log: @escap
     }
     // As the app (`reconstruct`): the threshold follows the views, and the depth maps are freed once fused.
     parameters.minWeight = parameters.minWeight(views: views.count, of: cameras.count)
-    guard let mesh = try CaptureMeshing.mesh(
+    guard var mesh = try CaptureMeshing.mesh(
         releasingSurfaceDepth: &views, parameters: parameters, depthClipFactor: clip, log: log) else {
         log("mesh-app: no surface reconstructed")
         return
     }
+    if let finish = PLYReader.toneFinish(url: plyURL) { mesh.apply(finish) }
     let tMesh = Date().timeIntervalSince(t0)
     try MeshOBJWriter.write(mesh, to: outputOBJ,
                             comment: "source: \(plyURL.lastPathComponent) (app mesh over \(cameras.count) views)")

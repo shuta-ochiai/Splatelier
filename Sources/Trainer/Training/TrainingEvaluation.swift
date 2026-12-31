@@ -75,7 +75,7 @@ extension TrainingDriver {
         tileSize: Int = 16,
         log: (String) -> Void = { print($0) }
     ) throws -> EvalResult {
-        let model = try PLYReader.readGaussianPLY(url: plyURL)
+        let model = try PLYReader.readTrainedGaussianPLY(url: plyURL)
         log("loaded \(model.count) gaussians from \(plyURL.lastPathComponent)")
 
         let scene = try ColmapLoader.load(directory: sceneDirectory)
@@ -176,8 +176,8 @@ extension TrainingDriver {
         tileSize: Int = 16,
         log: (String) -> Void = { print($0) }
     ) throws -> ModelComparison {
-        let modelA = try PLYReader.readGaussianPLY(url: plyA)
-        let modelB = try PLYReader.readGaussianPLY(url: plyB)
+        let modelA = try PLYReader.readTrainedGaussianPLY(url: plyA)
+        let modelB = try PLYReader.readTrainedGaussianPLY(url: plyB)
         log("compare: A=\(modelA.count)g (\(plyA.lastPathComponent)) vs B=\(modelB.count)g (\(plyB.lastPathComponent))")
         let scene = try ColmapLoader.load(directory: sceneDirectory)
         let background = MLXArray([Float(0), 0, 0], [3])

@@ -166,9 +166,10 @@ public enum CaptureMeshing {
     /// transmittance reaches 0.5, `GaussianOpacityField.surfaceDepthViews`, by default the
     /// stochastic solid the geometric regularization trains) fused as a TSDF. The grid is placed
     /// from depths within `depthClipFactor` × the median depth (far background would coarsen the
-    /// voxels; 0 = no limit). nil if no surface remains.
+    /// voxels; 0 = no limit). nil if no surface remains. `finish` goes on the colours of the finished mesh: before it,
+    /// the added contrast would keep more edges from the simplification (`decimationColorDifference`).
     public static func reconstruct(
-        model: GaussianModel, cameras: [Camera], shDegree: Int,
+        model: GaussianModel, cameras: [Camera], shDegree: Int, finish: ToneFinish? = nil,
         parameters: Parameters = Parameters(),
         depth: GaussianOpacityField.DepthParameters = .init(profile: .stochasticSolid),
         depthClipFactor: Float = 2.5,
@@ -179,7 +180,9 @@ public enum CaptureMeshing {
                 model: model, cameras: cameras, shDegree: shDegree, parameters: depth, log: log)
             var parameters = parameters
             parameters.minWeight = parameters.minWeight(views: views.count, of: cameras.count)
-            return try mesh(releasingSurfaceDepth: &views, parameters: parameters, depthClipFactor: depthClipFactor, log: log)
+            var built = try mesh(releasingSurfaceDepth: &views, parameters: parameters, depthClipFactor: depthClipFactor, log: log)
+            if let finish { built?.apply(finish) }
+            return built
         }
     }
 

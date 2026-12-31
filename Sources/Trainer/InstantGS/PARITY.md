@@ -291,6 +291,15 @@ Notes on how the parts fit upstream's method:
 - **Export.** The PLY header records the filter (0.1 px²), the near plane, the alpha cut and the alpha clamp. The viewer
   takes the filter and the cut from there (`SplatViewerFileFilter`). With the viewer's standard filter these models
   lose 0.003 SSIM. The file goes through Splatelier's PLY cull (for example scales of 3 m and more).
+- **Tone finish.** Before the export the colours get black and white levels and a gentle S curve from the capture's own
+  photos (`ToneFinish`), one curve for the three channels. The PLY, the thumbnail and the mesh's colours have it; the mesh's
+  geometry comes from the model before it. The scores in the
+  log do not, and the commands that score a PLY against photos undo it from its header. `TONE=0` (the app's
+  `SPLATELIER_TONE=0`) turns it off.
+- **Haze removal.** The PLY and the thumbnail are saved without the soft splats in the open that no depth map confirms, or
+  that stand in front of a measured surface, and that hardly show in the captured pictures (`HazeSplats`). The PLY's header
+  says how many went. The scores and the mesh made in the same run use the whole model. Without depth, or when more than half of the
+  splats would go, nothing is removed. `HAZE=0` (the app's `SPLATELIER_HAZE=0`) turns it off.
 - **Around the training.** The app adds a thermal guard and a live preview (`InstantGSPreview`) between iterations.
   Neither changes the arithmetic.
 

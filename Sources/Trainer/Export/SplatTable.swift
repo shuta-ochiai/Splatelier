@@ -75,6 +75,22 @@ public struct SplatTable: Sendable {
         return t
     }
 
+    /// The rows with `keep` true, in their order.
+    public func keeping(_ keep: [Bool]) -> SplatTable {
+        precondition(keep.count == count, "one flag per row")
+        let rows = keep.indices.filter { keep[$0] }
+        func pick(_ a: [Float], _ width: Int) -> [Float] {
+            var out = [Float]()
+            out.reserveCapacity(rows.count * width)
+            for i in rows { out.append(contentsOf: a[(i * width) ..< ((i + 1) * width)]) }
+            return out
+        }
+        return SplatTable(
+            positions: pick(positions, 3), logScales: pick(logScales, 3), quats: pick(quats, 4),
+            logitOpacities: pick(logitOpacities, 1), sh0: pick(sh0, 3), shRest: pick(shRest, restCoeffs * 3), shDegree: shDegree,
+            backgroundCount: rows.reduce(0) { $0 + ($1 >= count - backgroundCount ? 1 : 0) })
+    }
+
     /// Applies `sort` separately to the foreground rows and the background rows, so the
     /// background stays at the tail. `sort` returns a permutation of the indices it is given.
     public func tailPreservingOrder(_ sort: ([Int]) -> [Int]) -> [Int] {

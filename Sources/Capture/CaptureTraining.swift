@@ -55,6 +55,10 @@ public enum CaptureTraining {
         // geometry stage's MVS depth, Splatelier's near plane, and a model the Gaussian-surface mesh can use), as
         // `AppPreset.instantGS` has it. nil: upstream's InstantGS.
         variant: InstantGSVariant? = nil,
+        // With `variant`: the result gets the tone finish of its photos (`ToneFinish`); the scores do not see it.
+        toneFinish: Bool = true,
+        // With `variant`: the saved model is without its haze splats (`HazeSplats`); the scores and the mesh do not see it.
+        removeHaze: Bool = true,
         tileSize: Int = AppPreset.tileSize,
         // If >0, hold out every Nth training view and log PSNR/SSIM after training. BA / seed use
         // all frames.
@@ -87,7 +91,7 @@ public enum CaptureTraining {
         ProcessMemoryProbe.mark("frame selection", log: log)
         return try trainInstantGS(
             geometry: geometry, trainingFrames: trainingFrames, heldOutFrames: heldOutFrames, options: options,
-            variant: variant, maxInitGaussians: maxInitGaussians,
+            variant: variant, toneFinish: toneFinish, removeHaze: removeHaze, maxInitGaussians: maxInitGaussians,
             tileSize: tileSize, outputPLY: outputPLY, thumbnailPNG: thumbnailPNG, seedInspectionPLY: seedInspectionPLY, preTrainingStart: start,
             onThermalThrottle: onThermalThrottle, onPreview: onPreview, log: log)
     }

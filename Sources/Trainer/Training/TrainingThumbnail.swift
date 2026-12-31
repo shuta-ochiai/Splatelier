@@ -7,8 +7,9 @@ import MLX
 extension TrainingDriver {
 
     /// Renders every view and writes the best match as the thumbnail and the viewer's initial pose (`<thumbnail
-    /// base>.preview.json`). Nothing without views.
-    static func writeThumbnail(model exportModel: GaussianModel, renderer: GaussianRenderer, views: [TrainView],
+    /// base>.preview.json`). Nothing without views. `finished`: the model the picture shows, if it is not the one that is
+    /// compared with the photos.
+    static func writeThumbnail(model exportModel: GaussianModel, finished: GaussianModel? = nil, renderer: GaussianRenderer, views: [TrainView],
                                to thumbnailPNG: URL, log: (String) -> Void) {
         guard !views.isEmpty else { return }
         // Render every view and use the one the render matches best (highest PSNR against its
@@ -37,6 +38,9 @@ extension TrainingDriver {
                     bestView = view
                 }
             }
+        }
+        if let finished, let bestView {
+            bestColor = renderer.forward(model: finished, camera: bestView.camera, shDegree: 3).renderColor
         }
         if let bestColor {
             do {

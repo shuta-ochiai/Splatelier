@@ -456,6 +456,10 @@ final class TrainingViewModel: ObservableObject {
                     geometry: geometry,
                     options: instantGS.options,
                     variant: instantGS.variant,
+                    // SPLATELIER_TONE=0 (unattended A/B runs): the model as trained, without the tone finish.
+                    toneFinish: ToneFinish.isOn(setting: AppFeatures.developerEnvironment["SPLATELIER_TONE"]),
+                    // SPLATELIER_HAZE=0: the model with its haze splats.
+                    removeHaze: HazeSplats.isOn(setting: AppFeatures.developerEnvironment["SPLATELIER_HAZE"]),
                     tileSize: CaptureTraining.AppPreset.tileSize,
                     // Start from 5/6 of the cap (actual init = min(seed point count, that));
                     // densification grows it to the cap.
@@ -636,7 +640,7 @@ final class TrainingViewModel: ObservableObject {
                 do {
                     if let mesh = try CaptureMeshing.reconstruct(
                         model: source.model, cameras: source.cameras,
-                        shDegree: source.shDegree, parameters: parameters, depth: depthParameters,
+                        shDegree: source.shDegree, finish: source.finish, parameters: parameters, depth: depthParameters,
                         log: logHandler) {
                         built = (mesh, "Gaussian surface depth")
                     }

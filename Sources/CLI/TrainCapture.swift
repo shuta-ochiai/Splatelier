@@ -96,6 +96,9 @@ func runTrainCaptureCommand(args: [String]) {
             geometry: geometry,
             options: options,
             variant: variant,
+            // TONE=0: the model as trained, without the app's tone finish.
+            toneFinish: ToneFinish.isOn(setting: env["TONE"]),
+            removeHaze: HazeSplats.isOn(setting: env["HAZE"]),
             // TILE_SIZE=<px>: tile size of the views and of Splatelier's renderer (the app's by default).
             tileSize: env.int("TILE_SIZE") ?? CaptureTraining.AppPreset.tileSize,
             // EVAL_HOLDOUT=N: holds out 1 in N images from training and logs held-out PSNR.
