@@ -370,6 +370,10 @@ closed-source app, please write to [splatelierdgs@gmail.com](mailto:splatelierdg
 
 Models, meshes and videos you make with Splatelier are yours; the license does not cover them.
 
+**Name and logo**: the license covers the code, not the name Splatelier, its logo and its app icon. If you
+distribute a modified version, give it another name and another icon.
+
 v0.7.0 and earlier, and the code published up to pull request #100, stay available under the Apache License
 2.0. Third-party components keep their own licenses, and files that contain ported code name both licenses
-in their first line. See [CONTRIBUTING.md](CONTRIBUTING.md) before you send a pull request.
+in their first line. Files without such a line are under the AGPL-3.0, except in `Vendor/`; generated kernels
+follow their Slang source. See [CONTRIBUTING.md](CONTRIBUTING.md) before you send a pull request.

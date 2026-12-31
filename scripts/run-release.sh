@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Splatelier contributors
 # Wrapper that runs the release-build CLI on the Mac.
 #
 # Problem: `swift build -c release` does not emit MLX's metallib (mlx.metallib) into the release

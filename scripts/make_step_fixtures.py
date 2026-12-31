@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Splatelier contributors
 """Writes the furniture STEP fixtures used by the STEP import tests.
 
 The files are AP214 B-reps in millimetres, Z up, as a CAD tool would export them: boxes made of
