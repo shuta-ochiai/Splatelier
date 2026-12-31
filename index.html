@@ -199,7 +199,7 @@ pre {
 pre .c { color: #8d8aa8; }
 .note { color: var(--muted); font-size: 14px; margin-top: 12px; }
 
-/* Architecture figure: a copy of scripts/architecture/architecture.html on main (keep them in step). */
+/* Architecture figure. */
 .arch-intro { color: var(--ink-2); max-width: 64ch; margin: -12px 0 32px; }
 .arch {
   --cap: #2f8a57; --cap-soft: #e1f0e5;
@@ -431,7 +431,7 @@ footer a { color: var(--ink-2); }
           <div class="arch-num">02</div>
           <h4>Poses and seeds</h4>
           <ul>
-            <li>ORB and ARKit feature tracks, loop closures</li>
+            <li>ORB and ARKit feature tracks, loop closures, wide-angle matches</li>
             <li>Bundle adjustment of poses and lens</li>
             <li>Multi-view stereo: plane sweep, census, SGM</li>
           </ul>
@@ -456,7 +456,7 @@ footer a { color: var(--ink-2); }
           <div class="arch-num">04</div>
           <h4>Mesh and export</h4>
           <ul>
-            <li>Gaussian surface depth → TSDF → Marching Cubes</li>
+            <li>Gaussian surface depth → TSDF → Marching Cubes → simplification</li>
             <li>PLY, compressed PLY, SPZ, .splat, GLB, SOG, USD</li>
             <li>Vertex-colored OBJ mesh</li>
           </ul>
@@ -547,15 +547,17 @@ footer a { color: var(--ink-2); }
       <pre><span class="c"># clone and open the project</span>
 git clone https://github.com/shuta-ochiai/Splatelier.git
 cd Splatelier
+<span class="c"># signing: set your team ID and a bundle identifier in this file</span>
+cp App/Config/Local.xcconfig.example App/Config/Local.xcconfig
 open App/Splatelier.xcodeproj
-<span class="c"># choose your team, select your device, run</span></pre>
+<span class="c"># select the Splatelier scheme and your device, run</span></pre>
     </div>
   </section>
 </div>
 
 <footer>
   <div class="wrap">
-    <span>Splatelier <a href="https://github.com/shuta-ochiai/Splatelier/releases/tag/v0.7.0">v0.7.0</a> · Apache License 2.0</span>
+    <span>Splatelier <a href="https://github.com/shuta-ochiai/Splatelier/releases/tag/v0.8.0">v0.8.0</a> · Apache License 2.0</span>
     <span><a href="https://github.com/shuta-ochiai/Splatelier">github.com/shuta-ochiai/Splatelier</a></span>
   </div>
 </footer>
@@ -563,16 +565,16 @@ open App/Splatelier.xcodeproj
 <script type="module">
 // Bump VERSION (here and in the import) whenever the viewer or the scene files change, so browsers
 // don't keep showing cached copies.
-import { SplatViewer, parseMesh, decodeSpz, gunzip } from './viewer.js?v=20261117a';
-const VERSION = '20261117a';
+import { SplatViewer, parseMesh, decodeSpz, gunzip } from './viewer.js?v=20270101a';
+const VERSION = '20270101a';
 const versioned = (url) => `${url}?v=${VERSION}`;
 
 const SCENES = {
   playground: { file: 'scenes/playground.spz', path: 'scenes/playground.path.json', cam: { target: [0.016, -1.722, -3.148], yaw: -0.747, pitch: 0.657, dist: 4.5, fovY: 56 } },
   lion:       { file: 'scenes/lion.spz',       path: 'scenes/lion.path.json', cam: { target: [0.062, -0.97, -0.889],  yaw: -2.647, pitch: 0.75,  dist: 1.9, fovY: 56 } },
-  phone:      { file: 'scenes/phone.spz',      path: 'scenes/phone.path.json', cam: { target: [-0.225, -1.376, -0.704], yaw: 1.64,  pitch: 0.774, dist: 2.3, fovY: 56 } },
+  phone:      { file: 'scenes/phone.spz',      path: 'scenes/phone.path.json', cam: { target: [0.02, -0.45, -0.72], yaw: 0.45, pitch: 0.4, dist: 1.05, fovY: 56 } },
   stump:      { file: 'scenes/stump.spz',      path: 'scenes/stump.path.json', cam: { target: [-0.322, -0.94, -1.338], yaw: 1.275, pitch: 0.6, dist: 1.3, fovY: 56 } },
-  graffiti:   { file: 'scenes/graffiti.spz',   path: 'scenes/graffiti.path.json', cam: { target: [-2.926, -0.284, -5.743], yaw: -0.862, pitch: 0.1, dist: 5.1, fovY: 56 } },
+  graffiti:   { file: 'scenes/graffiti.spz',   path: 'scenes/graffiti.path.json', cam: { target: [-2.926, -0.284, -5.743], yaw: -0.3, pitch: 0.1, dist: 4.8, fovY: 56 } },
 };
 
 const status = document.getElementById('status');
