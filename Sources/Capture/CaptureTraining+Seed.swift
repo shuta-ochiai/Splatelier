@@ -127,6 +127,22 @@ extension CaptureTraining {
         return result
     }
 
+    /// The seed points training starts from, with `train`'s defaults, for `export-colmap`: the geometry's MVS cloud fused
+    /// with the capture's LiDAR points, and the BA points where both left a gap (`captureLiDAROrSyntheticSeed`).
+    /// It takes the geometry's MVS cloud, so call it once per geometry.
+    public static func seedPoints(
+        geometry: CaptureGeometry, maxPoints: Int?, log: (String) -> Void
+    ) -> (positions: MLXArray, colors: MLXArray) {
+        let (positions, colors) = captureLiDAROrSyntheticSeed(
+            scene: geometry.scene, sceneScale: geometry.sceneScale, syntheticSparseCount: 5_000, seed: 0,
+            extraSeedClouds: geometry.takeSeedCloud().map { [$0] } ?? [],
+            // The MVS cloud's own voxel where that is the finer one, as in `train`.
+            fusionVoxelSize: Swift.min(seedFusionVoxelSize, geometry.mvsVoxelSize ?? seedFusionVoxelSize),
+            maxPoints: maxPoints, sparseGapFill: true, log: log)
+        eval(positions, colors)
+        return (positions, colors)
+    }
+
     /// PocketGS Operator I disc-like init (K_n=16, K_s=3, r_normal=0.3), with opacity
     /// `AppPreset.seedOpacity` instead of the paper's 0.1. The MVS seed is dense, so there is no
     /// eq. 6 scale limit (initScale 1.0, scaleCap unlimited).

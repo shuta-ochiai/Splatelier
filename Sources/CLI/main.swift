@@ -35,6 +35,11 @@ func usage() {
     print("               (deterministic split of large visible Gaussians)")
     print("    none     — no MCMC strategy at all (raw gradient descent)")
     print("")
+    print("  splatelier instantgs-train <colmap_scene_dir> <output.ply> [--<argument> value ...]")
+    print("    Trains a COLMAP scene with the port of InstantGS and writes its PLY. The arguments are upstream's")
+    print("    (--iterations 1000, --images <folder>, --eval, --resolution <n>, --preset quality, ...); --renders <dir>")
+    print("    also writes the views of <scene>/heldout as PNGs.")
+    print("")
     print("  splatelier train-capture <dataset.valset> <output.ply> [iterations] [densification] [lambdaSSIM]")
     print("    Loads an iOS app \"Validation datasets\" entry (.valset directory = captured frames + poses + points)")
     print("    and retrains it on the Mac with the app's configuration. Pass the directory extracted from an")
@@ -57,7 +62,7 @@ func usage() {
     print("           POSE_SOURCE=capture starts BA from ARKit's streamed capture-time poses instead of the anchors'")
     print("           final ones (datasets saved since they were recorded)")
     print("         WIDE_LOOP_MODELS=<folder> turns on the wide-angle loop closure (FlexGlue models")
-    print("           made by scripts/flexglue/export_models.py), as the app's switch does")
+    print("           made by scripts/flexglue/export_models.py), as the app does when it bundles them")
     print("         BA_GUIDED_TRACKS=1 or 0 measures tracks across wide view angles from a first BA and solves again with")
     print("           them, or leaves them out (default: only with WIDE_LOOP_MODELS); the commands that redo the BA for a")
     print("           trained model read both")
@@ -76,9 +81,9 @@ func usage() {
     print("         MESH_CAMERAS_OUT=<cameras.json> writes the app's mesh cameras from this run's poses (as gs-mesh")
     print("           does from its own run's), for mesh-app")
     print("         MESH_OBJ=<path.obj> after training, builds the mesh as the app does after training: from the trained")
-    print("           Gaussians' surface depth (from training's MVS depth with GEO_REG=0); MESH_VOXEL=<m> (default")
-    print("           0.005) / MESH_TRUNC=<voxels> (default 4) / MESH_MIN_WEIGHT (default 3) /")
-    print("           MESH_MIN_COMPONENT=<tris> (default 200) / MESH_MAX_VOXELS (default 12M)")
+    print("           Gaussians' surface depth (from training's MVS depth with GEO_REG=0), with the app's")
+    print("           finest preset (MESH_PRESET=finest, fine or fixed); MESH_VOXEL=<m>, MESH_TRUNC=<voxels>, MESH_MIN_WEIGHT,")
+    print("           MESH_MIN_COMPONENT=<tris> and MESH_MAX_VOXELS change single values of the preset")
     print("         TILE_SIZE=<px> rasterizer tiles (the app's 8 by default; 8-px lists are split from sorted 16-px ones)")
     print("         FINAL_RES=<num>/<den>|full|off FINAL_FRAC=<fraction> the last fraction of the iterations at that")
     print("           resolution (off in the app; FINAL_FRAC defaults to 0.25)")
@@ -106,6 +111,18 @@ func usage() {
     print("")
     print("  splatelier dump-sparse <dataset.valset> <output.ply>")
     print("    Writes the .valset sparse points (ORB+BA refined) as a gaussian PLY for inspection in a viewer.")
+    print("")
+    print("  splatelier export-colmap <dataset.valset> <outDir>")
+    print("    Writes the views train-capture trains on as a COLMAP scene (PINHOLE, principal point centred by")
+    print("    cropping, usual 3DGS axes) with its seed points, for training with another 3DGS trainer; the views")
+    print("    it holds out go to <outDir>/heldout and the split to <outDir>/split.json (EVAL_HOLDOUT, default 8,")
+    print("    EVAL_SPLIT, VIEW_CAP, EVAL_HOLDOUT_ALL as in train-capture).")
+    print("")
+    print("  splatelier eval-holdout <exportDir> <model.ply | renders dir>...")
+    print("    Scores models trained on an export-colmap scene on its held-out views (the export's photos,")
+    print("    poses and intrinsics) with train-capture's held-out metrics. A renders dir holds PNGs of")
+    print("    <exportDir>/heldout/images (00000.png... in name order). EVAL_SET=training scores the training")
+    print("    views; EVAL_PNG=<dir> writes the first views.")
     print("")
     print("  splatelier render-poses <trained.ply> <pose_dump.json> <outDir> <frame>...")
     print("    Renders a trained PLY from the poses of a train-capture POSE_DUMP at the given frames (0-based,")
@@ -328,6 +345,35 @@ case "train":
             + "cache=\(mb(memEnd.cacheMemory))M  (start active=\(mb(memStart.activeMemory))M)")
     } catch {
         print("training failed: \(error)")
+        exit(1)
+    }
+
+case "instantgs-parity":
+    // Component checks of the InstantGS Metal port against CUDA reference dumps (InstantGSParity.swift).
+    guard args.count >= 3 else {
+        print("usage: splatelier instantgs-parity <dump folder> [step|init|structure|stats|densify|train] [options...]")
+        exit(1)
+    }
+    do {
+        try InstantGSParity.run(dump: URL(fileURLWithPath: args[2]), component: args.count > 3 ? args[3] : nil,
+                                options: Array(args.dropFirst(4)),
+                                log: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
+    } catch {
+        print("instantgs-parity failed: \(error)")
+        exit(1)
+    }
+
+case "instantgs-train":
+    // Trains a COLMAP scene with InstantGS and writes its float PLY (InstantGSTrain.swift).
+    guard args.count >= 4 else {
+        print("usage: splatelier instantgs-train <colmap_scene_dir> <output.ply> [--<upstream_argument> value ...] "
+              + "[--preset quality] [--renders <dir>]")
+        exit(1)
+    }
+    do {
+        try runInstantGSTrain(Array(args.dropFirst(2)))
+    } catch {
+        print("instantgs-train failed: \(error)")
         exit(1)
     }
 
@@ -750,6 +796,35 @@ case "dump-sparse":
             + "\(refined.baRefinedPoints?.count ?? 0), raw \(scene.sparsePoints.count)) to \(outputPLY.path)")
     } catch {
         print("dump-sparse failed: \(error)")
+        exit(1)
+    }
+
+case "export-colmap":
+    // The views train-capture trains on as a COLMAP scene for another trainer (ColmapExport.swift).
+    guard args.count >= 4 else {
+        print("usage: splatelier export-colmap <dataset.valset> <outDir>  (EVAL_HOLDOUT / EVAL_SPLIT / VIEW_CAP)")
+        exit(1)
+    }
+    do {
+        try runColmapExport(valsetURL: URL(fileURLWithPath: args[2]), outDir: URL(fileURLWithPath: args[3]),
+                            log: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
+    } catch {
+        print("export-colmap failed: \(error)")
+        exit(1)
+    }
+
+case "eval-holdout":
+    // Models trained on an export-colmap scene, scored on its held-out views (ColmapExport.swift).
+    guard args.count >= 4 else {
+        print("usage: splatelier eval-holdout <exportDir> <model.ply | renders dir>...  (EVAL_SET / EVAL_PNG)")
+        exit(1)
+    }
+    do {
+        try runHoldoutEvaluation(exportDir: URL(fileURLWithPath: args[2]),
+                                 modelURLs: args[3...].map { URL(fileURLWithPath: $0) },
+                                 log: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
+    } catch {
+        print("eval-holdout failed: \(error)")
         exit(1)
     }
 

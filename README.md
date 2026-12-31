@@ -47,6 +47,7 @@ and compiled to Metal.
   floors and tables), turn it with its rings, a two-finger twist or quarter-turn buttons.
 - **Export**: share the splats as a standard 3DGS PLY, compressed PLY, SPZ, `.splat`, glTF (GLB), SOG
   or OpenUSD (`.usda`), and the mesh (OBJ) generated from the trained scene.
+- **English and Japanese**: the app follows the language of the device.
 - **Mac tools**: retrain a capture from the app on a Mac, train and evaluate on COLMAP scenes, and
   convert PLY files from the command line.
 
@@ -81,7 +82,7 @@ and compiled to Metal.
 The **Splatelier** scheme builds the app with every feature. The **Splatelier App Store** scheme
 builds the version for the App Store (the `AppStore` configuration, with the `APP_STORE` flag): it
 stops at the trained splats, with no mesh after training and no CAD models in the viewer, and
-leaves out the experimental LiDAR depth and wide-angle loop closure (its models are not bundled),
+leaves out the experimental LiDAR depth, the wide-angle loop closure (its models are not bundled),
 validation datasets and the information that is there for development, and trains with the default
 iterations and Gaussian cap (`App/Splatelier/AppFeatures.swift`). Archive with that scheme for an App
 Store upload.
@@ -116,6 +117,9 @@ Main commands (run `splatelier` without arguments for the full usage):
 
 ```text
 train <colmap_scene_dir> <output.ply> [iterations] ...    train on a COLMAP scene
+instantgs-train <colmap_scene_dir> <output.ply> [--...]   train on a COLMAP scene with InstantGS
+export-colmap <dataset.valset> <outDir>                   write a capture as a COLMAP scene
+eval-holdout <exportDir> <model.ply>...                   score models on its held-out views
 eval | compare | render                                   evaluate on a COLMAP scene
 train-capture <dataset.valset> <output.ply> [iterations]  retrain an app capture with the app's
                                                           settings (MESH_OBJ=<path> also writes a mesh)
@@ -126,6 +130,8 @@ convert <in.ply> <out.ext> [shDegree]                     convert a PLY to compr
 ```
 
 - A capture can be saved from the app as a `.valset` dataset and shared to the Mac.
+- `instantgs-train` runs InstantGS as upstream has it, with upstream's arguments, on undistorted scenes
+  (SIMPLE_PINHOLE or PINHOLE cameras). The app does not train with it.
 - `EVAL_HOLDOUT=N` with `train-capture` holds out every Nth frame and logs PSNR.
 - Train and measure with release builds. `scripts/run-release.sh` builds release, adds MLX's
   metallib and runs the tool.
@@ -168,20 +174,20 @@ in, so this is only needed to change them.
 
 ### Wide-angle loop closure models
 
-The experimental wide-angle loop closure runs FlexGlue's descriptor and transformer as Core ML models
+The wide-angle loop closure runs FlexGlue's descriptor and transformer as Core ML models
 and its correspondence head in MLX. The models are not in the repository (about 230 MB, and the
 descriptor is a DINOv3 backbone under the [DINOv3 License](App/Splatelier/Licenses/DINOv3.txt)).
 Export them once with `python scripts/flexglue/export_models.py` (needs torch, coremltools,
 safetensors and `pip install git+https://github.com/cvg/FlexGlue`); they go to `App/FlexGlueModels/`,
-which the app build compiles and bundles when present. The app then offers the "Wide-angle loop
-closure (experimental)" switch on the capture screen; without the models it builds and runs as
-before. For `train-capture`, pass the folder as `WIDE_LOOP_MODELS=App/FlexGlueModels`.
+which the app build compiles and bundles when present. The app then closes these loops in every
+capture, and BA also measures tracks across wide view angles itself and solves again with them; without
+the models it builds and runs without both. For `train-capture`, pass the folder as `WIDE_LOOP_MODELS=App/FlexGlueModels`.
 
 For a build that is distributed, put a Core ML model key as `App/FlexGlueModels/flexglue.mlmodelkey`
 (create it in Xcode: open one of the models, Utilities → Encryption Key → Create, with the app's
 team): the models are then bundled encrypted, as the DINOv3 License asks not to invite reverse
 engineering. An encrypted model fetches its key from Apple the first time it loads, so the first
-run with the switch on needs a network connection. Keep the key out of the repository (the folder
+run needs a network connection. Keep the key out of the repository (the folder
 is ignored).
 
 ### Versions
@@ -207,9 +213,13 @@ run the tests, because most of them need a Metal GPU: run `make test` locally.
 - **Poses and seed points**: bundle adjustment over ORB and ARKit feature tracks, with loop closures
   between frames that see the same ARKit feature points (the points are eliminated by per-point QR
   and the reduced system is solved with Accelerate); the cameras are held to ARKit's frame-to-frame
-  motion more than to its absolute poses, which its own loop closure can bend; and dense seed
-  points from multi-view stereo (plane sweep + SGM, coarse to fine: the whole depth range at 1/8 of
-  the frame, then a narrow band around that depth at 1/2). With the experimental wide-angle loop closure,
+  motion more than to its absolute poses, which its own loop closure can bend; a last bundle adjustment
+  also solves the lens, one scale of ARKit's focal lengths and the radial distortion for all frames, and
+  each frame's principal point near ARKit's, as the image stabilization shifts the lens from frame to
+  frame. Captures whose photos hold few corners (a small object on a plain surface) are searched for
+  fainter corners and solved more carefully. Dense seed
+  points come from multi-view stereo (plane sweep + SGM, coarse to fine: the whole depth range at 1/8 of
+  the frame, then a narrow band around that depth at 1/2). With the wide-angle loop closure,
   frames that see the same place from directions 45° or more apart (the two faces of a sign, the
   start and end of an orbit) are matched with [FlexGlue](https://github.com/cvg/FlexGlue) on the
   Neural Engine, and a pose graph closes those loops before bundle adjustment. With the experimental LiDAR switch, LiDAR depth,
@@ -250,7 +260,11 @@ Splatelier is built on [mlx-swift](https://github.com/ml-explore/mlx-swift) (MIT
 [MetalSplatter](https://github.com/scier/MetalSplatter) (MIT, see
 [VENDORED.md](Vendor/MetalSplatter/VENDORED.md)).
 
-The experimental wide-angle loop closure runs the models of [FlexGlue](https://github.com/cvg/FlexGlue)
+`instantgs-train` is a port of [InstantGS](https://github.com/jonggul2/InstantGS) by Jongyoon Kim and
+Jungdam Won (Apache-2.0, [license text](App/Splatelier/Licenses/InstantGS.txt)) from its Python, C++ and
+CUDA code to Swift and Metal ([PARITY.md](Sources/Trainer/InstantGS/PARITY.md)).
+
+The wide-angle loop closure runs the models of [FlexGlue](https://github.com/cvg/FlexGlue)
 (MIT; its descriptor backbone is [DINOv3](https://github.com/facebookresearch/dinov3) ConvNeXt-B under
 the DINOv3 License): its transformer is exported in a layout for the Neural Engine and its
 correspondence head is ported to MLX, both from FlexGlue's code.
@@ -283,6 +297,8 @@ License 1.1: [Instrument Serif](https://github.com/Instrument/instrument-serif),
 Main papers:
 
 - [3D Gaussian Splatting for Real-Time Radiance Field Rendering](https://arxiv.org/abs/2308.04079)
+- [InstantGS: Redesigning 3D Gaussian Splatting for Subsecond Training](https://arxiv.org/abs/2612.29510):
+  the trainer of `instantgs-train`
 - [PocketGS: On-Device Training of 3D Gaussian Splatting for High Perceptual Modeling](https://arxiv.org/abs/2601.17354):
   disc-like initialization, replay cache, geometry prior
 - [3D Gaussian Splatting as Markov Chain Monte Carlo](https://arxiv.org/abs/2404.09591): densification
@@ -294,7 +310,7 @@ Main papers:
   multi-view stereo
 - [Bundle Adjustment — A Modern Synthesis](https://doi.org/10.1007/3-540-44480-7_21)
 - [FlexGlue: Sparse-to-Dense Feature Matching and Visual Disambiguation](https://arxiv.org/abs/2610.32976):
-  wide-angle loop closure (experimental)
+  wide-angle loop closure
 
 <details>
 <summary>All papers whose methods Splatelier implements</summary>
@@ -305,6 +321,7 @@ Main papers:
 | 3D Gaussian Splatting as MCMC | Kheradmand et al. 2024 |
 | EWA splatting (viewer's 2D covariance) | Zwicker et al. 2001, IEEE Visualization |
 | SteadySplats (viewer's temporal accumulation while moving) | Windisch et al. 2026, arXiv 2610.05576 |
+| InstantGS (`instantgs-train`) | Kim & Won 2026, arXiv 2612.29510 |
 | PocketGS | arXiv 2601.17354 |
 | ImprovedGS+ | arXiv 2603.08661 |
 | Mobile3DRecon | Yang et al. 2020, ISMAR |

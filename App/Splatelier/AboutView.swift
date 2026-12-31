@@ -35,6 +35,8 @@ private struct LicenseEntry: Identifiable {
 
 private let licenseEntries: [LicenseEntry] = [
     LicenseEntry(name: "Splatelier", license: "Apache-2.0", file: "Splatelier"),
+    // The trainer: a Swift and Metal port of InstantGS's code.
+    LicenseEntry(name: "InstantGS", license: "Apache-2.0", file: "InstantGS"),
     LicenseEntry(name: "MLX Swift", license: "MIT", file: "mlx-swift"),
     LicenseEntry(name: "MLX", license: "MIT", file: "mlx"),
     LicenseEntry(name: "MLX C", license: "MIT", file: "mlx-c"),

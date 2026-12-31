@@ -53,8 +53,12 @@ let package = Package(
                 .product(name: "MLXRandom", package: "mlx-swift"),
                 .product(name: "spz", package: "spz-swift"),
             ],
+            exclude: [
+                "InstantGS/PARITY.md",
+            ],
             resources: [
                 .copy("Resources/Slang"),
+                .copy("Resources/InstantGS"),
             ],
             swiftSettings: [
                 // Accelerate's current LAPACK interface. The legacy CLAPACK entry points
