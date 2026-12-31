@@ -365,9 +365,10 @@ From v0.8.0 on, Splatelier is licensed under the [GNU Affero General Public Lice
 modified version to, or let use a modified version over a network, must be able to get its complete source
 under the same license.
 
-**Commercial license**: to use the code in a product without these terms, for example in a closed-source
-app, ask for a commercial license by [opening an issue](https://github.com/shuta-ochiai/Splatelier/issues/new/choose)
-(no confidential details there, issues are public).
+**Commercial license**: if you want to use the code in a product without these terms, for example in a
+closed-source app, please get in touch:
+[open a "Commercial license" issue](https://github.com/shuta-ochiai/Splatelier/issues/new?template=commercial_license.yml).
+Issues are public, so a short note is enough; the details can be settled in private.
 
 Models, meshes and videos you make with Splatelier are yours; the license does not cover them.
 
