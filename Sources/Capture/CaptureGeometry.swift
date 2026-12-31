@@ -208,6 +208,9 @@ extension CaptureTraining {
     /// the app's configuration (`MVSMode`).
     public static func prepareGeometry(
         scene: CapturedScene,
+        // Receives the capture's cameras and points step by step, for a display (PreparationScene). Called on the
+        // threads of the stages; it must return at once. nil: nothing is computed for it.
+        progress: (@Sendable (PreparationEvent) -> Void)? = nil,
         // ORB feature cap and FAST threshold. More gives more BA points and a denser seed.
         orbMaxKeypointsPerFrame: Int = 1500,
         orbFastThreshold: Float = 0.05,
@@ -252,6 +255,8 @@ extension CaptureTraining {
     ) throws -> CaptureGeometry {
         precondition(!scene.frames.isEmpty, "CapturedScene has no frames")
         logIntake(scene: scene, log: log)
+        let reporter = progress.map { PreparationReporter(scene: scene, send: $0) }
+        reporter?.started(scene)
         // The quality filter, the pose stage and MVS take the frames one after another, and training reads only
         // its views. Release the captured images a saved dataset backs (a .valset; the app saves one before
         // training), so that the full-size frames of a whole capture are never resident together; every reader
@@ -273,7 +278,7 @@ extension CaptureTraining {
         }
 
         let intake = try GPUStage.run("intake", log: log) {
-            try filterFrames(scene: scene, frameQualityFilter: frameQualityFilter, log: log)
+            try filterFrames(scene: scene, frameQualityFilter: frameQualityFilter, reporter: reporter, log: log)
         }
         phaseMs("intake(outlier+quality)")
         ProcessMemoryProbe.mark("intake", log: log)
@@ -287,7 +292,7 @@ extension CaptureTraining {
                 useARKitTracks: true, lensDistortion: lensDistortion, wideLoopModels: wideLoopModels,
                 guidedTracks: guidedTracks ?? (wideLoopModels != nil),
                 principalPointSigma: revertToARKitPoses ? nil : principalPointSigma, focalSigma: focalSigma,
-                sparseFeatures: sparseFeatures, log: log)
+                sparseFeatures: sparseFeatures, reporter: reporter, log: log)
         }
         phaseMs("BA+geomrefine(ORB/match/loop/triangulate/BA/undistort)")
         log(memory.stageLine("poses"))
@@ -304,6 +309,12 @@ extension CaptureTraining {
             log("pose source: ARKit (BA poses discarded; frame set and undistortion kept)")
         }
 
+        if let reporter {
+            var cameras: [Int: [Float]] = [:]
+            for f in workingScene.frames { cameras[reporter.index(f)] = f.viewmat }
+            reporter.send(.posesFinished(cameras: cameras))
+        }
+
         let sceneScale = sceneScale(workingScene.frames)
         let farClip = SeedFarClip(frames: workingScene.frames, sceneScale: sceneScale, factor: seedFarClipFactor)
         // The depth maps go to disk as MVS produces them (for meshing after training).
@@ -316,8 +327,9 @@ extension CaptureTraining {
             }
             return try mvsSeedCloud(
                 scene: workingScene, parameters: mvsParameters, downscale: mvsDownscale, farClip: farClip,
-                depthMaps: depthMaps.map { file in { file.append($0) } }, log: log)
+                depthMaps: depthMaps.map { file in { file.append($0) } }, reporter: reporter, log: log)
         }
+        if let reporter, let cloud { reporter.seed(cloud) }
         if let file = depthMaps {
             do {
                 try file.finishWriting()

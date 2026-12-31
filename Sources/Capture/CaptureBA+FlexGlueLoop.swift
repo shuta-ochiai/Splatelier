@@ -120,6 +120,7 @@ extension CaptureBA {
     /// own thread (Neural Engine) while this one prepares the next frames (MLX); the transformer
     /// runs on another (Neural Engine) while this one reads out the matches (MLX) and fits the poses.
     static func flexGlueLoopPairs(scene: CapturedScene, parameters p: FlexGlueLoopParameters,
+                                  onPair: ((Int, Int, Bool) -> Void)? = nil,
                                   log: (String) -> Void) -> [FlexGlueLoopPair] {
         let start = Date()
         let candidates = flexGlueLoopCandidates(
@@ -214,6 +215,8 @@ extension CaptureBA {
             slots.signal()
             guard let tokens else { continue }
             tried += 1
+            let kept = out.count
+            defer { onPair?(a, b, out.count > kept) }
             if tokens.stoppedEarly { stopped += 1; continue }
             guard tokens.covisibility >= p.minCovisibility else { lowCovisibility += 1; continue }
             let fA = scene.frames[a], fB = scene.frames[b]

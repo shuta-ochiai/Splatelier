@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Splatelier contributors
+//
+// The reports of the preparation (PreparationEvent) change nothing in its result, and the picture made of them is the
+// right way round.
+
+import Foundation
+import Metal
+import MLX
+import simd
+import Testing
+@testable import Capture
+@testable import Trainer
+
+private final class Events: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [PreparationEvent] = []
+    func add(_ e: PreparationEvent) { lock.withLock { list.append(e) } }
+    var all: [PreparationEvent] { lock.withLock { list } }
+}
+
+@Suite(.serialized)
+struct PreparationProgressTests {
+    /// The stages one by one on the same input. The whole preparation cannot be compared: the pose solve does not
+    /// repeat bit for bit even without reports, and on this plane its small differences grow. The solver hands its state
+    /// out as values after each round.
+    @Test
+    func reportsLeaveTheStagesAsTheyAre() throws {
+        let scene = planeScene(), events = Events()
+        let reporter = PreparationReporter(scene: scene) { events.add($0) }
+        let features: [ORBPipeline.FrameFeatures] = scene.frames.map { (f: CapturedFrame) -> ORBPipeline.FrameFeatures in
+            ORBPipeline.extract(luma: CensusTransform.rgbToLuma(f.imageFloat), fastThreshold: 0.05, maxKeypoints: 500)
+        }
+        let pairs = (0..<13).map { (a: features[$0], b: features[$0 + 1], epipolar: ORBPipeline.EpipolarGuide?.none) }
+        var told: [Int: [ORBPipeline.Match]] = [:]
+        let matches = ORBPipeline.matchBatch(pairs, pairsPerEval: 5) { told[$0] = $1 }
+        #expect(matches == ORBPipeline.matchBatch(pairs) && matches == (0..<13).map { told[$0] ?? [] })
+
+        func intake(_ r: PreparationReporter?) throws -> [TimeInterval] {
+            try CaptureTraining.filterFrames(scene: scene, frameQualityFilter: .init(), reporter: r, log: { _ in }).scene.frames.map(\.timestamp)
+        }
+        #expect(try intake(nil) == intake(reporter))
+
+        func cloud(_ r: PreparationReporter?) throws -> (positions: [Float], colors: [Float], depths: [[Float]]) {
+            var depths: [[Float]] = []
+            let clip = CaptureTraining.SeedFarClip(frames: scene.frames, sceneScale: CaptureTraining.sceneScale(scene.frames), factor: 6)
+            let c = try #require(try CaptureTraining.mvsSeedCloud(
+                scene: scene, parameters: CaptureTraining.MVSMode.mvsParameters, downscale: 1, farClip: clip,
+                depthMaps: { depths.append($0.depth) }, reporter: r, log: { _ in }))
+            return (c.positions.hostValues(Float.self), c.colors.hostValues(Float.self), depths)
+        }
+        let a = try cloud(nil), b = try cloud(reporter)
+        // The cloud's points come in no fixed order.
+        func sorted(_ v: [Float]) -> [[Float]] { stride(from: 0, to: v.count, by: 3).map { Array(v[$0..<($0 + 3)]) }.sorted { $0.lexicographicallyPrecedes($1) } }
+        #expect(a.depths == b.depths && sorted(a.positions) == sorted(b.positions) && sorted(a.colors) == sorted(b.colors))
+        #expect(!a.positions.isEmpty && events.all.count > 14)
+    }
+
+    @Test
+    func stepsAreReportedInOrder() throws {
+        let events = Events()
+        let geometry = try CaptureTraining.prepareGeometry(scene: planeScene(), progress: { events.add($0) }, mvsDownscale: 1) { _ in }
+        let cloud = try #require(geometry.takeSeedCloud())
+        var order: [String] = [], finished: [Int: [Float]] = [:], read: Set<Int> = [], depths: Set<Int> = [], seeds = 0
+        for e in events.all {
+            let name: String
+            switch e {
+            case .started(let cameras, _): name = "started"; #expect(cameras.count == 14)
+            case .reading(let f): name = order.contains("kept") ? "measured" : "reading"; read.insert(f)
+            case .kept: name = "kept"
+            case .features: name = "features"
+            case .compared: name = "compared"
+            case .adjusted(_, let points, let errors): name = "adjusted"; #expect(points.count == errors.count)
+            case .posesFinished(let cameras): name = "finished"; finished = cameras
+            case .depth(let f, let points): name = "depth"; depths.insert(f); #expect(!points.isEmpty)
+            case .depthChecked: name = "checked"
+            case .seed(let points): name = "seed"; seeds = points.count
+            }
+            if order.last != name { order.append(name) }
+        }
+        #expect(order == ["started", "reading", "kept", "features", "compared", "adjusted", "finished", "depth", "checked", "seed"])
+        #expect(read.count == 14 && !depths.isEmpty && seeds == min(cloud.count, PreparationReporter.seedBudget))
+        for f in geometry.scene.frames { #expect(finished[Int(f.timestamp)] == f.viewmat) }
+    }
+
+    /// A camera 2 m before the origin, looking along -z with +y up.
+    private static let camera = PreparationCamera(viewmat: [1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 2, 0, 0, 0, 1],
+                                                  halfSize: SIMD2<Float>(0.5, 0.5), sceneDepth: 2)
+
+    @Test
+    func pictureIsUprightAndNotMirrored() throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let scene = PreparationScene(), renderer = try PreparationRenderer(scene: scene, device: device)
+        let red: UInt32 = 0x0000FF, green: UInt32 = 0x00FF00
+        scene.receive(.started(cameras: [Self.camera], points: []))
+        scene.receive(.seed(points: [PreparationPoint(SIMD3<Float>(0.5, 0, 0), color: red), PreparationPoint(SIMD3<Float>(0, 0.5, 0), color: green)]))
+        for i in 0...90 { scene.advance(to: Double(i) / 30) }   // the points have come up
+        // (x right, y down) of the picture's points where channel `c` (BGRA) stands out
+        func place(_ image: [UInt8], _ c: Int) -> SIMD2<Float>? {
+            var sum = SIMD2<Float>(0, 0), n: Float = 0
+            for y in 0..<200 { for x in 0..<200 {
+                let o = (y * 200 + x) * 4
+                if image[o + c] > 150, image[o + 3 - c] < 100 { sum += SIMD2<Float>(Float(x), Float(y)); n += 1 }
+            } }
+            return n > 0 ? sum / n : nil
+        }
+        // Through the camera: (0.5, 0) at 2 m is at half of the half width.
+        let seen = try #require(renderer.image(width: 200, height: 200, scale: 4, viewProjection: PreparationScene.viewProjection(of: Self.camera)))
+        let r = try #require(place(seen, 2)), g = try #require(place(seen, 1))
+        #expect(simd_distance(r, SIMD2<Float>(150, 100)) < 2)
+        #expect(simd_distance(g, SIMD2<Float>(100, 50)) < 2)
+        // The orbit starts behind the camera and swings; up stays up and right stays right.
+        let orbit = try #require(renderer.image(width: 200, height: 200, scale: 4))
+        let ro = try #require(place(orbit, 2)), go = try #require(place(orbit, 1))
+        #expect(go.y < ro.y - 5 && ro.x > go.x + 5)
+    }
+
+    @Test
+    func rejectedPointsAndDroppedFramesGo() throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let scene = PreparationScene(), renderer = try PreparationRenderer(scene: scene, device: device)
+        scene.receive(.started(cameras: [Self.camera, Self.camera], points: []))
+        scene.receive(.kept(frames: [0]))
+        scene.receive(.depth(frame: 0, points: [PreparationPoint(SIMD3<Float>(0, 0, 0), color: 0xFFFFFF)]))
+        scene.advance(to: 0)
+        let withFrame = scene.segments().lines.count
+        for i in 0...60 { scene.advance(to: Double(i) / 30) }
+        let before = try #require(renderer.image(width: 100, height: 100, scale: 8, viewProjection: PreparationScene.viewProjection(of: Self.camera)))
+        scene.receive(.depthChecked(frame: 0, kept: [false]))
+        scene.receive(.compared(a: 0, b: 7, kind: .loop, matched: true))   // a frame it does not know
+        for i in 0...100 { scene.advance(to: 2 + Double(i) / 30) }
+        let after = try #require(renderer.image(width: 100, height: 100, scale: 8, viewProjection: PreparationScene.viewProjection(of: Self.camera)))
+        let middle = (50 * 100 + 50) * 4
+        #expect(before[middle] > 150 && after[middle] < 90)
+        #expect(scene.segments().lines.count < withFrame)
+    }
+}

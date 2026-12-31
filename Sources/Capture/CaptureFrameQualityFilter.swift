@@ -163,9 +163,11 @@ public enum CaptureFrameQualityFilter {
 
     public static func metrics(
         frames: [CapturedFrame],
-        parameters: Parameters = Parameters()
+        parameters: Parameters = Parameters(),
+        onFrame: ((CapturedFrame) -> Void)? = nil
     ) -> [Metrics] {
         frames.enumerated().map { index, frame in
+            onFrame?(frame)
             let img = frame.imageFloat
             let sharpness = FrameSubsampler.sharpnessScore(
                 rgb: img,
@@ -255,10 +257,10 @@ public enum CaptureFrameQualityFilter {
 
     /// metrics → per-frame verdict → keep set including the minKeep top-up.
     private static func evaluate(
-        frames: [CapturedFrame], parameters: Parameters
+        frames: [CapturedFrame], parameters: Parameters, onFrame: ((CapturedFrame) -> Void)? = nil
     ) -> Evaluation? {
         let n = frames.count
-        let allMetrics = metrics(frames: frames, parameters: parameters)
+        let allMetrics = metrics(frames: frames, parameters: parameters, onFrame: onFrame)
         guard !allMetrics.isEmpty else { return nil }
 
         let sharpSorted = allMetrics.map(\.sharpness).sorted()
@@ -375,6 +377,7 @@ public enum CaptureFrameQualityFilter {
     public static func filter(
         scene: CapturedScene,
         parameters: Parameters = Parameters(),
+        onFrame: ((CapturedFrame) -> Void)? = nil,   // before each frame's image is measured
         log: (String) -> Void
     ) -> CapturedScene {
         guard parameters.enabled else {
@@ -386,7 +389,7 @@ public enum CaptureFrameQualityFilter {
             log("[FrameQuality] skipped: only \(n) frames (<\(parameters.minFrameCountForFiltering))")
             return scene
         }
-        guard let ev = evaluate(frames: scene.frames, parameters: parameters) else {
+        guard let ev = evaluate(frames: scene.frames, parameters: parameters, onFrame: onFrame) else {
             return scene
         }
         let keep = ev.keep

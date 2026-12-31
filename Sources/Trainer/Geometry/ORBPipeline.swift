@@ -137,7 +137,9 @@ public enum ORBPipeline {
     /// 300-frame capture), so `pairsPerEval` pairs of kernels are enqueued before waiting once.
     public static func matchBatch(
         _ pairs: [(a: FrameFeatures, b: FrameFeatures, epipolar: EpipolarGuide?)],
-        loweRatio: Float = 0.8, pairsPerEval: Int = 128
+        loweRatio: Float = 0.8, pairsPerEval: Int = 128,
+        // Receives the index and the matches of each pair as the evaluations finish.
+        onPair: ((Int, [Match]) -> Void)? = nil
     ) -> [[Match]] {
         precondition(pairsPerEval >= 1)
         var results: [[Match]] = []
@@ -162,6 +164,7 @@ public enum ORBPipeline {
                     matches.append(Match(queryIdx: i, trainIdx: k, distance: Int(distAB[i])))
                 }
                 results.append(matches)
+                onPair?(results.count - 1, matches)
             }
         }
         return results
