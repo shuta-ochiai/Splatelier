@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Splatelier contributors
 //
-// Going on after the system aborted GPU work of MLX (`InstantGSGPUAbort`). MLX notes a failed command
-// buffer and raises the error where the host next waits for that stream, possibly one wait late, and without an error handler it ends the process there. With one, the wait returns; the arrays
+// Going on after the system aborted GPU work of MLX (`InstantGSGPUAbort`; InstantGS's own command buffers have
+// `InstantGSRecovery`). MLX notes a failed command buffer and raises the error where the host next waits for that stream,
+// possibly one wait late, and without an error handler it ends the process there. With one, the wait returns; the arrays
 // hold whatever was in their memory, and ones evaluated later may have no memory at all. So a stage (`run`) notes the
 // error, reads its results with `hostValues`, throws at a `check` before the host uses them in a way that wrong numbers
 // could break, and is run again from its input.
@@ -42,7 +43,7 @@ public enum GPUStage {
     /// How often a stage is run again.
     static let retries = 2
 
-    /// Test hook: MLX_INJECT_ABORT="poses@3,MVS@1x3" lets the 3rd `check` of the pose stage and three
+    /// Test hook, as IGS_INJECT_ABORT: MLX_INJECT_ABORT="poses@3,MVS@1x3" lets the 3rd `check` of the pose stage and three
     /// times in a row the first one of MVS find an abort.
     private static let injectionLock = NSLock()
     nonisolated(unsafe) static var injections = InstantGSAbortInjection(

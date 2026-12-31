@@ -46,6 +46,7 @@
 		B402D65B4BEEF56A8E00485F /* mlx-swift.txt in Resources */ = {isa = PBXBuildFile; fileRef = 048A89475E71C4E8D52C87AA /* mlx-swift.txt */; };
 		B9249B43E69C7EFBB1C0D8C3 /* guide_angles.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 04A654A6F3CE144B29AC2196 /* guide_angles.mp4 */; };
 		BC9FD032C66D0912993CB11E /* SplatExportShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = F58CEA4AB0AB3B2D8C237ABD /* SplatExportShare.swift */; };
+		BCD886866DDF2ABF6D77ABD0 /* InstantGS.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0088DB5672746F6C4DDD118A /* InstantGS.txt */; };
 		C78C6BB9142D6438C43AE078 /* guide_loop.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 69CEB026472D66F4CCE4E52B /* guide_loop.mp4 */; };
 		CA3DF9EA157FB97FAAA25696 /* cadmpeg.txt in Resources */ = {isa = PBXBuildFile; fileRef = 1C69033F657662496456997A /* cadmpeg.txt */; };
 		CDA7832F7C8BC941633CC7B7 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222B06897FC2E276AB4462F4 /* DesignSystem.swift */; };
@@ -64,6 +65,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		0088DB5672746F6C4DDD118A /* InstantGS.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = InstantGS.txt; sourceTree = "<group>"; };
 		048A89475E71C4E8D52C87AA /* mlx-swift.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "mlx-swift.txt"; sourceTree = "<group>"; };
 		04A654A6F3CE144B29AC2196 /* guide_angles.mp4 */ = {isa = PBXFileReference; path = guide_angles.mp4; sourceTree = "<group>"; };
 		0AA06C0E20ABD473CA332C58 /* metal-cpp.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "metal-cpp.txt"; sourceTree = "<group>"; };
@@ -159,6 +161,7 @@
 				E3433B133989D8E7CE1C196B /* DINOv3.txt */,
 				42B4AB2B48F6A57C61E0CAE0 /* FlexGlue.txt */,
 				360CBE487E38E97640AD5677 /* fmt.txt */,
+				0088DB5672746F6C4DDD118A /* InstantGS.txt */,
 				0AA06C0E20ABD473CA332C58 /* metal-cpp.txt */,
 				0B4A6F147A19BC01C1467EFE /* MetalSplatter.txt */,
 				89FC6F25895955481C97C70D /* mlx-c.txt */,
@@ -328,6 +331,7 @@
 				34A4CF592217EB1A587AB2BE /* DINOv3.txt in Resources */,
 				E9FCD5DC22122941EEA11F21 /* FlexGlue.txt in Resources */,
 				DE745392ACCCB3773CCD98CA /* InfoPlist.xcstrings in Resources */,
+				BCD886866DDF2ABF6D77ABD0 /* InstantGS.txt in Resources */,
 				F4BF36F4032E5645840285F8 /* Localizable.xcstrings in Resources */,
 				9E182E3B3AE4A089C9DF4F69 /* MetalSplatter.txt in Resources */,
 				4D6ABE06B7B419E24CEF21B5 /* PrivacyInfo.xcprivacy in Resources */,

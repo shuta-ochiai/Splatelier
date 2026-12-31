@@ -159,7 +159,7 @@ targets:
     # Wide-angle loop closure: bundle the FlexGlue models when App/FlexGlueModels holds
     # them (made by scripts/flexglue/export_models.py). They are not in the repository (about 230 MB,
     # and the descriptor's weights are under the DINOv3 License); without them the app builds as
-    # usual and does not offer the switch. The packages are compiled here so the app loads them
+    # usual and leaves these loops open. The packages are compiled here so the app loads them
     # directly, and encrypted when App/FlexGlueModels/flexglue.mlmodelkey (a Core ML model key made
     # in Xcode for the team) is there: the license asks not to invite reverse engineering.
     # The AppStore configuration never bundles them (see `AppFeatures.wideLoopClosure`).

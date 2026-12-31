@@ -55,6 +55,7 @@ let package = Package(
             ],
             resources: [
                 .copy("Resources/Slang"),
+                .copy("Resources/InstantGS"),
             ],
             swiftSettings: [
                 // Accelerate's current LAPACK interface. The legacy CLAPACK entry points
