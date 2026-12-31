@@ -11,6 +11,7 @@ import MetalSplatter
 import Trainer
 import MLX
 import SplatIO
+import SplatViewerKit
 import simd
 
 /// The render target is non-sRGB `.bgra8Unorm`. With this format MetalSplatter composites raw sRGB
@@ -139,7 +140,9 @@ func captureSplatPNG(url: URL, outURL: URL, width: Int, height: Int) {
                 ctx.center = frame.center
                 ctx.distance = frame.distance
                 vlog("capture: center=(\(frame.center.x),\(frame.center.y),\(frame.center.z)) distance=\(frame.distance)")
-                let chunk = try SplatChunk(device: ctx.device, from: pts)
+                var chunk = try SplatChunk(device: ctx.device, from: pts)
+                chunk.filter = SplatViewerFileFilter.filter(forSplatsAt: url)
+                ctx.renderer.sortsByViewDepth = chunk.filter != .standard
                 _ = await ctx.renderer.addChunk(chunk)
             }
         } catch { vlog("capture: load failed: \(error)") }
@@ -371,7 +374,9 @@ final class SplatViewer: NSObject, MTKViewDelegate {
                     vlog("viewer: skipped \(raw.count - points.count) non-finite splats")
                 }
                 frameCamera(to: points)
-                let chunk = try SplatChunk(device: device, from: points)
+                var chunk = try SplatChunk(device: device, from: points)
+                chunk.filter = SplatViewerFileFilter.filter(forSplatsAt: url)
+                renderer.sortsByViewDepth = chunk.filter != .standard
                 await renderer.addChunk(chunk)
                 vlog("viewer: loaded \(points.count) splats from \(url.lastPathComponent)")
             } catch {

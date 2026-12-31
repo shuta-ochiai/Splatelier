@@ -14,6 +14,28 @@ public struct ChunkID: Hashable, Sendable, Equatable {
     }
 }
 
+/// LOCAL PATCH (see VENDORED.md): how a chunk's splats are filtered on screen, which should be how
+/// the renderer that trained them filtered them.
+public struct SplatScreenFilter: Sendable, Equatable {
+    /// Variance added to the diagonal of each splat's projected covariance, in square pixels.
+    public var variance: Float
+    /// Whether a splat gets fainter as the filter widens it, by sqrt(det Σ / det (Σ + variance I)),
+    /// so it keeps its light.
+    public var compensatesOpacity: Bool
+    /// Alpha below which training drew nothing. Splats that stay fainter are skipped and the others'
+    /// quads end where they reach it (the corners go a little further). 0 draws everything.
+    public var minAlpha: Float
+
+    public init(variance: Float, compensatesOpacity: Bool, minAlpha: Float) {
+        self.variance = variance
+        self.compensatesOpacity = compensatesOpacity
+        self.minAlpha = minAlpha
+    }
+
+    /// Upstream's: 0.3 px², as gsplat and Splatelier's trainer.
+    public static let standard = SplatScreenFilter(variance: 0.3, compensatesOpacity: false, minAlpha: 0)
+}
+
 /// A chunk of gaussian splats.
 /// Created externally and added to a SplatRenderer via `addChunk(_:)`.
 public struct SplatChunk: @unchecked Sendable {
@@ -30,6 +52,9 @@ public struct SplatChunk: @unchecked Sendable {
     /// The spherical harmonics degree for this chunk.
     /// All splats in a chunk share the same SH degree.
     public let shDegree: SHDegree
+
+    /// LOCAL PATCH (see VENDORED.md): set before adding the chunk to a renderer.
+    public var filter: SplatScreenFilter = .standard
 
     /// Number of splats in this chunk
     public var splatCount: Int { splats.count }

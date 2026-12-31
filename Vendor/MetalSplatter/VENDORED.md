@@ -134,6 +134,31 @@ All are marked `LOCAL PATCH` in the source.
     app's viewer sorts its foreground chunk itself, keeps that order, and recolours single splats
     in place (the crop selection highlight) instead of rebuilding the whole chunk.
 
+13. A screen filter per chunk, for splats trained with another rasterizer than gsplat's:
+    - `MetalSplatter/Sources/SplatChunk.swift`: `SplatScreenFilter` (the variance added to the projected
+      covariance, whether a splat's opacity makes up for the wider footprint, and the alpha below which
+      nothing is drawn) and `SplatChunk.filter`. `.standard` is upstream's 0.3 px² with neither, and
+      draws what it drew before the patch.
+    - `MetalSplatter/Resources/{ShaderCommon.h,SplatProcessing.h,SplatProcessing.metal}` and the three
+      `*RenderPath.metal`: the filter travels in `ChunkInfo` to `splatVertex`. With compensation, opacity
+      is scaled by sqrt(det Σ / det (Σ + variance I)) and the eigenvalue half-gap floor drops from 0.1
+      to 0.001 px² (0.1 would flatten splats below a pixel under a 0.1 px² filter). With a minimum
+      alpha, fainter splats are skipped and the quads shrink to where alpha reaches it.
+    - `MetalSplatter/Sources/SplatRenderer.swift`: `GPUChunkInfo` carries it.
+
+    `SplatViewerKit` sets it from the header comment of a PLY the InstantGS port trained
+    (`SplatViewerFileFilter`).
+
+    The sort order goes with it. `SplatRenderer.sortsByViewDepth` (`SplatRenderer.swift`,
+    `SplatSorter.swift`; off by default) sorts by depth along the view direction, upstream's other
+    `sortByDistance` branch, now chosen per renderer. Rasterizers for training sort that way, and by
+    distance the image differs from the trained one toward the borders. The viewer turns it on for the
+    same files.
+
+14. `PLYIO/Sources/PLYHeader.swift`, `PLYHeader+ascii.swift` and
+    `SplatIO/Sources/SplatPLYSceneWriter.swift`: `comments` writes header comment lines, so an edited copy
+    of a PLY keeps the comment of patch 13.
+
 Result of patches 1–4: the blend space follows the render target format. An sRGB target keeps upstream
 behaviour (linear blending). A non-sRGB target such as `.bgra8Unorm` blends sRGB-encoded
 colors, which matches training. Our viewers use `.bgra8Unorm`.

@@ -42,7 +42,7 @@ vertex FragmentIn singleStageSplatVertexShader(uint vertexID [[vertex_id]],
     Splat splat = chunk.splats[idx.splatIndex];
 
     FragmentIn out = splatVertex(splat, uniforms, vertexID % 4,
-                                 chunk.shCoefficients, chunk.shDegree,
+                                 chunk.shCoefficients, chunk.shDegree, chunk.filter,
                                  idx.splatIndex);
     out.color.rgb = colorForBlending(out.color.rgb);  // LOCAL PATCH (see VENDORED.md)
     return out;

@@ -86,6 +86,11 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
     private var cropEdits = SplatViewerCropEdits(count: 0)
     private var cropRebuild: Task<Void, Never>?
     private var sourceName = "splats"
+    /// The file's header comment that says how its splats are filtered on screen, if it has one
+    /// (`SplatViewerFileFilter`).
+    private var filterComment: String?
+    /// The file's header lines that a shared PLY keeps.
+    private var keptComments: [String] = []
     private var activeCropHandle: SplatViewerCropHandle?
     /// The ring of the Crop box being dragged, and where its rings sit meanwhile (held, so they stay
     /// under the finger as the box turns).
@@ -259,6 +264,9 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
                 self.backgroundSourcePoints = backgroundPoints
                 self.cropEdits = SplatViewerCropEdits(count: gsPoints.count)
                 self.sourceName = url?.deletingPathExtension().lastPathComponent ?? "splats"
+                self.filterComment = scene.filterComment
+                self.keptComments = scene.keptComments
+                renderer.sortsByViewDepth = SplatViewerFileFilter.filter(comment: scene.filterComment) != .standard
                 if let cropRegion = scene.cropRegion {
                     self.model.cropRegion = cropRegion
                 }
@@ -384,13 +392,14 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
         /// Chunk slot of each point, in the order of `points`.
         let slots: [Int32]
 
-        init(_ points: [SplatPoint], device: MTLDevice) throws {
+        init(_ points: [SplatPoint], device: MTLDevice, filter: SplatScreenFilter = .standard) throws {
             self.points = points
             var slots = (0..<Int32(points.count)).map { $0 }
             if points.isEmpty {
                 chunk = nil
             } else {
-                let chunk = try SplatChunk(device: device, from: points)
+                var chunk = try SplatChunk(device: device, from: points)
+                chunk.filter = filter
                 if let order = chunk.sortByLocality() {
                     for (slot, i) in order.enumerated() { slots[i] = Int32(slot) }
                 }
@@ -421,6 +430,10 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
         /// The turn that stands the splats upright in the viewer (`SplatViewerFileAxes`); the mesh
         /// has been brought into their coordinates.
         let fileUpright: simd_quatf
+        /// The main file's header comment that says how its splats are filtered on screen.
+        let filterComment: String?
+        /// The main file's header lines that a shared PLY keeps.
+        let keptComments: [String]
     }
 
     nonisolated private static func prepare(
@@ -450,6 +463,8 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
         let seed = try await read(seedURL)
         // The seed is written like the main PLY, so the main one decides for both.
         let fileUpright = SplatViewerFileAxes.uprightRotation(forSplatsAt: url)
+        let filterComment = SplatViewerFileFilter.comment(forSplatsAt: url)
+        let fileFilter = SplatViewerFileFilter.filter(comment: filterComment)
         var mesh: LoadedMesh?
         var meshError: Error?
         if let meshURL {
@@ -477,7 +492,7 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
         // Camera markers are normally only on the seed side, but allow both.
         let cameraPoints = main.camera + seed.camera
         let framePoints = !gsPoints.isEmpty ? gsPoints : (seed.scene + cameraPoints)
-        let gs = try PreparedSplats(gsPoints, device: device)
+        let gs = try PreparedSplats(gsPoints, device: device, filter: fileFilter)
         // What the capture looked at, from its cameras and the surface of the splats, and with it
         // where the orbit turns on the opening view. Nothing else reads the chunk yet.
         var subject: SplatViewerSubject?
@@ -500,7 +515,7 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
         }
         return PreparedScene(
             gs: gs,
-            background: try PreparedSplats(backgroundPoints, device: device),
+            background: try PreparedSplats(backgroundPoints, device: device, filter: fileFilter),
             seed: try PreparedSplats(seed.scene, device: device),
             camera: try PreparedSplats(cameraPoints, device: device),
             cropRegion: gsPoints.isEmpty
@@ -516,7 +531,8 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
             cad: cad,
             cadHalfExtent: cad.map { boxHalfExtent($0.positions) } ?? .zero,
             cadError: cadError,
-            fileUpright: fileUpright)
+            fileUpright: fileUpright,
+            filterComment: filterComment, keptComments: SplatViewerFileFilter.keptComments(forSplatsAt: url))
     }
 
     private enum TrailingSplatKey: String {
@@ -1040,7 +1056,7 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
         let isEdited = cropEdits.isEdited || !grade.isIdentity
         let shareItem = isEdited
             ? Self.editedShareItem(
-                kept: kept, source: source, background: background, grade: grade,
+                kept: kept, source: source, background: background, grade: grade, comments: keptComments,
                 export: model.cropExport, name: sourceName)
             : nil
         model.setCropState(edited: cropEdits.isEdited, canUndo: cropEdits.canUndo, shareItem: shareItem)
@@ -1102,6 +1118,7 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
         guard let renderer else { return }
         let previous = cropRebuild
         let device = self.device
+        let filter = SplatViewerFileFilter.filter(comment: filterComment)
         let tinted = model.isCropping
         cropRebuild = Task { [weak self] in
             await previous?.value
@@ -1125,11 +1142,12 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
             let built = await Task.detached(priority: .userInitiated) {
                 () -> Result<(SplatChunk, [Int32]), Error> in
                 Result {
-                    let chunk = try SplatChunk(device: device, from: kept.indices.map { i in
+                    var chunk = try SplatChunk(device: device, from: kept.indices.map { i in
                         Self.displayed(
                             source[Int(kept[i])], grade: grade,
                             highlighted: highlighted.contains(Int32(i)), tinted: tinted)
                     })
+                    chunk.filter = filter
                     // Sorted here rather than in addChunk, to keep where each splat went.
                     var slotOfKept = (0..<Int32(kept.count)).map { $0 }
                     if let order = chunk.sortByLocality() {
@@ -1163,12 +1181,13 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
     /// written from the edits as they were when the entry was made.
     private static func editedShareItem(
         kept: [UInt32], source: [SplatPoint], background: [SplatPoint], grade: SplatViewerColorGrade,
-        export: SplatViewerCropExport?, name: String
+        comments: [String], export: SplatViewerCropExport?, name: String
     ) -> SplatViewerShareItem {
         // Every option writes the edited PLY when it is picked. The PLY is the first option, and
         // each format the app offers is converted from that same PLY.
         let writePLY: @Sendable () async throws -> URL = {
-            try await writeEditedPLY(kept.map { grade.apply(to: source[Int($0)]) } + background, name: name)
+            try await writeEditedPLY(
+                kept.map { grade.apply(to: source[Int($0)]) } + background, name: name, comments: comments)
         }
         var options = [SplatViewerShareItem.Option(title: "PLY", prepare: writePLY)]
         for format in export?.formats ?? [] {
