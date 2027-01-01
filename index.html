@@ -62,7 +62,11 @@ header.top { display: flex; align-items: center; justify-content: space-between;
 
 .hero { padding: 40px 0 28px; }
 .eyebrow { font: 500 13px/1 "IBM Plex Mono", ui-monospace, monospace; letter-spacing: .18em; text-transform: uppercase; color: var(--accent); }
-h1 { font: 400 clamp(44px, 7vw, 84px)/1.02 "Instrument Serif", Georgia, serif; letter-spacing: -.01em; margin: 16px 0 18px; max-width: 14ch; }
+/* The headings break where their <br> are; .narrow: on phones only. */
+br.narrow { display: none; }
+@media (max-width: 640px) { br.narrow { display: inline; } }
+h1 { font: 400 clamp(44px, 7vw, 84px)/1.02 "Instrument Serif", Georgia, serif; letter-spacing: -.01em; margin: 16px 0 18px; text-wrap: balance; }
+@media (max-width: 400px) { h1 { font-size: 11.4vw; } }
 .lede { font-size: clamp(17px, 2vw, 20px); color: var(--ink-2); max-width: 46ch; margin: 0 0 28px; }
 .cta { display: flex; flex-wrap: wrap; gap: 12px; }
 .btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 999px; font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid var(--line); color: var(--ink); background: var(--card); }
@@ -170,7 +174,7 @@ section { padding: 72px 0 8px; }
   color: #8d8aa8; font: 13px/1.4 "IBM Plex Mono", monospace; border: 1px dashed #4a4c6a;
   border-radius: 8px; padding: 8px 12px;
 }
-h2 { font: 400 clamp(34px, 4.5vw, 52px)/1.1 "Instrument Serif", Georgia, serif; margin: 12px 0 28px; max-width: 22ch; }
+h2 { font: 400 clamp(34px, 4.5vw, 52px)/1.1 "Instrument Serif", Georgia, serif; margin: 12px 0 28px; text-wrap: balance; }
 .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; counter-reset: step; }
 @media (max-width: 900px) { .steps { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 560px) { .steps { grid-template-columns: 1fr; } }
@@ -306,7 +310,7 @@ footer a { color: var(--ink-2); }
 
   <div class="hero">
     <div class="eyebrow">iOS · 3D Gaussian Splatting</div>
-    <h1>Gaussian splats, made on your iPhone.</h1>
+    <h1>Gaussian splats,<br> made on your iPhone.</h1>
     <p class="lede">Walk around an object, and Splatelier captures, trains and shows it as a 3D Gaussian Splatting scene. Everything runs on the device: no server, no upload, no desktop GPU.</p>
     <div class="cta">
       <a class="btn primary" href="https://github.com/shuta-ochiai/Splatelier">
@@ -342,7 +346,7 @@ footer a { color: var(--ink-2); }
 
   <section id="capture">
     <div class="eyebrow">Guided capture</div>
-    <h2>See what you have covered while you capture.</h2>
+    <h2>See what you have covered<br> while you capture.</h2>
     <article class="tool capture-card">
       <div class="media capture-media"><video data-ambient src="media/capture.mp4?v=20261117a" poster="media/capture.jpg?v=20261117a" muted loop playsinline preload="none" disablepictureinpicture disableremoteplayback tabindex="-1" aria-label="Capture replay: the white camera view fills in with colored splats as the phone moves along a painted wall"></video></div>
       <div>
@@ -353,7 +357,7 @@ footer a { color: var(--ink-2); }
 
   <section id="edit">
     <div class="eyebrow">Mesh and editing</div>
-    <h2>More than splats: a mesh, and the tools to tidy up.</h2>
+    <h2>More than splats: a mesh,<br> and the tools to tidy up.</h2>
     <div class="showcase">
       <article class="tool wide">
         <div class="media mesh-view" id="mesh-view">
@@ -387,7 +391,7 @@ footer a { color: var(--ink-2); }
 
   <section id="how">
     <div class="eyebrow">How it works</div>
-    <h2>From a short walk-around to a 3D scene.</h2>
+    <h2>From a short walk-around<br> to a 3D scene.</h2>
     <div class="steps">
       <div class="step">
         <h3>Capture</h3>
@@ -410,7 +414,7 @@ footer a { color: var(--ink-2); }
 
   <section id="architecture">
     <div class="eyebrow">Architecture</div>
-    <h2>One Swift codebase, from ARKit to the GPU.</h2>
+    <h2>One Swift codebase,<br> from ARKit to the GPU.</h2>
     <p class="arch-intro">The app and a Mac command-line tool share the same libraries. Capture talks to ARKit and turns a capture into poses and seed points, Trainer does the heavy lifting on the GPU, and SplatViewerKit shows the result. The trainer is a port of InstantGS to Metal; bundle adjustment, multi-view stereo and meshing are Slang kernels compiled to Metal and run through MLX.</p>
     <figure class="arch" aria-label="Splatelier architecture: the capture-to-viewer pipeline, and the modules and runtime it is built on">
       <div class="arch-label">Pipeline · all on the iPhone</div>
@@ -503,7 +507,7 @@ footer a { color: var(--ink-2); }
 
   <section>
     <div class="eyebrow">Features</div>
-    <h2>Everything stays on the phone.</h2>
+    <h2>Everything stays<br class="narrow"> on the phone.</h2>
     <div class="features">
       <div class="feature">
         <h3>Guided capture</h3>
