@@ -197,7 +197,8 @@ extension TrainingDriver {
     /// index, rendered with Splatelier's renderer at `tileSize`. The training takes the targets out of `depthTargets`
     /// and keeps one copy of each map.
     ///
-    /// `preview` gets a picture of the model every few seconds, drawn between two steps; nil: none.
+    /// `preview` gets a picture of the model every few seconds, drawn between two steps; nil: none. `splats` copies the
+    /// splats every few steps, for a display that draws them itself.
     ///
     /// The whole run is one autorelease pool: Metal command buffers are autoreleased and keep every buffer they
     /// bound alive, so without it the storage and the replaced buffers would outlive the trainer on a thread
@@ -206,7 +207,7 @@ extension TrainingDriver {
         scene: InstantGSScene, options: InstantGSOptions, variant: InstantGSVariant? = nil,
         depthTargets: InstantGSDepthTargets = InstantGSDepthTargets(), tileSize: Int = 16, renderCameras: [InstantGSCamera] = [],
         logEvery: Int = 10, preTrainingStart: Date = Date(),
-        onThermalThrottle: ((ThermalThrottleState) -> Void)? = nil, preview: InstantGSPreview? = nil,
+        onThermalThrottle: ((ThermalThrottleState) -> Void)? = nil, preview: InstantGSPreview? = nil, splats: InstantGSSplatStream? = nil,
         log: (String) -> Void
     ) throws -> InstantGSRun {
         let memory = MemoryFootprintSampler(interval: 0.02, resetMLXPeak: false)
@@ -214,7 +215,7 @@ extension TrainingDriver {
             try trainInstantGSInPool(scene: scene, options: options, variant: variant, depthTargets: depthTargets,
                                      tileSize: tileSize, renderCameras: renderCameras, logEvery: logEvery,
                                      preTrainingStart: preTrainingStart, onThermalThrottle: onThermalThrottle,
-                                     preview: preview, log: log)
+                                     preview: preview, splats: splats, log: log)
         }
         log(memory.stageLine("training"))
         ProcessMemoryProbe.mark("InstantGS released", log: log)
@@ -224,7 +225,8 @@ extension TrainingDriver {
     private static func trainInstantGSInPool(
         scene: InstantGSScene, options: InstantGSOptions, variant: InstantGSVariant?, depthTargets: InstantGSDepthTargets,
         tileSize: Int, renderCameras: [InstantGSCamera], logEvery: Int, preTrainingStart: Date,
-        onThermalThrottle: ((ThermalThrottleState) -> Void)?, preview: InstantGSPreview?, log: (String) -> Void
+        onThermalThrottle: ((ThermalThrottleState) -> Void)?, preview: InstantGSPreview?, splats: InstantGSSplatStream?,
+        log: (String) -> Void
     ) throws -> InstantGSRun {
         let plan = instantGSMemoryPlan
         var options = plan.options(options)
@@ -254,12 +256,15 @@ extension TrainingDriver {
                    scene.views.count, trainer.storage.count, scene.radius, options.iterations))
         log(String(format: "[timing] === pre-training total = %.2fs (training starts) ===",
                    Date().timeIntervalSince(preTrainingStart)))
+        splats?.attach(to: trainer)
         let report = try runInstantGSLoop(trainer, iterations: options.iterations, terms: terms, logEvery: logEvery,
-                                          onThermalThrottle: onThermalThrottle, preview: preview, log: log)
+                                          onThermalThrottle: onThermalThrottle, preview: preview, splats: splats, log: log)
+        splats?.afterStep(trainer, iteration: options.iterations, finished: true)
         ProcessMemoryProbe.mark("InstantGS loop", log: log)
         log(String(format: "[InstantGS] trained in %.2f s (loop + finalize): %d Gaussians, peak Metal allocation %.0f MB",
                    report.trainSeconds, report.gaussianCount, Double(report.peakAllocatedBytes) / (1024 * 1024)))
         if let preview { log(preview.summary(trainSeconds: report.trainSeconds)) }
+        if let splats { log(splats.summary(trainSeconds: report.trainSeconds)) }
         if let recovery = trainer.recovery { log(recovery.summary(trainSeconds: report.trainSeconds)) }
         try terms?.logReport(trainer, log: log)
         if trainer.overflowReplays > 0 {
@@ -300,7 +305,8 @@ extension TrainingDriver {
     /// The training loop with what the app does between two steps: progress lines, the preview and the thermal guard.
     private static func runInstantGSLoop(
         _ trainer: InstantGSTrainer, iterations: Int, terms: InstantGSVariantTerms?, logEvery: Int,
-        onThermalThrottle: ((ThermalThrottleState) -> Void)?, preview: InstantGSPreview?, log: (String) -> Void
+        onThermalThrottle: ((ThermalThrottleState) -> Void)?, preview: InstantGSPreview?, splats: InstantGSSplatStream?,
+        log: (String) -> Void
     ) throws -> InstantGSTrainingReport {
         var thermal = ThermalGovernor(seriousThrottleFactor: 1.0, onChange: onThermalThrottle)
         var stepStart = Date()
@@ -313,6 +319,7 @@ extension TrainingDriver {
                 if iteration % logEvery == 0 { log("iter \(iteration): \(trainer.storage.count) gaussians (InstantGS)") }
                 terms?.logProgress(iteration: iteration, log: log)
                 preview?.afterStep(trainer, log: log)
+                splats?.afterStep(trainer, iteration: iteration)
                 if iteration + 1 < iterations {
                     thermal.beforeStep(iteration: iteration + 1, lastStepSeconds: stepSeconds, log: log)
                 }

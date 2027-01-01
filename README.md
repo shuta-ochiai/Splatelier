@@ -123,6 +123,8 @@ eval | compare | render                                   evaluate on a COLMAP s
 train-capture <dataset.valset> <output.ply>               retrain an app capture as the app does
                                                           (MESH_OBJ=<path> also writes a mesh)
 preparation-video <dataset.valset> <folder>               videos of what the app shows before training
+processing-film record <dataset.valset> <folder>          keeps what a display of training and meshing gets;
+processing-film draw <folder> <video.mp4>                 the video from it
 view | capture | stats | cull                             viewer and PLY tools
 view-cad <model.step> [splats.ply]                        place a STEP model over splats in a window
 convert <in.ply> <out.ext> [shDegree]                     convert a PLY to compressed PLY, SPZ, .splat,

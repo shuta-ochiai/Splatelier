@@ -24,6 +24,7 @@ public final class CaptureGeometry: @unchecked Sendable {
 
     private let lock = NSLock()
     private var seedCloud: CaptureTraining.SeedCloud?
+    private var keepsSeedCloud = false
 
     init(capturedFrameCount: Int, scene: CapturedScene,
          sceneScale: Float, mvsVoxelSize: Float?, seedCloud: CaptureTraining.SeedCloud?,
@@ -51,9 +52,12 @@ public final class CaptureGeometry: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         let cloud = seedCloud
-        seedCloud = nil
+        if !keepsSeedCloud { seedCloud = nil }
         return cloud
     }
+
+    /// Training can start from this geometry more than once (comparisons): the seed point cloud stays.
+    public func keepSeedCloud() { lock.withLock { keepsSeedCloud = true } }
 }
 
 /// MVS depth maps written to a temporary file as MVS produces them (7 bytes per MVS pixel, about

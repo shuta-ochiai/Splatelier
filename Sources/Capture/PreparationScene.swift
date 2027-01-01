@@ -516,6 +516,7 @@ public final class PreparationScene: @unchecked Sendable {
         let heights = points.map(\.y).sorted()
         guard !heights.isEmpty else { return }
         let low = heights[heights.count / 50], high = max(low + 1e-3, heights[heights.count - 1 - heights.count / 50]), t = now
+        ground = low
         change(.seed) { l in
             l.vertices = points.map { (p: PreparationPoint) -> PointVertex in
                 let birth = t + 1.6 * max(0, min(1, (p.y - low) / (high - low)))
@@ -525,6 +526,18 @@ public final class PreparationScene: @unchecked Sendable {
             }
         }
         set(.depth, 0); set(.adjusted, 0); set(.captured, 0)
+    }
+
+    // MARK: After the preparation (ProcessingRenderer)
+
+    /// The training's splats take the place of the points they start from.
+    func fadeSeed() { set(.seed, 0) }
+
+    /// Lights the camera with this pose, and rays to some of the points measured from it.
+    func flash(viewmat: [Float], points: [PreparationPoint]) {
+        let at = PreparationReporter.pose(viewmat).center, places = poses
+        guard let i = places.indices.min(by: { simd_distance_squared(places[$0].center, at) < simd_distance_squared(places[$1].center, at) }) else { return }
+        light(i, rays: points.map(\.position))
     }
 
     // MARK: State at the current time
@@ -554,11 +567,13 @@ public final class PreparationScene: @unchecked Sendable {
     }
 
     var time: Float { now }
+    /// The height of the lowest points training starts from.
+    public private(set) var ground: Float = -.greatestFiniteMagnitude
     /// The center and the radius of what the cameras are around.
-    var subject: SIMD4<Float> { SIMD4<Float>(centerGoal, radiusGoal) }
+    public var subject: SIMD4<Float> { SIMD4<Float>(centerGoal, radiusGoal) }
 
     /// From the center of the orbit to the eye.
-    private var viewDirection: SIMD3<Float> {
+    var viewDirection: SIMD3<Float> {
         let speed: Float = 0.12, elevation: Float = 0.42
         let angle = sweep.isFinite ? azimuth + sweep * sin(phase * speed / sweep) : azimuth + phase * speed
         return SIMD3<Float>(sin(angle) * cos(elevation), sin(elevation), cos(angle) * cos(elevation))
@@ -668,7 +683,7 @@ public final class PreparationScene: @unchecked Sendable {
         }
         if let w = widePair { showPair(w, grown: min(1, (now - w.at) / Self.growSeconds)) }
         if let l = leavingPair { showPair(l.pair, grown: max(0, 1 - (now - l.since) / Self.growSeconds)) }
-        if let r = rays, widePair == nil, stage == .comparing || stage == .depth {
+        if let r = rays, widePair == nil, stage == .comparing || stage == .depth || stage == .seed {
             let fade = max(0, 1 - (now - r.at) / 0.6)
             for p in r.points where fade > 0 {
                 line(poses[r.frame].center, p, Self.packed(Self.lavender, 0.25 * fade), Self.packed(Self.lavender, 0.05 * fade), 1, inFront: true)

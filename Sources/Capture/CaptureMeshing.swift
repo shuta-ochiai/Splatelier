@@ -173,15 +173,17 @@ public enum CaptureMeshing {
         parameters: Parameters = Parameters(),
         depth: GaussianOpacityField.DepthParameters = .init(profile: .stochasticSolid),
         depthClipFactor: Float = 2.5,
+        progress: MeshingReporter? = nil,
         log: (String) -> Void = { print($0) }
     ) throws -> TriangleMesh? {
         try GPUStage.run("mesh", log: log) {
             var views = try GaussianOpacityField.surfaceDepthViews(
-                model: model, cameras: cameras, shDegree: shDegree, parameters: depth, log: log)
+                model: model, cameras: cameras, shDegree: shDegree, parameters: depth, onView: progress.map { p in { p.measured($0) } }, log: log)
             var parameters = parameters
             parameters.minWeight = parameters.minWeight(views: views.count, of: cameras.count)
-            var built = try mesh(releasingSurfaceDepth: &views, parameters: parameters, depthClipFactor: depthClipFactor, log: log)
+            var built = try mesh(releasingSurfaceDepth: &views, parameters: parameters, depthClipFactor: depthClipFactor, progress: progress, log: log)
             if let finish { built?.apply(finish) }
+            if let progress, let built { progress.finished(built) }
             return built
         }
     }
@@ -204,13 +206,14 @@ public enum CaptureMeshing {
         releasingSurfaceDepth views: inout [CostVolumeMVS.DepthView],
         parameters: Parameters = Parameters(),
         depthClipFactor: Float = 2.5,
+        progress: MeshingReporter? = nil,
         log: (String) -> Void = { print($0) }
     ) throws -> TriangleMesh? {
         var parameters = parameters
         if depthClipFactor > 0, let median = GaussianOpacityField.medianDepth(views) {
             parameters.tsdf.allocationMaxDepth = depthClipFactor * median
         }
-        return try mesh(releasingDepthViews: &views, parameters: parameters, log: log)
+        return try mesh(releasingDepthViews: &views, parameters: parameters, progress: progress, log: log)
     }
 
     /// Builds a mesh from a capture's geometry. nil if MVS produced no depth / no surface remains.
@@ -246,6 +249,7 @@ public enum CaptureMeshing {
     static func mesh(
         releasingDepthViews views: inout [CostVolumeMVS.DepthView],
         parameters: Parameters,
+        progress: MeshingReporter? = nil,
         log: (String) -> Void
     ) throws -> TriangleMesh? {
         guard !views.isEmpty else {
@@ -264,7 +268,9 @@ public enum CaptureMeshing {
                 releasing: &views, parameters: tsdf, slabVoxels: parameters.slabVoxels, log: log,
                 body: { slab, offset, owned in
                     builder.add(volume: slab, minWeight: parameters.minWeight, voxelZOffset: offset, ownedVoxelZ: owned)
+                    progress?.built(builder, end: slab.origin.z + Float(offset + owned) * slab.voxelSize)
                 }) else { return nil }
+            progress?.built(builder, end: .greatestFiniteMagnitude)
             t1 = Date()
             mesh = builder.finish()
             voxelSize = fused.voxelSize

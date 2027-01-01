@@ -216,6 +216,8 @@ switch args[1] {
 case "train-capture":
     runTrainCaptureCommand(args: args)
 
+case "processing-film":   // the same for the training and the mesh after it (ProcessingFilm.swift)
+    runProcessingFilmCommand(args: args)
 case "preparation-video":   // what the app shows while it prepares a capture for training (PreparationVideo.swift)
     runPreparationVideoCommand(args: args)
 

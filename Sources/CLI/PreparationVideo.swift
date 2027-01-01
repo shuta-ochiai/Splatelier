@@ -15,7 +15,7 @@ import MLX
 import Trainer
 
 /// Keeps the events with their times. `record` is called on the threads of the stages.
-private final class PreparationRecorder: @unchecked Sendable {
+final class PreparationRecorder: @unchecked Sendable {
     private let lock = NSLock(), start = Date()
     private var list: [(time: Double, event: PreparationEvent)] = []
     func record(_ event: PreparationEvent) {
@@ -26,7 +26,7 @@ private final class PreparationRecorder: @unchecked Sendable {
 }
 
 /// The stages' lengths in a video (s).
-private struct PreparationTimes {
+struct PreparationTimes {
     var idle = 4.0, reading = 4.0, comparing = 54.0, adjusting = 16.0, depth = 14.0, seed = 5.0
     var total: Double { idle + reading + comparing + adjusting + depth + seed }
     /// 20 s; the correction keeps the time to be followed.
@@ -69,7 +69,7 @@ private struct PreparationTimes {
     }
 }
 
-private func caption(_ stage: PreparationScene.Stage) -> String {
+func caption(_ stage: PreparationScene.Stage) -> String {
     switch stage {
     case .waiting: return ""
     case .reading: return "Reading the photos"
@@ -81,7 +81,7 @@ private func caption(_ stage: PreparationScene.Stage) -> String {
 }
 
 /// Writes `lines` centered at the bottom of a BGRA picture.
-private func write(_ lines: [(text: String, size: CGFloat, color: CGColor)], on base: UnsafeMutableRawPointer, width: Int, height: Int, row: Int) {
+func writeCaption(_ lines: [(text: String, size: CGFloat, color: CGColor)], on base: UnsafeMutableRawPointer, width: Int, height: Int, row: Int) {
     guard let c = CGContext(data: base, width: width, height: height, bitsPerComponent: 8, bytesPerRow: row, space: CGColorSpaceCreateDeviceRGB(),
                             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return }
     var y: CGFloat = 36
@@ -141,7 +141,7 @@ private func writePreparationVideo(_ events: [(time: Double, event: PreparationE
             bytes.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Void in
                 for y in 0..<height { (base + y * row).copyMemory(from: raw.baseAddress! + y * width * 4, byteCount: width * 4) }
             }
-            write([(caption(scene.stage), 34, CGColor(red: 1, green: 1, blue: 1, alpha: 1))], on: base, width: width, height: height, row: row)
+            writeCaption([(caption(scene.stage), 34, CGColor(red: 1, green: 1, blue: 1, alpha: 1))], on: base, width: width, height: height, row: row)
         }
         CVPixelBufferUnlockBaseAddress(buffer, [])
         while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.002) }

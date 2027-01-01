@@ -92,7 +92,7 @@ extension CaptureTraining {
         options: InstantGSOptions, variant: InstantGSVariant? = nil, toneFinish: Bool, removeHaze: Bool, maxInitGaussians: Int?,
         tileSize: Int, outputPLY: URL?, thumbnailPNG: URL?,
         seedInspectionPLY: URL?, preTrainingStart: Date, onThermalThrottle: ((ThermalThrottleState) -> Void)?,
-        onPreview: ((TrainingPreviewFrame) -> Void)?, log: (String) -> Void
+        onPreview: ((TrainingPreviewFrame) -> Void)?, splats: InstantGSSplatStream?, log: (String) -> Void
     ) throws -> TrainingDriver.Result {
         let maxInit = maxInitGaussians ?? AppPreset.initialGaussianCap(cap: AppPreset.defaultGaussianCap)
         let (_, turned, colors) = CaptureColmapLayout.seedPoints(geometry: geometry, maxInitGaussians: maxInit, log: log) {
@@ -137,6 +137,7 @@ extension CaptureTraining {
                 InstantGSPreview(views: training.map { .init(camera: instantGSView($0).camera, viewmat: $0.frame.viewmat) },
                                  onFrame: onFrame)
             },
+            splats: splats,
             log: log)
         ProcessMemoryProbe.mark("InstantGS returned", log: log)
         // The training views for the thumbnail and the training-view scores.
