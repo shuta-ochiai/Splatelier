@@ -9,9 +9,12 @@ import simd
 import Trainer
 
 public enum MeshingEvent: Sendable {
+    /// From the beginning: the first event, and again when the system aborted the GPU's work (GPUStage).
+    case started
     /// Points of the surface measured from a view (row-major world→camera).
     case measured(viewmat: [Float], points: [PreparationPoint])
-    /// The triangles of the next slab, coarser; the surface is done up to the height `end` along z.
+    /// The triangles of the next slab, coarser; the surface is done up to the height `end` along z
+    /// (`greatestFiniteMagnitude`: all of it).
     case built(piece: TriangleMesh, end: Float, triangles: Int)
     /// The mesh cleaned and simplified.
     case finished(TriangleMesh)
@@ -31,6 +34,11 @@ public final class MeshingReporter {
     public init(subject: SIMD4<Float>, send: @escaping (MeshingEvent) -> Void) {
         (center, reach, self.send) = (SIMD3<Float>(subject.x, subject.y, subject.z), MeshScene.far * subject.w, send)
         coarsener = MeshCoarsener(cell: 2 * reach / Self.cells, center: center, reach: reach)
+    }
+
+    func started() {
+        coarsener = MeshCoarsener(cell: 2 * reach / Self.cells, center: center, reach: reach)
+        send(.started)
     }
 
     private func timed(_ event: () -> MeshingEvent) {

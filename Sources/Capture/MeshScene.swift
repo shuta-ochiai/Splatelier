@@ -18,7 +18,47 @@ public final class MeshScene {
         /// 8 bits a channel; the normal's x, y, z signed.
         var color: UInt32, normal: UInt32
     }
-    private struct Part { var vertices: MTLBuffer, indices: MTLBuffer, count: Int }
+    struct Part { var vertices: MTLBuffer, indices: MTLBuffer, count: Int }
+    /// An event with its triangles in buffers: made before it reaches the drawing thread, as the finished mesh has many.
+    enum Update {
+        case started
+        case measured(viewmat: [Float], points: [PreparationPoint])
+        case built(Part?, end: Float, triangles: Int)
+        case finished(Part?, triangles: Int)
+
+        init(_ event: MeshingEvent, device: MTLDevice) {
+            switch event {
+            case .started: self = .started
+            case .measured(let viewmat, let points): self = .measured(viewmat: viewmat, points: points)
+            case .built(let piece, let end, let n): self = .built(MeshScene.part(piece, device), end: end, triangles: n)
+            case .finished(let mesh): self = .finished(MeshScene.part(mesh, device), triangles: mesh.triangleCount)
+            }
+        }
+    }
+    /// Compiled ahead of the first event, off the drawing thread.
+    struct Shaders {
+        let mesh: MTLRenderPipelineState, points: MTLRenderPipelineState, written: MTLDepthStencilState
+
+        init(device: MTLDevice) throws {
+            let library = try device.makeLibrary(source: MeshScene.shaderSource, options: nil)
+            func pipeline(_ vertex: String, _ fragment: String) throws -> MTLRenderPipelineState {
+                let d = MTLRenderPipelineDescriptor()
+                d.vertexFunction = library.makeFunction(name: vertex)
+                d.fragmentFunction = library.makeFunction(name: fragment)
+                d.colorAttachments[0]?.pixelFormat = PreparationRenderer.colorFormat
+                d.depthAttachmentPixelFormat = PreparationRenderer.depthFormat
+                d.rasterSampleCount = PreparationRenderer.samples
+                d.isAlphaToCoverageEnabled = true
+                return try device.makeRenderPipelineState(descriptor: d)
+            }
+            mesh = try pipeline("mesh_scene_vertex", "mesh_scene_fragment")
+            points = try pipeline("mesh_scene_point_vertex", "mesh_scene_point_fragment")
+            let depth = MTLDepthStencilDescriptor()
+            (depth.depthCompareFunction, depth.isDepthWriteEnabled) = (.lessEqual, true)
+            guard let state = device.makeDepthStencilState(descriptor: depth) else { throw CocoaError(.featureUnsupported) }
+            written = state
+        }
+    }
     private struct PointVertex { var x: Float, y: Float, z: Float, color: UInt32, birth: Float }
     private struct Uniforms {
         var viewProjection: simd_float4x4
@@ -42,68 +82,56 @@ public final class MeshScene {
     static let near: Float = 0.62, far: Float = 1
 
     private let device: MTLDevice
-    private let meshPipeline: MTLRenderPipelineState, pointPipeline: MTLRenderPipelineState
-    private let written: MTLDepthStencilState
+    private let shaders: Shaders
     private var pieces: [Part] = [], final: Part?
     private var points: [PointVertex] = [], pointBuffer: MTLBuffer?, uploaded = 0
     private var now: Float = 0
     private let subject: SIMD4<Float>
-    private var front: Float, frontGoal: Float, frontSpeed: Float = 0
+    private var front: Float = 0, frontGoal: Float = 0, frontSpeed: Float = 0
     private var riseStart: Float?
     private let ground: Float
     public private(set) var triangles = 0
     /// Length of the change to the finished mesh (s).
     public static let riseSeconds: Float = 2.2
     public var finishing: Bool { riseStart != nil }
-    public var hasSurface: Bool { !pieces.isEmpty }
+    public var hasSurface: Bool { !pieces.isEmpty || final != nil }
 
     public var bytes: Int {
         (pieces + [final].compactMap { $0 }).reduce(0) { $0 + $1.vertices.length + $1.indices.length }
             + (pointBuffer?.length ?? 0) + points.capacity * MemoryLayout<PointVertex>.stride
     }
 
-    /// `subject`: center and radius of what is shown, `ground`: its height (`PreparationScene`).
-    public init(device: MTLDevice, subject: SIMD4<Float>, ground: Float) throws {
-        (self.device, self.subject) = (device, subject)
-        front = subject.z - Self.far * subject.w
-        frontGoal = front
-        self.ground = ground
-        let library = try device.makeLibrary(source: Self.shaderSource, options: nil)
-        func pipeline(_ vertex: String, _ fragment: String) throws -> MTLRenderPipelineState {
-            let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = library.makeFunction(name: vertex)
-            d.fragmentFunction = library.makeFunction(name: fragment)
-            d.colorAttachments[0]?.pixelFormat = PreparationRenderer.colorFormat
-            d.depthAttachmentPixelFormat = PreparationRenderer.depthFormat
-            d.rasterSampleCount = PreparationRenderer.samples
-            d.isAlphaToCoverageEnabled = true
-            return try device.makeRenderPipelineState(descriptor: d)
-        }
-        meshPipeline = try pipeline("mesh_scene_vertex", "mesh_scene_fragment")
-        pointPipeline = try pipeline("mesh_scene_point_vertex", "mesh_scene_point_fragment")
-        let depth = MTLDepthStencilDescriptor()
-        (depth.depthCompareFunction, depth.isDepthWriteEnabled) = (.lessEqual, true)
-        guard let state = device.makeDepthStencilState(descriptor: depth) else { throw CocoaError(.featureUnsupported) }
-        written = state
+    /// `subject`: center and radius of what is shown, `ground`: its height (`PreparationScene`), `time`: that of its first picture.
+    init(device: MTLDevice, shaders: Shaders, subject: SIMD4<Float>, ground: Float, time: Float) {
+        (self.device, self.shaders, self.subject, self.ground, now) = (device, shaders, subject, ground, time)
+        start()
     }
 
-    public func receive(_ event: MeshingEvent) {
-        switch event {
+    /// From the beginning, also when the mesh making had to begin again.
+    private func start() {
+        (pieces, final, points, pointBuffer, uploaded) = ([], nil, [], nil, 0)
+        (riseStart, triangles, frontSpeed) = (nil, 0, 0)
+        front = subject.z - Self.far * subject.w
+        frontGoal = front
+    }
+
+    func receive(_ update: Update) {
+        switch update {
+        case .started: start()
         case .measured(_, let new):
             points += new.map { PointVertex(x: $0.x, y: $0.y, z: $0.z, color: $0.color, birth: now) }
         case .built(let piece, let end, let count):
             triangles = count
-            if let p = part(piece) { pieces.append(p) }
+            if let piece { pieces.append(piece) }
             frontGoal = max(frontGoal, min(end, subject.z + Self.far * subject.w))
-        case .finished(let mesh):
-            triangles = mesh.triangleCount
-            final = part(mesh)
+        case .finished(let mesh, let count):
+            (final, triangles) = (mesh, count)
             frontGoal = subject.z + Self.far * subject.w
             riseStart = now
         }
     }
 
-    private func part(_ mesh: TriangleMesh) -> Part? {
+    private static func part(_ mesh: TriangleMesh, _ device: MTLDevice) -> Part? {
         guard mesh.triangleCount > 0 else { return nil }
         func byte(_ v: Float) -> UInt32 { UInt32(max(0, min(1, v)) * 255) }
         func signed(_ v: Float) -> UInt32 { UInt32(UInt8(bitPattern: Int8(max(-1, min(1, v)) * 127))) }
@@ -127,6 +155,10 @@ public final class MeshScene {
         let quick: Float = 2.6
         frontSpeed += (quick * quick * (frontGoal - front) - 2 * quick * frontSpeed) * dt
         front += frontSpeed * dt
+        // Nothing of the coarse copy is left in the picture.
+        if let riseStart, now - riseStart > Self.riseSeconds, !points.isEmpty || !pieces.isEmpty {
+            (pieces, points, pointBuffer, uploaded) = ([], [], nil, 0)
+        }
     }
 
     /// Draws what there is at the time of `advance`. Before the splats, which are partly hidden by it. `scale`: pixels a point.
@@ -136,19 +168,19 @@ public final class MeshScene {
         var u = Uniforms(viewProjection: viewProjection, subject: subject, eye: SIMD4<Float>(eye, 0), viewport: viewport, time: now, front: front,
                          rise: riseStart == nil ? -.greatestFiniteMagnitude : risen >= 1 ? .greatestFiniteMagnitude : Self.far * subject.w * risen,
                          finished: 0, size: 2.2 * scale, distance: distance, ground: ground)
-        encoder.setDepthStencilState(written)
-        if uploaded != points.count {
+        encoder.setDepthStencilState(shaders.written)
+        if uploaded != points.count, !points.isEmpty {
             pointBuffer = points.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
                 device.makeBuffer(bytes: raw.baseAddress!, length: raw.count, options: .storageModeShared) }
             uploaded = points.count
         }
         if let pointBuffer, front < subject.z + 0.98 * Self.far * subject.w {
-            encoder.setRenderPipelineState(pointPipeline)
+            encoder.setRenderPipelineState(shaders.points)
             encoder.setVertexBuffer(pointBuffer, offset: 0, index: 0)
             encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 2)
             encoder.drawPrimitives(type: .point, vertexStart: 0, vertexCount: uploaded)
         }
-        encoder.setRenderPipelineState(meshPipeline)
+        encoder.setRenderPipelineState(shaders.mesh)
         func draw(_ p: Part) {
             encoder.setVertexBuffer(p.vertices, offset: 0, index: 0)
             encoder.setVertexBuffer(p.indices, offset: 0, index: 1)

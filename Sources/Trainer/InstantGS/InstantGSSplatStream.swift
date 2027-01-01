@@ -36,6 +36,11 @@ public struct InstantGSSplatSnapshot: @unchecked Sendable {
         (self.iteration, self.iterations, self.count) = (iteration, iterations, count)
         (self.splats, self.ancestors, self.continues) = (splats, ancestors, continues)
     }
+
+    /// The same where the one before did not arrive.
+    public var unrelated: InstantGSSplatSnapshot {
+        InstantGSSplatSnapshot(iteration: iteration, iterations: iterations, count: count, splats: splats, ancestors: nil, continues: false)
+    }
 }
 
 /// Copies the splats every `every` steps. Training is not changed: the copy is a command buffer of its own behind the last
@@ -56,9 +61,16 @@ public final class InstantGSSplatStream {
 
     private final class Times: @unchecked Sendable {
         private let lock = NSLock()
-        private var sum = 0.0
+        private var sum = 0.0, isBroken = false
         func add(_ s: Double) { lock.withLock { sum += s } }
         var seconds: Double { lock.withLock { sum } }
+        /// Whether the copy before came through; notes it for this one.
+        func follows(_ completed: Bool) -> Bool {
+            lock.withLock {
+                defer { isBroken = !completed }
+                return !isBroken
+            }
+        }
     }
 
     /// `every`: steps between two copies; nil: 40 copies in all.
@@ -132,7 +144,8 @@ public final class InstantGSSplatStream {
         let onSnapshot = onSnapshot, times = times
         commands.addCompletedHandler { c in
             times.add(c.gpuEndTime - c.gpuStartTime)
-            if c.status == .completed { onSnapshot(snapshot) }
+            let completed = c.status == .completed, follows = times.follows(completed)
+            if completed { onSnapshot(follows ? snapshot : snapshot.unrelated) }
         }
         commands.commit()
         (lineage, continues, last) = (nil, true, iteration)

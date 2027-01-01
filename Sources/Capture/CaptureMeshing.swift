@@ -177,6 +177,7 @@ public enum CaptureMeshing {
         log: (String) -> Void = { print($0) }
     ) throws -> TriangleMesh? {
         try GPUStage.run("mesh", log: log) {
+            progress?.started()
             var views = try GaussianOpacityField.surfaceDepthViews(
                 model: model, cameras: cameras, shDegree: shDegree, parameters: depth, onView: progress.map { p in { p.measured($0) } }, log: log)
             var parameters = parameters

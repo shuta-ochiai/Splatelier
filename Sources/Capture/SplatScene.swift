@@ -62,8 +62,6 @@ public final class SplatScene {
 
     /// 1: as trained.
     public var opacity: Float = 1
-    /// Pixels of the splats' own picture to one of the display's, along each side.
-    public var detail: Float = 1
     public var iteration: Int { step?.snapshot.iteration ?? 0 }
     public var count: Int { step?.snapshot.count ?? 0 }
     /// Splats drawn, and what preparing the copies and sorting took (s, all together).
@@ -177,13 +175,13 @@ public final class SplatScene {
     }
 
     /// Draws the splats of `time` into their own picture, in a pass of its own. `distance`: from the eye to the subject.
-    public func render(_ commands: MTLCommandBuffer, time: Float, viewProjection: simd_float4x4, viewport display: SIMD2<Float>,
+    public func render(_ commands: MTLCommandBuffer, time: Float, viewProjection: simd_float4x4, viewport: SIMD2<Float>,
                        subject: SIMD4<Float>, ground: Float, distance: Float) {
         isDrawn = false
         guard opacity > 0.01, let s = step, !s.shown.isEmpty else { return }
         if current == nil || age >= Self.sortEvery { (current, age) = (order(s, viewProjection), 0) }
         age += 1
-        let width = max(1, Int(display.x * detail)), height = max(1, Int(display.y * detail)), viewport = SIMD2<Float>(Float(width), Float(height))
+        let width = max(1, Int(viewport.x)), height = max(1, Int(viewport.y))
         if target?.width != width || target?.height != height {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: PreparationRenderer.colorFormat, width: width, height: height, mipmapped: false)
             (d.usage, d.storageMode) = ([.renderTarget, .shaderRead], .private)

@@ -591,8 +591,7 @@ public final class PreparationScene: @unchecked Sendable {
 
     /// World→clip for a picture `aspect` wide against its height. The world is ARKit's: +y up, right-handed.
     func viewProjection(aspect: Float) -> simd_float4x4 {
-        let fov: Float = 0.7
-        let distance = radius * zoom / (tan(fov / 2) * min(1, aspect)) * 0.98
+        let fov = Self.fov, distance = eyeDistance(aspect: aspect)
         let view = Self.lookAt(eye: center + viewDirection * distance, target: center)
         return Self.perspective(fov: fov, aspect: aspect, near: distance * 0.05, far: distance * 12) * view
     }
@@ -604,7 +603,10 @@ public final class PreparationScene: @unchecked Sendable {
                                         SIMD4<Float>(-v[8], -v[9], -v[10], -v[11]), SIMD4<Float>(0, 0, 0, 1)])
         return perspective(fov: 2 * atan(camera.halfSize.y), aspect: camera.halfSize.x / camera.halfSize.y, near: 0.02, far: 100) * view
     }
-    var orbitDistance: Float { radius * zoom / tan(0.35) }
+    private static let fov: Float = 0.7
+    /// From the center to the eye of `viewProjection(aspect:)`.
+    func eyeDistance(aspect: Float) -> Float { orbitDistance / min(1, aspect) * 0.98 }
+    var orbitDistance: Float { radius * zoom / tan(Self.fov / 2) }
 
     static func lookAt(eye: SIMD3<Float>, target: SIMD3<Float>) -> simd_float4x4 {
         let z = simd_normalize(eye - target), x = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), z)), y = simd_cross(z, x)

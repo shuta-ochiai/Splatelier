@@ -35,12 +35,12 @@ written in Swift on [MLX-Swift](https://github.com/ml-explore/mlx-swift) with ke
 
 - **Guided capture**: ARKit images and poses for about two minutes of walking, a live preview that shows
   which parts of the scene are covered, and motion-blurred frames left out of training. Before training,
-  the app shows how many frames pass the check, and the capture's cameras and points in 3D while it prepares
-  them.
+  the app shows how many frames pass the check.
 - **On-device training**: bundle adjustment refines the ARKit poses and the lens, multi-view stereo
-  provides depth maps and dense seed points, and the Gaussians are trained on the iPhone's GPU while a
-  preview shows the model. Differences in exposure and white balance between the photos are evened out,
-  haze is removed from the finished model, and training slows down when the device gets hot.
+  provides depth maps and dense seed points, and the Gaussians are trained on the iPhone's GPU. A
+  moving 3D view follows the work, from the capture's cameras and points to the finished model.
+  Differences in exposure and white balance between the photos are evened out, haze is removed from the
+  finished model, and training slows down when the device gets hot.
 - **Mesh**: every trained scene also becomes a vertex-colored mesh, as fine as one pixel of the depth maps.
 - **Built-in viewer**: orbit the result, choose the layers to show, measure distances, grade the
   colors, crop the splats with a box, sphere or lasso, and select and delete floaters. The Library

@@ -266,9 +266,10 @@ final class TrainingViewModel: ObservableObject {
 
     /// How the mesh is made: the app's (`AppPreset.meshPreset`, by the memory free now), or in an unattended A/B run
     /// (developer builds) with `SPLATELIER_FINE_MESH=1|2` the `fine` or `finest` preset, whatever memory is free.
-    static func meshSettings() -> (parameters: CaptureMeshing.Parameters, depth: GaussianOpacityField.DepthParameters,
+    /// `displayed`: bytes the picture of the training holds, which it frees for the mesh.
+    private static func meshSettings(displayed: Int) -> (parameters: CaptureMeshing.Parameters, depth: GaussianOpacityField.DepthParameters,
                                    note: String) {
-        let free = os_proc_available_memory()
+        let free = os_proc_available_memory() + displayed
         let preset: CaptureTraining.AppPreset.MeshPreset = switch AppFeatures.developerEnvironment["SPLATELIER_FINE_MESH"] {
         case "1": .fine
         case "2": .finest
@@ -301,15 +302,11 @@ final class TrainingViewModel: ObservableObject {
         meshSource = nil
         beginProgress()
         previewImage = nil
+        drawsTraining = false
         // Already there when the card was shown before training; not after a failure during training.
-        if preparation == nil { makePreparation() }
-        // Weak: the events' closure must not keep the picture's data through the training.
-        let progress: (@Sendable (PreparationEvent) -> Void)?
-        if let picture = preparation {
-            progress = { [weak picture] (event: PreparationEvent) -> Void in picture?.receive(event) }
-        } else {
-            progress = nil
-        }
+        if picture == nil { makePicture() }
+        // Weak: the closures must not keep the picture's data once it is taken away.
+        let progress = picture.map { p -> @Sendable (PreparationEvent) -> Void in { [weak p] in p?.preparation.receive($0) } }
 
         // GPU training stops if the app is suspended by screen lock, so disable auto-lock during
         // training. Always set it back to false on completion/failure.
@@ -390,7 +387,7 @@ final class TrainingViewModel: ObservableObject {
         let previewHandler = makePreviewHandler()
         let geometryCache = geometryCache
 
-        trainQueue.async { [weak self] in
+        trainQueue.async { [weak self, weak picture] in
             // A failed attempt's geometry must not take memory next to the new one.
             geometryCache.geometry = nil
             do {
@@ -440,6 +437,11 @@ final class TrainingViewModel: ObservableObject {
                 }
                 try? JSONEncoder().encode(cameras).write(
                     to: plyURL.deletingPathExtension().appendingPathExtension("cams.json"))
+                if let picture { logHandler(picture.summary(.preparation)) }
+                // The splats in the moving picture, or stills where it can't be drawn.
+                let splats = Self.movingTraining && picture?.canDraw == true
+                    ? InstantGSSplatStream { [weak picture] in picture?.receive($0) } : nil
+                if splats != nil { DispatchQueue.main.async { self?.drawsTraining = true } }
                 let result = try CaptureTraining.train(
                     geometry: geometry,
                     options: instantGS.options,
@@ -460,9 +462,11 @@ final class TrainingViewModel: ObservableObject {
                     // viewer's development layers, which the App Store build leaves out.
                     seedInspectionPLY: AppFeatures.developerInfo ? seedURL : nil,
                     onThermalThrottle: thermalHandler,
-                    onPreview: previewHandler,
+                    onPreview: splats == nil ? previewHandler : nil,
+                    splats: splats,
                     log: logHandler
                 )
+                logHandler(splats == nil ? "[display] training: stills" : picture?.summary(.training) ?? "[display] training: gone")
                 logHandler("[thermal] after training: \(ProcessInfo.processInfo.thermalState.rawValue)")
                 logHandler(String(format: "[InstantGS] Metal library compiled at run time in %.2f s",
                                   InstantGSDevice.shared.libraryCompileSeconds))
@@ -511,6 +515,8 @@ final class TrainingViewModel: ObservableObject {
                     self.thermalThrottled = false
                     self.phase = .failed("\(error)")
                     self.endProgress(finished: false)
+                    // Retry makes a new one; before the training the capture's own stays.
+                    if self.trainingStarted { self.picture = nil }
                 }
             }
         }
@@ -616,7 +622,11 @@ final class TrainingViewModel: ObservableObject {
         let sourceNote = source != nil
             ? "[mesh] source: the trained Gaussians' surface depth"
             : "[mesh] source: MVS depth (no trained Gaussians kept in memory)"
-        let (parameters, depthParameters, presetNote) = Self.meshSettings()
+        // What came while the card was hidden counts for the subject.
+        let picture = drawsTraining ? self.picture : nil
+        picture?.preparation.advance(by: 0)
+        let subject = picture?.preparation.subject
+        let (parameters, depthParameters, presetNote) = Self.meshSettings(displayed: picture?.bytes ?? 0)
         trainQueue.async { [weak self] in
             logHandler(sourceNote)
             logHandler("[thermal] before the mesh: \(ProcessInfo.processInfo.thermalState.rawValue)")
@@ -624,12 +634,20 @@ final class TrainingViewModel: ObservableObject {
             // The mesh step's peak physical footprint, for the mesh log.
             let footprint = MemoryFootprintSampler(interval: 0.02, resetMLXPeak: false)
             var built: (mesh: TriangleMesh, source: String)?
+            let progress = subject.map { subject in
+                MeshingReporter(subject: subject) { event in
+                    picture?.receive(event)
+                    if case .built(_, .greatestFiniteMagnitude, _) = event {
+                        DispatchQueue.main.async { self?.meshIsWhole = true }
+                    }
+                }
+            }
             if let source {
                 do {
                     if let mesh = try CaptureMeshing.reconstruct(
                         model: source.model, cameras: source.cameras,
                         shDegree: source.shDegree, finish: source.finish, parameters: parameters, depth: depthParameters,
-                        log: logHandler) {
+                        progress: progress, log: logHandler) {
                         built = (mesh, "Gaussian surface depth")
                     }
                 } catch {
@@ -642,6 +660,10 @@ final class TrainingViewModel: ObservableObject {
                 do {
                     built = try CaptureMeshing.reconstruct(geometry: geometry, parameters: parameters, log: logHandler)
                         .map { ($0, "MVS depth") }
+                    if let built, let picture {
+                        picture.receive(.started)
+                        picture.receive(.finished(built.mesh))
+                    }
                 } catch {
                     logHandler("[mesh] MVS depth failed: \(error)")
                 }
@@ -667,6 +689,11 @@ final class TrainingViewModel: ObservableObject {
                        + "(+\(MemoryFootprintSampler.megabytes(memory.delta)) over its start), thermal state "
                        + "\(ProcessInfo.processInfo.thermalState.rawValue)")
             logHandler(String(format: "[timing] mesh(app) = %.2fs", Date().timeIntervalSince(startTime)))
+            let hold = picture?.secondsToFinish ?? 0
+            if let picture {
+                logHandler(picture.summary(.mesh))
+                logHandler(String(format: "[display] waits %.2f s more on the finished mesh", hold))
+            }
             try? logHandle?.close()
             MLX.Memory.clearCache()
             DispatchQueue.main.async {
@@ -674,15 +701,17 @@ final class TrainingViewModel: ObservableObject {
                     UIApplication.shared.isIdleTimerDisabled = false
                     return
                 }
-                if case .running = self.phase {} else {
-                    UIApplication.shared.isIdleTimerDisabled = false
-                }
                 self.stopMetricsTimer()
                 self.sampleGPUMemory()
                 self.elapsedSec = elapsedBase + Date().timeIntervalSince(startTime)
-                self.meshPhase = outcome
-                // A failed mesh still opens the viewer, without the mesh.
-                self.finishRun()
+                // The picture's change to the finished mesh is seen to its end.
+                DispatchQueue.main.asyncAfter(deadline: .now() + hold) { [weak self] in
+                    UIApplication.shared.isIdleTimerDisabled = false
+                    guard let self else { return }
+                    self.meshPhase = outcome
+                    // A failed mesh still opens the viewer, without the mesh.
+                    self.finishRun()
+                }
             }
         }
     }
@@ -715,7 +744,9 @@ final class TrainingViewModel: ObservableObject {
     func openViewerIfReady() {
         guard !showNamePrompt, let target = pendingViewer else { return }
         pendingViewer = nil
-        viewerTarget = target
+        // Everything the picture holds is freed before the viewer loads.
+        picture = nil
+        DispatchQueue.main.async { self.viewerTarget = target }
     }
 
     /// The seed point cloud + camera marker PLY written by training (if any). Overlaid with GS and
@@ -752,26 +783,40 @@ final class TrainingViewModel: ObservableObject {
     /// Counts the pictures (changes with each new one, so the screen can animate the swap).
     @Published private(set) var previewCount = 0
 
-    /// The capture's cameras and points as the preparation works on them, for the preview card until the
-    /// training starts; nil then, so that its memory is free for the training.
-    @Published private(set) var preparation: PreparationScene?
-    /// The card shows the preparation: until the first picture of the model, also when `preparation` is
-    /// gone already (its last picture stays).
+    /// The moving picture of the work in the preview card, from the capture's cameras and points to the finished
+    /// mesh; nil when the viewer opens, or when the training starts where that has stills (`drawsTraining`).
+    @Published private(set) var picture: ProcessingScene?
+    /// The card shows `picture`: until there is a still, also when `picture` is gone already (its last one stays).
     @Published private(set) var showsPreparation = false
+    /// The training and the mesh are in `picture`; else the card has stills of the model.
+    @Published private(set) var drawsTraining = false
+    /// All triangles are there; they are cleaned and simplified.
+    private var meshIsWhole = false
+
+    /// `SPLATELIER_TRAINVIEW=0`: stills during the training and the mesh, to measure what the moving picture costs.
+    private static let movingTraining = AppFeatures.developerEnvironment["SPLATELIER_TRAINVIEW"] != "0"
 
     /// `SPLATELIER_PREPVIEW=0` leaves the picture and its reports out of an unattended run, to measure
     /// what they cost.
-    private func makePreparation() {
-        guard AppFeatures.developerEnvironment["SPLATELIER_PREPVIEW"] != "0" else { return }
-        preparation = PreparationScene(capture: scene)
+    private func makePicture() {
+        guard AppFeatures.developerEnvironment["SPLATELIER_PREPVIEW"] != "0", let device = Self.metalDevice else { return }
+        picture = ProcessingScene(preparation: PreparationScene(capture: scene), device: device) { os_proc_available_memory() > 300 << 20 }
         showsPreparation = true
+    }
+
+    /// The picture's last one, once it is taken away.
+    func keepLastPicture(_ image: UIImage) {
+        guard picture == nil, previewImage == nil else { return }
+        previewImage = image
+        previewCount += 1
+        showsPreparation = false
     }
 
     /// Before training: the capture's cameras and points in the preview card, where the model's
     /// picture will appear.
     func showCapture() {
-        guard case .idle = phase, preparation == nil, previewImage == nil else { return }
-        makePreparation()
+        guard case .idle = phase, picture == nil, previewImage == nil else { return }
+        makePicture()
     }
 
     // MARK: - Frame quality before training
@@ -874,6 +919,7 @@ final class TrainingViewModel: ObservableObject {
         preMarkersSeen = 0
         preMarkerDate = Date()
         meshStartDate = nil
+        meshIsWhole = false
         refreshProgress()
         progressTimer?.invalidate()
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] timer in
@@ -903,14 +949,14 @@ final class TrainingViewModel: ObservableObject {
             if i == Self.preStages.count - 1 { trainingStarted = true }
         }
         if msg.hasPrefix("iter ") { trainingStarted = true }
-        if trainingStarted { preparation = nil }
+        if trainingStarted, !drawsTraining { picture = nil }
         refreshProgress()
     }
 
     private func refreshProgress() {
         if let start = meshStartDate, case .running = meshPhase {
             overallProgress = progressPlan.meshing(elapsed: Date().timeIntervalSince(start))
-            progressLabel = String(localized: "Generating mesh")
+            progressLabel = meshIsWhole ? String(localized: "Cleaning up the mesh") : String(localized: "Generating mesh")
             progressDetail = ""
         } else if case .running(let iter) = phase {
             if trainingStarted {

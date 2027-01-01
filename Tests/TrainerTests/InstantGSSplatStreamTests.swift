@@ -77,5 +77,10 @@ struct InstantGSSplatStreamTests {
             }
         }
         #expect(kept > 0 && added > 0)
+        // Training went back after an abort: the next copy has no relation to the last one.
+        trainer.storage.onRestore?()
+        stream.afterStep(trainer, iteration: 1000, finished: true)
+        try trainer.synchronize()
+        #expect(received.all.last?.continues == false && received.all.last?.ancestors == nil)
     }
 }
