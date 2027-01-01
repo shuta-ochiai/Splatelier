@@ -1272,32 +1272,12 @@
         }
       }
     },
-    "motion enlarged" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "動きは拡大表示"
-          }
-        }
-      }
-    },
     "Move a slider to change the colours" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "スライダーで色を変えます"
-          }
-        }
-      }
-    },
-    "Moved by up to %@" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最大 %@ 移動"
           }
         }
       }

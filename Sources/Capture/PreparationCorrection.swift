@@ -3,8 +3,8 @@
 //
 // How PreparationScene shows a step of the pose correction: everything glides from where it was to its new place. The
 // real moves are millimeters to a few centimeters, too small to be seen, so the first step is shown enlarged: it starts
-// at final + factor · (before - final). The factor is one for the whole step, from the step's own moves, 10 at most, and
-// the display tells that it is enlarged (PreparationScene.correction). What did not move stays still at any factor.
+// at final + factor · (before - final). The factor is one for the whole step, from the step's own moves, 10 at most.
+// What did not move stays still at any factor.
 
 import Foundation
 import simd

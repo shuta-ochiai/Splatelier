@@ -4,8 +4,8 @@
 // The picture of the preparation: takes its events (PreparationEvent, from any thread) and keeps what is to be drawn at
 // a given time, for PreparationRenderer. Everything shown is the capture's own data: cameras, points and the pairs of
 // frames as the stages reported them. The first step of the pose correction is shown enlarged (PreparationCorrection), the
-// later ones at their true size; `correction` tells the real distance and whether it is enlarged, for the display to say
-// so. Amber: before a step, or far off; mint: matched, corrected.
+// later ones at their true size; `correction` has the real distance and the factor. Amber: before a step, or far off;
+// mint: matched, corrected.
 
 import Foundation
 import simd
@@ -86,19 +86,14 @@ public final class PreparationScene: @unchecked Sendable {
     }
     /// A step of the correction that waits until the one before has been seen; later ones join it.
     private struct Step { var cameras: [Int: [Float]] = [:], points: [PreparationPoint] = [], errors: [Float] = [] }
-    /// The current step of the correction, for the display to tell.
+    /// The current step of the correction.
     public struct Correction: Sendable, Equatable {
         /// How many times larger than they are the moves are shown.
         public var factor: Int
         /// The cameras' real moves (m): nine tenths are shorter than `typical`, none is longer than `largest`.
         public var typical: Float, largest: Float
-        /// The picture is not to scale: the display must say so.
+        /// The picture is not to scale.
         public var enlarged: Bool { factor > 1 }
-        /// `largest` in whole millimeters, from 10 cm on in whole centimeters.
-        public var distance: Measurement<UnitLength> {
-            let mm = max(1, (Double(largest) * 1000).rounded())
-            return mm < 100 ? Measurement(value: mm, unit: .millimeters) : Measurement(value: (mm / 10).rounded(), unit: .centimeters)
-        }
     }
     private struct Link { var a: Int, b: Int, at: Float, shared: [SIMD3<Float>] }
     /// Two photos from far apart angles that are being compared: the points both of them see.

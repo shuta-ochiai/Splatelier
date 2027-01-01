@@ -179,12 +179,6 @@ struct PreparationProgressTests {
         #expect(PreparationCorrection.factor(moves: [Float](repeating: 0.002, count: 19) + [1], turns: [], size: 0.1) == 10)
     }
 
-    @Test
-    func distanceIsToldInWholeUnits() {
-        let told = [0.0006, 0.0128, 0.0994, 0.0996, 0.1194].map { PreparationScene.Correction(factor: 1, typical: 0, largest: $0).distance }
-        #expect(told.map(\.value) == [1, 13, 99, 10, 12] && told.map(\.unit) == [.millimeters, .millimeters, .millimeters, .centimeters, .centimeters])
-    }
-
     /// World to camera of a camera at (x, 0, 2), turned about y, looking along -z
     private static func camera(_ x: Float, angle: Float = 0) -> PreparationCamera {
         let (c, s) = (cos(angle), sin(angle))
