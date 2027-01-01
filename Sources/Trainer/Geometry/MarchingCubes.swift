@@ -218,6 +218,9 @@ public enum MarchingCubes {
             }
         }
 
+        /// Triangles added so far.
+        public var triangleCount: Int { indices.count / 3 }
+
         /// The triangles added, with area-weighted vertex normals. Moves the arrays out instead of
         /// copying them, leaving the builder without them (a fine mesh's run to hundreds of MB).
         public mutating func finish() -> TriangleMesh {

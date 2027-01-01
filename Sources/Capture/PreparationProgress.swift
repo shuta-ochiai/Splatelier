@@ -11,7 +11,7 @@ import simd
 import Trainer
 
 /// A point of the display: world position and 8-bit RGB (`color`: r | g << 8 | b << 16).
-public struct PreparationPoint: Sendable, Equatable {
+public struct PreparationPoint: Sendable, Equatable, Codable {
     public var x: Float, y: Float, z: Float
     public var color: UInt32
     public init(_ p: SIMD3<Float>, color: UInt32) {
@@ -23,7 +23,7 @@ public struct PreparationPoint: Sendable, Equatable {
 }
 
 /// A camera of the capture as the display draws it.
-public struct PreparationCamera: Sendable, Equatable {
+public struct PreparationCamera: Sendable, Equatable, Codable {
     /// Row-major 4×4 world→camera.
     public var viewmat: [Float]
     /// Half width and half height of the image at depth 1.
@@ -39,8 +39,8 @@ public struct PreparationCamera: Sendable, Equatable {
 
 /// Steps of the preparation. Cameras are numbered as in the capture. A stage that is run again (GPUStage) reports again
 /// from its first step.
-public enum PreparationEvent: Sendable {
-    public enum Comparison: Sendable { case neighbours, loop, wideLoop }
+public enum PreparationEvent: Sendable, Codable {
+    public enum Comparison: Sendable, Codable { case neighbours, loop, wideLoop }
 
     /// The cameras as captured and the points ARKit saw (a subset).
     case started(cameras: [PreparationCamera], points: [SIMD3<Float>])

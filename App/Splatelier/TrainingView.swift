@@ -187,16 +187,14 @@ struct TrainingView: View {
         )
     }
 
-    /// The model as it is now, from one view of the capture. Before the first picture there is a
-    /// quiet placeholder, so the layout does not jump.
+    /// The moving picture of the work (`PreparationView`); where it can't be drawn or is switched off, a quiet
+    /// placeholder, then the model as it is now from one view of the capture.
     private var previewCard: some View {
         ZStack {
             RoundedRectangle(cornerRadius: DesignSystem.cardRadius, style: .continuous)
                 .fill(Color.black.opacity(0.35))
             if let image = vm.previewImage {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
+                still(image)
                     .accessibilityLabel("Preview of the model")
                     .clipShape(RoundedRectangle(cornerRadius: DesignSystem.cardRadius, style: .continuous))
                     // While the mesh is made the picture stops changing; a light sweeps over it.
@@ -204,8 +202,9 @@ struct TrainingView: View {
                     .id(vm.previewCount)
                     .transition(.opacity)
             } else if vm.showsPreparation && !preparationFailed {
-                // Before training, and while the capture is prepared for it.
-                PreparationView(scene: vm.preparation, showsKeepOpen: vm.isBusy, failed: $preparationFailed)
+                // Before training, and from the preparation to the finished mesh.
+                PreparationView(scene: vm.picture, isResting: vm.thermalPaused, showsKeepOpen: vm.isBusy,
+                                failed: $preparationFailed, onLast: vm.drawsTraining ? { vm.keepLastPicture($0) } : nil)
                     .clipShape(RoundedRectangle(cornerRadius: DesignSystem.cardRadius, style: .continuous))
             } else {
                 VStack(spacing: 10) {
@@ -229,6 +228,15 @@ struct TrainingView: View {
             }
         }
         .animation(.easeInOut(duration: 0.5), value: vm.previewCount)
+    }
+
+    /// The moving picture's last one fills the card as it did; the stills have the shape of the photos.
+    @ViewBuilder private func still(_ image: UIImage) -> some View {
+        if vm.drawsTraining {
+            Color.clear.overlay { Image(uiImage: image).resizable().scaledToFill() }
+        } else {
+            Image(uiImage: image).resizable().scaledToFit()
+        }
     }
 
     /// Time and GPU memory in one small line under the progress. Builds without the developer info

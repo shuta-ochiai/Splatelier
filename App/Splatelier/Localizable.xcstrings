@@ -382,6 +382,16 @@
         }
       }
     },
+    "Cleaning up the mesh" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メッシュを仕上げ中"
+          }
+        }
+      }
+    },
     "Clear all" : {
       "localizations" : {
         "ja" : {

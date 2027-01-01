@@ -79,6 +79,8 @@ public enum CaptureTraining {
         seedInspectionPLY: URL? = nil,
         onThermalThrottle: ((ThermalThrottleState) -> Void)? = nil,
         onPreview: ((TrainingPreviewFrame) -> Void)? = nil,
+        // Copies the splats every few steps, for a display that draws them itself (`SplatScene`).
+        splats: InstantGSSplatStream? = nil,
         log: (String) -> Void = { print($0) }
     ) throws -> TrainingDriver.Result {
         let start = Date()
@@ -93,7 +95,7 @@ public enum CaptureTraining {
             geometry: geometry, trainingFrames: trainingFrames, heldOutFrames: heldOutFrames, options: options,
             variant: variant, toneFinish: toneFinish, removeHaze: removeHaze, maxInitGaussians: maxInitGaussians,
             tileSize: tileSize, outputPLY: outputPLY, thumbnailPNG: thumbnailPNG, seedInspectionPLY: seedInspectionPLY, preTrainingStart: start,
-            onThermalThrottle: onThermalThrottle, onPreview: onPreview, log: log)
+            onThermalThrottle: onThermalThrottle, onPreview: onPreview, splats: splats, log: log)
     }
 
     /// MVS dense seed of the app's configuration (the app always trains in this mode; the rest is

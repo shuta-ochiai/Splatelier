@@ -55,6 +55,7 @@ public enum GaussianOpacityField {
     public static func surfaceDepthViews(
         model: GaussianModel, cameras: [Camera], shDegree: Int,
         parameters: DepthParameters = DepthParameters(),
+        onView: ((CostVolumeMVS.DepthView) -> Void)? = nil,
         log: (String) -> Void = { print($0) }
     ) throws -> [CostVolumeMVS.DepthView] {
         let t0 = Date()
@@ -73,6 +74,7 @@ public enum GaussianOpacityField {
             validPixels += view.depth.lazy.filter { $0 > 0 }.count
             totalPixels += view.depth.count
             views.append(view)
+            onView?(view)
             MLX.Memory.clearCache()
         }
         log(String(format: "[GOF] surface depth: %d views at %dx%d, %.1f%% of pixels reach opacity 0.5 (%.2fs)",

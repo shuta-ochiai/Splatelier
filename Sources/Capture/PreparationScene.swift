@@ -138,6 +138,8 @@ public final class PreparationScene: @unchecked Sendable {
     private var adjustedReady = false
     private var now: Float = 0
     private var cameraOpacity: Float = 1
+    /// When the surface was last measured from a camera, for the mesh.
+    private var measuredAt: Float = -100
     private var linkCredit: Float = 0
     private var turns = 0
     // The orbit
@@ -516,6 +518,7 @@ public final class PreparationScene: @unchecked Sendable {
         let heights = points.map(\.y).sorted()
         guard !heights.isEmpty else { return }
         let low = heights[heights.count / 50], high = max(low + 1e-3, heights[heights.count - 1 - heights.count / 50]), t = now
+        ground = low
         change(.seed) { l in
             l.vertices = points.map { (p: PreparationPoint) -> PointVertex in
                 let birth = t + 1.6 * max(0, min(1, (p.y - low) / (high - low)))
@@ -525,6 +528,21 @@ public final class PreparationScene: @unchecked Sendable {
             }
         }
         set(.depth, 0); set(.adjusted, 0); set(.captured, 0)
+    }
+
+    // MARK: After the preparation (ProcessingRenderer)
+
+    /// The training's splats take the place of the points they start from.
+    func fadeSeed() { set(.seed, 0) }
+
+    /// The surface is measured from the camera with this pose. Some of the cameras come back meanwhile; one of these, once
+    /// it can be seen, lights up in its turn with rays to some of its points. The others' points come without a camera.
+    func flash(viewmat: [Float], points: [PreparationPoint]) {
+        measuredAt = now
+        let at = PreparationReporter.pose(viewmat).center, places = poses
+        guard let i = places.indices.min(by: { simd_distance_squared(places[$0].center, at) < simd_distance_squared(places[$1].center, at) }),
+              cameras[i].kept, cameras[i].drawn > 0.5, cameraOpacity > 0.5 else { return }
+        light(i, rays: points.map(\.position))
     }
 
     // MARK: State at the current time
@@ -549,16 +567,18 @@ public final class PreparationScene: @unchecked Sendable {
         var size = SIMD2<Float>(radius, zoom), speed = SIMD2<Float>(radiusSpeed, zoomSpeed)
         follow(&size, &speed, SIMD2<Float>(radiusGoal, zoomGoal))
         (radius, zoom, radiusSpeed, zoomSpeed) = (size.x, size.y, speed.x, speed.y)
-        cameraOpacity += ((stage == .seed ? 0 : stage == .depth ? 0.6 : 1) - cameraOpacity) * min(1, dt * 1.5)
+        cameraOpacity += ((stage == .seed ? (now - measuredAt < 1 ? 1 : 0) : stage == .depth ? 0.6 : 1) - cameraOpacity) * min(1, dt * 1.5)
         if calm { (center, radius, zoom) = (centerGoal, radiusGoal, 0.85) } else { phase += dt * (focus != nil ? 0.5 : 1) }
     }
 
     var time: Float { now }
+    /// The height of the lowest points training starts from.
+    public private(set) var ground: Float = -.greatestFiniteMagnitude
     /// The center and the radius of what the cameras are around.
-    var subject: SIMD4<Float> { SIMD4<Float>(centerGoal, radiusGoal) }
+    public var subject: SIMD4<Float> { SIMD4<Float>(centerGoal, radiusGoal) }
 
     /// From the center of the orbit to the eye.
-    private var viewDirection: SIMD3<Float> {
+    var viewDirection: SIMD3<Float> {
         let speed: Float = 0.12, elevation: Float = 0.42
         let angle = sweep.isFinite ? azimuth + sweep * sin(phase * speed / sweep) : azimuth + phase * speed
         return SIMD3<Float>(sin(angle) * cos(elevation), sin(elevation), cos(angle) * cos(elevation))
@@ -576,8 +596,7 @@ public final class PreparationScene: @unchecked Sendable {
 
     /// World→clip for a picture `aspect` wide against its height. The world is ARKit's: +y up, right-handed.
     func viewProjection(aspect: Float) -> simd_float4x4 {
-        let fov: Float = 0.7
-        let distance = radius * zoom / (tan(fov / 2) * min(1, aspect)) * 0.98
+        let fov = Self.fov, distance = eyeDistance(aspect: aspect)
         let view = Self.lookAt(eye: center + viewDirection * distance, target: center)
         return Self.perspective(fov: fov, aspect: aspect, near: distance * 0.05, far: distance * 12) * view
     }
@@ -589,7 +608,10 @@ public final class PreparationScene: @unchecked Sendable {
                                         SIMD4<Float>(-v[8], -v[9], -v[10], -v[11]), SIMD4<Float>(0, 0, 0, 1)])
         return perspective(fov: 2 * atan(camera.halfSize.y), aspect: camera.halfSize.x / camera.halfSize.y, near: 0.02, far: 100) * view
     }
-    var orbitDistance: Float { radius * zoom / tan(0.35) }
+    private static let fov: Float = 0.7
+    /// From the center to the eye of `viewProjection(aspect:)`.
+    func eyeDistance(aspect: Float) -> Float { orbitDistance / min(1, aspect) * 0.98 }
+    var orbitDistance: Float { radius * zoom / tan(Self.fov / 2) }
 
     static func lookAt(eye: SIMD3<Float>, target: SIMD3<Float>) -> simd_float4x4 {
         let z = simd_normalize(eye - target), x = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), z)), y = simd_cross(z, x)
@@ -668,7 +690,7 @@ public final class PreparationScene: @unchecked Sendable {
         }
         if let w = widePair { showPair(w, grown: min(1, (now - w.at) / Self.growSeconds)) }
         if let l = leavingPair { showPair(l.pair, grown: max(0, 1 - (now - l.since) / Self.growSeconds)) }
-        if let r = rays, widePair == nil, stage == .comparing || stage == .depth {
+        if let r = rays, widePair == nil, stage == .comparing || stage == .depth || stage == .seed {
             let fade = max(0, 1 - (now - r.at) / 0.6)
             for p in r.points where fade > 0 {
                 line(poses[r.frame].center, p, Self.packed(Self.lavender, 0.25 * fade), Self.packed(Self.lavender, 0.05 * fade), 1, inFront: true)

@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
-// The preview card before the first picture of the model: the capture's own cameras and points in a slowly turning 3D
-// view, changing as the preparation works on them (PreparationScene, PreparationRenderer). It only shows: the
-// preparation runs the same without it. It draws nothing while the app is not in front (iOS does not allow it) or the
-// view is hidden, and lets go of everything it holds when the training starts.
+// The preview card: the capture's own cameras and points in a slowly turning 3D view, changing as the preparation works
+// on them, then in the same view the splats as they train and the mesh as it is made (ProcessingScene,
+// ProcessingRenderer). It only shows: the work runs the same without it. It draws nothing while the app is not in front
+// (iOS does not allow it) or the view is hidden, and lets go of everything it holds when its scene is taken away.
 
 import Capture
 import MetalKit
 import SwiftUI
 
 struct PreparationView: View {
-    /// nil once the training has started: the last picture stays.
-    let scene: PreparationScene?
+    /// nil once there is nothing more to show: the last picture stays.
+    let scene: ProcessingScene?
+    /// The work waits for the device to cool down, and the picture with it.
+    let isResting: Bool
     /// The card has its "Keep the app open" chip at the bottom, which needs room.
     let showsKeepOpen: Bool
     /// Set when the renderer can't be made.
     @Binding var failed: Bool
+    /// Gets the last picture when the scene is taken away.
+    let onLast: ((UIImage) -> Void)?
 
     @State private var waitsForModels = false
     @State private var isOnScreen = false
@@ -28,9 +32,9 @@ struct PreparationView: View {
 
     var body: some View {
         PreparationMetalView(
-            scene: scene, isPlaying: isOnScreen && scenePhase == .active, calm: reduceMotion,
+            scene: scene, isPlaying: isOnScreen && scenePhase == .active && !isResting, calm: reduceMotion,
             top: showsKeepOpen ? topRoom : 0, bottom: showsKeepOpen ? bottomText : 0,
-            waitsForModels: $waitsForModels, failed: $failed)
+            waitsForModels: $waitsForModels, failed: $failed, onLast: onLast)
             .accessibilityHidden(true)
             .overlay(alignment: .top) {
                 if waitsForModels, scene != nil { waitingText }
@@ -52,12 +56,13 @@ struct PreparationView: View {
 }
 
 private struct PreparationMetalView: UIViewRepresentable {
-    let scene: PreparationScene?
+    let scene: ProcessingScene?
     let isPlaying: Bool
     let calm: Bool
     let top: CGFloat, bottom: CGFloat
     @Binding var waitsForModels: Bool
     @Binding var failed: Bool
+    let onLast: ((UIImage) -> Void)?
 
     func makeCoordinator() -> PreparationDrawing { PreparationDrawing() }
 
@@ -81,6 +86,7 @@ private struct PreparationMetalView: UIViewRepresentable {
         drawing.onWait = { waitsForModels.wrappedValue = $0 }
         drawing.onFailure = { failed.wrappedValue = true }
         (drawing.calm, drawing.top, drawing.bottom, drawing.isPlaying) = (calm, Float(top), Float(bottom), isPlaying)
+        if scene == nil, let onLast, let last = drawing.lastPicture(in: view) { DispatchQueue.main.async { onLast(last) } }
         drawing.show(scene, in: view)
     }
 
@@ -98,8 +104,8 @@ private final class PreparationDrawing: NSObject, MTKViewDelegate {
     var top: Float = 0, bottom: Float = 0
     var onWait: ((Bool) -> Void)?, onFailure: (() -> Void)?
 
-    private var scene: PreparationScene?
-    private var renderer: PreparationRenderer?
+    private var scene: ProcessingScene?
+    private var renderer: ProcessingRenderer?
     private var queue: MTLCommandQueue?
     private var color: MTLTexture?, depth: MTLTexture?
     private var toldWait = false
@@ -109,7 +115,7 @@ private final class PreparationDrawing: NSObject, MTKViewDelegate {
     /// The renderer keeps three copies of its buffers: two on their way and the one being written.
     private var framesOnTheirWay = 0
 
-    func show(_ next: PreparationScene?, in view: MTKView) {
+    func show(_ next: ProcessingScene?, in view: MTKView) {
         if next !== scene {
             scene = next
             (renderer, queue, color, depth) = (nil, nil, nil, nil)
@@ -122,11 +128,11 @@ private final class PreparationDrawing: NSObject, MTKViewDelegate {
         }
     }
 
-    /// Compiles the shader, so not on the main thread.
-    private func makeRenderer(for next: PreparationScene, in view: MTKView) {
+    /// Compiles the shaders, so not on the main thread.
+    private func makeRenderer(for next: ProcessingScene, in view: MTKView) {
         guard let device = view.device else { return fail() }
         DispatchQueue.global(qos: .userInitiated).async { [weak self, weak view] in
-            let made = try? PreparationRenderer(scene: next, device: device)
+            let made = try? ProcessingRenderer(scene: next)
             let queue = device.makeCommandQueue()
             DispatchQueue.main.async {
                 guard let self, let view, self.scene === next else { return }
@@ -142,6 +148,23 @@ private final class PreparationDrawing: NSObject, MTKViewDelegate {
         DispatchQueue.main.async { [weak self] in self?.onFailure?() }
     }
 
+    /// What the view shows now, as an image that needs nothing of the scene.
+    func lastPicture(in view: MTKView) -> UIImage? {
+        guard let renderer, drawnRoom != nil, UIApplication.shared.applicationState == .active,
+              let bytes = renderer.image(for: target(view.drawableSize, in: view)),
+              let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        let (width, height) = (Int(view.drawableSize.width), Int(view.drawableSize.height))
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent).map { UIImage(cgImage: $0) }
+    }
+
+    private func target(_ size: CGSize, in view: MTKView) -> ProcessingRenderer.Target {
+        let room = drawnRoom ?? SIMD2<Float>(top, bottom)
+        return ProcessingRenderer.Target(viewport: SIMD2<Float>(Float(size.width), Float(size.height)), scale: Float(view.contentScaleFactor),
+                                         top: room.x, bottom: room.y)
+    }
+
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
@@ -149,29 +172,32 @@ private final class PreparationDrawing: NSObject, MTKViewDelegate {
         guard isPlaying, UIApplication.shared.applicationState == .active, let scene, let renderer, let queue,
               framesOnTheirWay < 2 else { return }
         let hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
-        let rate = hot ? 15 : 30
+        // The training keeps the GPU busy: each picture takes time from it.
+        let rate = hot || renderer.stage == .training ? 15 : renderer.stage == .preparation ? 30 : 20
         if view.preferredFramesPerSecond != rate { view.preferredFramesPerSecond = rate }
 
         let now = CACurrentMediaTime(), dt = lastTime > 0 ? min(0.1, now - lastTime) : 0
         lastTime = now
-        scene.calm = calm
-        scene.advance(by: dt)
-        if scene.waitsForModels != toldWait {
+        scene.preparation.calm = calm
+        renderer.advance(by: dt)
+        if scene.preparation.waitsForModels != toldWait {
             toldWait.toggle()
             onWait?(toldWait)
         }
         let room = SIMD2<Float>(top, bottom), before = drawnRoom ?? room
-        let drawn = calm ? room : before + (room - before) * Float(min(1, dt * 3))
-        drawnRoom = drawn
+        drawnRoom = calm ? room : before + (room - before) * Float(min(1, dt * 3))
 
         guard let drawable = view.currentDrawable, let commands = queue.makeCommandBuffer(),
-              let pass = pass(into: drawable.texture, device: queue.device),
-              let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
-        let size = SIMD2<Float>(Float(drawable.texture.width), Float(drawable.texture.height))
-        renderer.draw(in: encoder, viewport: size, scale: Float(view.contentScaleFactor), top: drawn.x, bottom: drawn.y)
+              let pass = pass(into: drawable.texture, device: queue.device) else { return }
+        let target = target(CGSize(width: drawable.texture.width, height: drawable.texture.height), in: view)
+        renderer.render(commands, for: target)
+        guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
+        renderer.draw(in: encoder, for: target)
         encoder.endEncoding()
         framesOnTheirWay += 1
-        commands.addCompletedHandler { [weak self] _ in
+        let (stage, bytes) = (renderer.stage, renderer.bytes)
+        commands.addCompletedHandler { [weak self, weak scene] c in
+            scene?.drew(stage, gpuSeconds: c.gpuEndTime - c.gpuStartTime, bytes: bytes)
             DispatchQueue.main.async { self?.framesOnTheirWay -= 1 }
         }
         commands.present(drawable)

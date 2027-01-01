@@ -50,6 +50,11 @@ public final class InstantGSStorage {
     static let probeCells = 27
     static let exponentBlock = 32
 
+    /// For the display (`InstantGSSplatStream`): called with every gather, before its commands are committed, with the
+    /// indices the splats come from; and when the storage went back to a snapshot.
+    var onGather: ((InstantGSStorage, _ indices: MTLBuffer, _ count: Int, ShRestSources) -> Void)?
+    var onRestore: (() -> Void)?
+
     /// storageCapacity: rounded up to 128.
     public static func storageCapacity(_ n: Int) -> Int { (n + 127) & ~127 }
     static func wholeBlocks(_ n: Int) -> Int { (n + exponentBlock - 1) & ~(exponentBlock - 1) }
@@ -445,6 +450,7 @@ extension InstantGSStorage {
             }
             (self.capacity, self.count, self.probeSlotsUsed) = (capacity, count, probeSlotsUsed)
             (self.momentsZeroedStep, self.probes) = (momentsZeroedStep, probes)
+            onRestore?()
         }
     }
 
@@ -833,6 +839,7 @@ extension InstantGSStorage {
     /// gatherGaussians: GatherGaussiansMappedCUDA over the first `m` entries of `indices` (int64), then the rotation.
     func gatherGaussians(_ gather: PreparedGather, indices: MTLBuffer, m: Int, sources: ShRestSources) throws {
         try gatherGaussiansMapped(gather, indices: indices, m: m, sources: sources)
+        onGather?(self, indices, m, sources)
         for r in gather.rotation {
             var previous = r.first
             for (t, source) in r.tensors {

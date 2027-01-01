@@ -88,11 +88,9 @@ public final class PreparationRenderer {
     }
 
     /// Draws the scene as it is (`PreparationScene.advance` first, on the same thread). `viewport` in pixels, `scale`
-    /// pixels per point. `top`, `bottom`: points at the picture's edges to leave to texts. `viewProjection`: another view
-    /// than the scene's orbit.
-    public func draw(in encoder: MTLRenderCommandEncoder, viewport: SIMD2<Float>, scale: Float, top: Float = 0, bottom: Float = 0,
-                     viewProjection: simd_float4x4? = nil) {
-        var u = Uniforms(viewProjection: viewProjection ?? scene.viewProjection(viewport: viewport, top: top * scale, bottom: bottom * scale),
+    /// pixels per point. `viewProjection`: another view than the scene's orbit.
+    public func draw(in encoder: MTLRenderCommandEncoder, viewport: SIMD2<Float>, scale: Float, viewProjection: simd_float4x4? = nil) {
+        var u = Uniforms(viewProjection: viewProjection ?? scene.viewProjection(aspect: viewport.x / viewport.y),
                          background: SIMD4<Float>(PreparationScene.background, 1), viewport: viewport, time: scene.time, opacity: 1,
                          step: SIMD4<Float>(PreparationCorrection.swap, PreparationCorrection.hold, PreparationCorrection.glide, 0),
                          subject: scene.subject, size: scale, distance: scene.orbitDistance)
@@ -126,6 +124,13 @@ public final class PreparationRenderer {
 
     /// The scene as BGRA bytes, `width * 4` a row (for videos and tests); waits for the GPU.
     public func image(width: Int, height: Int, scale: Float, viewProjection: simd_float4x4? = nil) -> [UInt8]? {
+        image(width: width, height: height) {
+            draw(in: $0, viewport: SIMD2<Float>(Float(width), Float(height)), scale: scale, viewProjection: viewProjection)
+        }
+    }
+
+    /// What `drawing` puts into a pass like the display's, after the passes `before` adds.
+    func image(width: Int, height: Int, before: (MTLCommandBuffer) -> Void = { _ in }, drawing: (MTLRenderCommandEncoder) -> Void) -> [UInt8]? {
         func texture(_ format: MTLPixelFormat, samples: Int) -> MTLTexture? {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
             d.usage = .renderTarget
@@ -146,11 +151,13 @@ public final class PreparationRenderer {
         pass.depthAttachment.texture = depth
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.storeAction = .dontCare
+        before(commands)
         guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return nil }
-        draw(in: encoder, viewport: SIMD2<Float>(Float(width), Float(height)), scale: scale, viewProjection: viewProjection)
+        drawing(encoder)
         encoder.endEncoding()
         commands.commit()
         commands.waitUntilCompleted()
+        guard commands.status == .completed else { return nil }
         gpuSeconds += commands.gpuEndTime - commands.gpuStartTime
         var out = [UInt8](repeating: 0, count: width * height * 4)
         resolved.getBytes(&out, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)

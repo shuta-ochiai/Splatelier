@@ -77,16 +77,19 @@ struct GPUStageAbortTests {
         #expect(try prepare("MVS", aborting: [2], attempts: 2).retries == 2)
     }
 
-    /// The mesh of the trained Gaussians after an abort is the same, triangle for triangle.
+    /// The mesh of the trained Gaussians after an abort is the same, triangle for triangle, also with a display, which
+    /// gets everything again from the start.
     @Test
     func meshRunsAgain() throws {
         _ = TileBinning.gpuArgSortWorks   // checked once, with command buffers of its own
         let (model, cameras) = planeModel()
-        func mesh(aborting chosen: Set<Int>) throws -> (mesh: TriangleMesh, committed: Int, aborted: Int, retries: Int) {
+        var parameters = CaptureMeshing.Parameters()
+        parameters.slabVoxels = 32   // in slabs, as the app's
+        func mesh(aborting chosen: Set<Int>, progress: MeshingReporter? = nil) throws -> (mesh: TriangleMesh, committed: Int, aborted: Int, retries: Int) {
             var retries = 0, aborted = 0
             let mesh = try Stream.withNewDefaultStream {
                 MetalAborts.arm(chosen)
-                return try CaptureMeshing.reconstruct(model: model, cameras: cameras, shDegree: 0) { line in
+                return try CaptureMeshing.reconstruct(model: model, cameras: cameras, shDegree: 0, parameters: parameters, progress: progress) { line in
                     if line.contains("running the stage again") { retries += 1; aborted += MetalAborts.disarm().aborted; MetalAborts.arm() }
                 }
             }
@@ -97,7 +100,19 @@ struct GPUStageAbortTests {
         let plain = try mesh(aborting: [])
         #expect(plain.mesh.triangleCount > 1000 && plain.retries == 0)
         for chosen in sweep(plain.committed) {
-            let again = try mesh(aborting: [chosen])
+            var starts = 0, views = 0, pieces = 0, finished: TriangleMesh?
+            let again = try mesh(aborting: [chosen], progress: MeshingReporter(subject: SIMD4<Float>(0, 0, 2, 4)) { event in
+                switch event {
+                case .started: (starts, views, pieces, finished) = (starts + 1, 0, 0, nil)
+                case .measured: views += 1
+                case .built(let piece, _, _): pieces += piece.triangleCount
+                case .finished(let mesh): finished = mesh
+                }
+            })
+            #expect(starts == 2)
+            #expect(views == cameras.count)
+            #expect(pieces > 0)
+            #expect(finished?.positions == again.mesh.positions)
             #expect(again.aborted == 1 && again.retries == 1, "command buffer \(chosen) of \(plain.committed)")
             #expect(again.mesh.positions == plain.mesh.positions && again.mesh.indices == plain.mesh.indices
                     && again.mesh.colors == plain.mesh.colors)
