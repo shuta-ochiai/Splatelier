@@ -173,6 +173,7 @@ extension CaptureBA {
                 }
                 done.signal()
             }.start()
+            if let reporter { reporter.send(.wideAngle(frames: frames.map { reporter.index(scene.frames[$0]) })) }
             for f in frames {
                 if let reporter { reporter.send(.reading(frame: reporter.index(scene.frames[f]))) }
                 autoreleasepool {

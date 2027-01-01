@@ -52,6 +52,8 @@ public enum PreparationEvent: Sendable {
     case features(frame: Int, points: [PreparationPoint], tracks: [UInt64])
     /// The wide-angle matching waits for its models, which takes long the first time after an install or update.
     case preparingModels(Bool)
+    /// The frames the wide-angle matching takes its pairs from.
+    case wideAngle(frames: [Int])
     /// Two frames were compared; `matched`: they show the same things.
     case compared(a: Int, b: Int, kind: Comparison, matched: Bool)
     /// Cameras (by frame) and points after a step of the adjustment, in the capture's coordinates. The points are the

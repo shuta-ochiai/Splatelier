@@ -71,6 +71,7 @@ struct PreparationProgressTests {
             case .features: name = "features"
             case .compared: name = "compared"
             case .preparingModels: name = "models"
+            case .wideAngle: name = "wide"
             case .adjusted(_, let points, let errors): name = "adjusted"; #expect(points.count == errors.count)
             case .posesFinished(let cameras): name = "finished"; finished = cameras
             case .depth(let f, let points): name = "depth"; depths.insert(f); #expect(!points.isEmpty)
@@ -153,6 +154,25 @@ struct PreparationProgressTests {
     }
 
     /// Only a long wait for the models is told, and it ends with them.
+    /// Of many cameras only some are drawn; those of the wide-angle matching are, before one of them grows.
+    @Test
+    func wideAngleCamerasAreDrawnBeforeTheyGrow() {
+        let scene = PreparationScene()
+        let cameras = (0..<90).map { Self.camera(Float($0) * 0.1) }
+        scene.receive(.started(cameras: cameras, points: []))
+        scene.receive(.compared(a: 0, b: 1, kind: .neighbours, matched: false))
+        func isDrawn(_ i: Int) -> Bool {
+            let c = scene.poses[i].center
+            return scene.segments().lines.contains { simd_distance(SIMD3<Float>($0.ax, $0.ay, $0.az), c) < 1e-5 }
+        }
+        scene.advance(to: 0)
+        for k in 1...10 { scene.advance(to: Double(k) * 0.1) }
+        #expect(!isDrawn(7) && !isDrawn(49))
+        scene.receive(.wideAngle(frames: [7, 49]))
+        for k in 11...20 { scene.advance(to: Double(k) * 0.1) }
+        #expect(isDrawn(7) && isDrawn(49) && !isDrawn(9) && scene.shownWidePair == nil)
+    }
+
     @Test
     func longWaitForTheModelsIsTold() {
         let scene = PreparationScene()
