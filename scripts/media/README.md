@@ -45,7 +45,7 @@ a set in `GuideSequence.sets` (`App/Splatelier/GuideClipView.swift`) and add it 
 
 ## README video
 
-The video at the top of the main README (47.4 s, 1280×800): the launch animation, the capture screen filling
+The video at the top of the main README (56.6 s, 1280×800): the launch animation, the capture screen filling
 in, what the app shows while it works, sped up, the trained splats with the camera swinging along the scene, the mesh of the same capture on the way back
 (in its colors, then in gray) and an end card. One command builds it from a capture's `.valset` folder, its
 trained model and its mesh, all three as exported from the app:
