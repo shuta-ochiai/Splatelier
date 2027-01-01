@@ -7,7 +7,7 @@ import Foundation
 public enum Splatelier {
     /// The release version. `scripts/version.sh set` writes it here and in App/Config/Version.xcconfig
     /// (the app's CFBundleShortVersionString), and CI checks that the two and the release tag agree.
-    public static let version = "0.8.1"
+    public static let version = "0.8.2"
 
     /// The app build this runs in. The app's "Stamp the build" script writes both into its
     /// Info.plist; the CLI and the tests have neither.
