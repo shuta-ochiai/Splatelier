@@ -172,7 +172,7 @@ final class TrainingViewModel: ObservableObject {
     /// Whether it is running slowed down with a lower duty cycle at thermalState=.serious.
     @Published private(set) var thermalThrottled: Bool = false
     /// What the app trains with: InstantGS's app variant (`AppPreset.instantGS`), with its own fixed
-    /// iteration count and the Gaussian cap of the picker. Unattended runs can set
+    /// iteration count and `gaussianCap`. Unattended runs can set
     /// `SPLATELIER_INSTANTGS_ITERS=<count>` (that many iterations, upstream's schedule scaled to it) and the
     /// switches of `applyProfilingSwitches`.
     private var instantGS: (options: InstantGSOptions, variant: InstantGSVariant) {
@@ -217,28 +217,9 @@ final class TrainingViewModel: ObservableObject {
     private let preserveDataset: Bool
     private let trainQueue = DispatchQueue(label: "io.github.shuta-ochiai.splatelier.train",
                                             qos: .userInitiated)
-    /// Cap on the Gaussian count, the only training setting on the screen; everything else is the
-    /// app's configuration (`CaptureTraining.AppPreset`). Densification stops once it is reached (a
-    /// soft cap: the step that reaches it can end somewhat above); the initialization uses at most
-    /// 5/6 of it (`AppPreset.initialGaussianCap`).
-    @Published var gaussianCap = TrainingViewModel.loadGaussianCap() {
-        didSet {
-            if gaussianCap != oldValue { UserDefaults.standard.set(gaussianCap, forKey: Self.gaussianCapKey) }
-        }
-    }
-    /// Do not change the key: it carries over existing users' saved value.
-    private nonisolated static let gaussianCapKey = "train.gaussianCap"
-
-    private nonisolated static func loadGaussianCap() -> Int {
-        let defaults = UserDefaults.standard
-        let preset = CaptureTraining.AppPreset.defaultGaussianCap
-        // Without the setting on screen, a value saved by an earlier build must not linger.
-        guard AppFeatures.trainingSettings, defaults.object(forKey: gaussianCapKey) != nil else { return preset }
-        let saved = defaults.integer(forKey: gaussianCapKey)
-        // 200k was removed from the choices; reset it to the default (prevents the picker from
-        // showing no selection).
-        return saved == 200_000 ? preset : saved
-    }
+    /// Cap on the Gaussian count. Densification stops once it is reached (a soft cap: the step that reaches
+    /// it can end somewhat above); the initialization uses at most 5/6 of it (`AppPreset.initialGaussianCap`).
+    private let gaussianCap = CaptureTraining.AppPreset.defaultGaussianCap
     /// Display name (optional). From a validation dataset it inherits that name; finalized in the
     /// naming popup on completion (and with the viewer's rename button).
     @Published var captureName: String = ""

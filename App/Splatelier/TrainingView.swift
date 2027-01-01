@@ -27,30 +27,16 @@ private struct MeshShimmer: View {
     }
 }
 
-private struct TrainingHelp: Identifiable {
-    let id: String
-    let title: String
-    let message: String
-
-    static let cap = TrainingHelp(
-        id: "cap",
-        title: String(localized: "Gaussian cap"),
-        message: String(localized: "About how many Gaussians the model may have. Training starts from at most 5/6 of it (initial points beyond that are thinned out) and adds Gaussians where detail is missing until it reaches the cap; the result can end up somewhat above it. Lower is lighter and runs cooler; higher keeps more detail.")
-    )
-}
-
 struct TrainingView: View {
     @ObservedObject var vm: TrainingViewModel
-    /// What is being trained (the capture result or the stored dataset), shown above the settings
-    /// before training starts. Type-erased like the cards below (see decoratedScroll).
+    /// What is being trained (the capture result or the stored dataset), shown above Start
+    /// training before it starts. Type-erased like the cards below (see decoratedScroll).
     let header: AnyView
     /// Leaves the training flow and goes back to the start screen.
     let onClose: () -> Void
     /// A fresh capture is not saved until it is trained, so closing before that discards it. A
     /// stored dataset stays where it is, so closing is harmless.
     let closeDiscards: Bool
-    @State private var activeHelp: TrainingHelp?
-    @State private var showTrainingSettings = false
     @State private var showDiscardConfirm = false
     /// The picture of the preparation could not be set up; the card stays plain.
     @State private var preparationFailed = false
@@ -114,13 +100,11 @@ struct TrainingView: View {
             // SubstGenericParametersFromMetadata recursion overflows the stack.
             // What the model looks like now (it sharpens as it trains), then the progress and the
             // measurements. Before training the card shows the capture's cameras and points, with what is being
-            // trained, the training settings (a row that opens them in a sheet) and Start training
-            // under it; it stays in place when training starts, so the screen does not jump.
+            // trained and Start training under it; it stays in place when training starts, so the screen does not jump.
             VStack(spacing: 16) {
                 AnyView(previewCard).frame(maxHeight: .infinity)
                 if isIdle {
                     header
-                    if AppFeatures.trainingSettings { AnyView(trainingSettingsRow) }
                     if lowPowerMode { AnyView(lowPowerNotice) }
                     if !DeviceSupport.canTrain { AnyView(unsupportedDeviceNotice) }
                     AnyView(startButton)
@@ -137,7 +121,6 @@ struct TrainingView: View {
             .padding(.bottom, 12)
             .onAppear { vm.showCapture() }
         }
-        .sheet(isPresented: $showTrainingSettings) { AnyView(trainingSettingsSheet) }
         .overlay(alignment: .top) { thermalPausedBanner }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -283,76 +266,6 @@ struct TrainingView: View {
         return String(format: "%.0f MB", mb)
     }
 
-    /// Before training: the settings in one row, which opens them in a sheet (so the preview card
-    /// keeps its room above).
-    private var trainingSettingsRow: some View {
-        Button { showTrainingSettings = true } label: {
-            HStack(spacing: 10) {
-                Label("Training settings", systemImage: "gearshape")
-                    .foregroundStyle(.primary)
-                Spacer()
-                Text("\(vm.gaussianCap / 1000)k")
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .cardBackground()
-        .accessibilityHint("Gaussian cap")
-    }
-
-    private var trainingSettingsSheet: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    gaussianCapControls
-                }
-                .padding()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .cardBackground()
-                .padding()
-            }
-            .navigationTitle("Training settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { showTrainingSettings = false }
-                }
-            }
-            // On the sheet, where its help button is: an alert on the screen behind can't show
-            // over the sheet.
-            .alert(item: $activeHelp) { help in
-                Alert(
-                    title: Text(help.title),
-                    message: Text(help.message),
-                    dismissButton: .default(Text("OK"))
-                )
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private var gaussianCapControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            settingHeader("Gaussian cap", help: .cap)
-            Picker("Gaussian cap", selection: $vm.gaussianCap) {
-                Text("100k").tag(100_000)
-                Text("150k").tag(150_000)
-                Text("300k").tag(300_000)
-                Text("600k").tag(600_000)
-            }
-            .pickerStyle(.segmented)
-            .disabled(!isIdle)
-        }
-    }
-
-    /// Right under the settings, so the two read as one step.
     private var startButton: some View {
         Button(action: { vm.start() }) {
             Label("Start training", systemImage: "play.fill")
@@ -374,33 +287,6 @@ struct TrainingView: View {
             .padding()
             .frame(maxWidth: .infinity, alignment: .leading)
             .cardBackground()
-    }
-
-    private func settingHeader(_ title: LocalizedStringKey, help: TrainingHelp) -> some View {
-        HStack(spacing: 6) {
-            Text(title).foregroundStyle(.secondary)
-            helpButton(help)
-            Spacer()
-        }
-    }
-
-    private func helpButton(_ help: TrainingHelp) -> some View {
-        Button {
-            activeHelp = help
-        } label: {
-            Image(systemName: "info.circle")
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("About \(help.title)")
-        .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.45).onEnded { _ in
-                activeHelp = help
-            }
-        )
     }
 
     private var phaseCard: some View {

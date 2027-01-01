@@ -41,7 +41,7 @@ private struct PreparationTimes {
             case .started: return 0
             case .reading: return max(now, 1)
             case .kept: return max(now, 1)
-            case .features, .compared: return max(now, 2)
+            case .features, .preparingModels, .wideAngle, .compared: return max(now, 2)
             case .adjusted, .posesFinished: return max(now, 3)
             case .depth, .depthChecked: return max(now, 4)
             case .seed: return 5
@@ -141,10 +141,7 @@ private func writePreparationVideo(_ events: [(time: Double, event: PreparationE
             bytes.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Void in
                 for y in 0..<height { (base + y * row).copyMemory(from: raw.baseAddress! + y * width * 4, byteCount: width * 4) }
             }
-            let moved = scene.correction.map { "Moved by up to \(Int($0.distance.value)) \($0.distance.unit.symbol)" } ?? ""
-            write([(caption(scene.stage), 34, CGColor(red: 1, green: 1, blue: 1, alpha: 1)),
-                   (moved, 28, CGColor(red: 1, green: 0.72, blue: 0.32, alpha: 1)),
-                   (scene.correction?.enlarged == true ? "motion enlarged" : "", 20, CGColor(red: 0.69, green: 0.61, blue: 1, alpha: 1))], on: base, width: width, height: height, row: row)
+            write([(caption(scene.stage), 34, CGColor(red: 1, green: 1, blue: 1, alpha: 1))], on: base, width: width, height: height, row: row)
         }
         CVPixelBufferUnlockBaseAddress(buffer, [])
         while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.002) }

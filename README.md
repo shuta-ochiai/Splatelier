@@ -86,9 +86,8 @@ The **Splatelier** scheme builds the app with every feature. The **Splatelier Ap
 builds the version for the App Store (the `AppStore` configuration, with the `APP_STORE` flag): it
 stops at the trained splats, with no mesh after training and no CAD models in the viewer, and
 leaves out the experimental LiDAR depth, the wide-angle loop closure (its models are not bundled),
-validation datasets and the information that is there for development, and trains with the default
-Gaussian cap (`App/Splatelier/AppFeatures.swift`). Archive with that scheme for an App
-Store upload.
+validation datasets and the information that is there for development
+(`App/Splatelier/AppFeatures.swift`). Archive with that scheme for an App Store upload.
 
 On iPhone the app is portrait only. On iPad it takes every orientation and any window size, as
 iPadOS requires; columns of cards and buttons stay at a readable width in a wide window.
@@ -97,8 +96,7 @@ iPadOS requires; columns of cards and buttons stay at a readable width in a wide
 
 1. In the **Capture** tab, tap **Start capture** and walk slowly around the subject. Keep it in view
    and cover it from several heights.
-2. Tap **Stop**. The same screen now shows the capture; choose the Gaussian cap under **Training
-   settings** if you want another than the default, and tap **Start training**. Progress and a preview
+2. Tap **Stop**. The same screen now shows the capture; tap **Start training**. Progress and a preview
    of the model appear in place.
 3. When training finishes, a mesh is generated automatically and the result opens in the viewer.
    From there you can **Share** the files, or tap **Hint** for the controls. Trained models are

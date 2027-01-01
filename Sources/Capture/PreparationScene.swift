@@ -4,8 +4,8 @@
 // The picture of the preparation: takes its events (PreparationEvent, from any thread) and keeps what is to be drawn at
 // a given time, for PreparationRenderer. Everything shown is the capture's own data: cameras, points and the pairs of
 // frames as the stages reported them. The first step of the pose correction is shown enlarged (PreparationCorrection), the
-// later ones at their true size; `correction` tells the real distance and whether it is enlarged, for the display to say
-// so. Amber: before a step, or far off; mint: matched, corrected.
+// later ones at their true size; `correction` has the real distance and the factor. Amber: before a step, or far off;
+// mint: matched, corrected.
 
 import Foundation
 import simd
@@ -82,25 +82,26 @@ public final class PreparationScene: @unchecked Sendable {
         var turn = -1000
         var kept = true
         var gone: Float = .greatestFiniteMagnitude
+        /// The matching shows pairs with it.
+        var paired = false
+        /// How much of it is drawn: a few dozen cameras are, and only these light up, grow or get lines.
+        var drawn: Float = 0
         var read = false, matched = false
     }
     /// A step of the correction that waits until the one before has been seen; later ones join it.
     private struct Step { var cameras: [Int: [Float]] = [:], points: [PreparationPoint] = [], errors: [Float] = [] }
-    /// The current step of the correction, for the display to tell.
+    /// The current step of the correction.
     public struct Correction: Sendable, Equatable {
         /// How many times larger than they are the moves are shown.
         public var factor: Int
         /// The cameras' real moves (m): nine tenths are shorter than `typical`, none is longer than `largest`.
         public var typical: Float, largest: Float
-        /// The picture is not to scale: the display must say so.
+        /// The picture is not to scale.
         public var enlarged: Bool { factor > 1 }
-        /// `largest` in whole millimeters, from 10 cm on in whole centimeters.
-        public var distance: Measurement<UnitLength> {
-            let mm = max(1, (Double(largest) * 1000).rounded())
-            return mm < 100 ? Measurement(value: mm, unit: .millimeters) : Measurement(value: (mm / 10).rounded(), unit: .centimeters)
-        }
     }
-    private struct Link { var a: Int, b: Int, at: Float, kind: PreparationEvent.Comparison, shared: [SIMD3<Float>] }
+    private struct Link { var a: Int, b: Int, at: Float, shared: [SIMD3<Float>] }
+    /// Two photos from far apart angles that are being compared: the points both of them see.
+    private struct WidePair { var a: Int, b: Int, at: Float, matched: Bool, shared: [SIMD3<Float>] }
     private struct Depths { var start: Int, count: Int }
     public enum Stage: Int, Sendable { case waiting, reading, comparing, adjusting, depth, seed }
 
@@ -114,7 +115,15 @@ public final class PreparationScene: @unchecked Sendable {
     public private(set) var stage = Stage.waiting
     /// The step being shown, nil between and after the steps.
     public private(set) var correction: Correction?
+    /// The matching has been waiting for its models long enough to say so.
+    public var waitsForModels: Bool { modelsSince.map { (t: Float) -> Bool in now - t > 1.5 } ?? false }
+    private var modelsSince: Float?
     private var cameras: [CameraState] = []
+    /// The frames of the wide-angle matching's pair that is shown.
+    var shownWidePair: [Int]? { widePair.map { (w: WidePair) -> [Int] in [w.a, w.b] } }
+    private var widePair: WidePair?, leavingPair: (pair: WidePair, since: Float)?, waitingWide: [(a: Int, b: Int, matched: Bool)] = []
+    /// ARKit's points near the subject, for what two cameras both see.
+    private var nearPoints: [SIMD3<Float>] = []
     private var links: [Link] = [], waitingLinks: [(a: Int, b: Int, kind: PreparationEvent.Comparison, matched: Bool)] = []
     private var step: Step?, nextStep: Float = 0
     /// When the first step began, the only one that is enlarged.
@@ -164,6 +173,8 @@ public final class PreparationScene: @unchecked Sendable {
         for e in events { apply(e) }
         takeStep()
         releaseLinks(dt)
+        releaseWidePair()
+        settleCameras(dt)
         settle(dt)
     }
 
@@ -183,9 +194,14 @@ public final class PreparationScene: @unchecked Sendable {
             let kept = Set(frames)
             for i in cameras.indices where !kept.contains(i) && cameras[i].kept { (cameras[i].kept, cameras[i].gone) = (false, now) }
         case .features(let frame, let points, let ids): addFeatures(frame, points, ids)
+        case .preparingModels(let on): modelsSince = on ? now : nil
+        case .wideAngle(let frames): for i in frames where cameras.indices.contains(i) { cameras[i].paired = true }
         case .compared(let a, let b, let kind, let matched):
             if stage.rawValue < Stage.comparing.rawValue { stage = .comparing }
-            waitingLinks.append((a, b, kind, matched))
+            if kind == .wideLoop { waitingWide.append((a, b, matched)) } else { waitingLinks.append((a, b, kind, matched)) }
+            if kind == .loop, matched, cameras.indices.contains(a), cameras.indices.contains(b), cameras.count(where: \.paired) < 80 {
+                (cameras[a].paired, cameras[b].paired) = (true, true)
+            }
         case .adjusted(let moved, let points, let errors): adjust(moved, points, errors)
         case .posesFinished(let moved):
             correct(Step(cameras: moved))
@@ -225,15 +241,18 @@ public final class PreparationScene: @unchecked Sendable {
             CameraState(motion: PreparationCorrection.Camera(PreparationReporter.pose(c.viewmat)), halfSize: c.halfSize) }
         (links, waitingLinks, rays, tracks) = ([], [], nil, [:])
         (step, firstStep, correction, heroes, focus) = (nil, nil, nil, [], nil)
+        (modelsSince, widePair, leavingPair, waitingWide) = (nil, nil, nil, [])
         (featureRange, knownTracks, depthRange, adjustedReady) = ([:], [], [:], false)
         for k in LayerKind.allCases { change(k) { $0.vertices = [] } }
         frame(list)
+        settleCameras(1)
         let reach = radius * Self.reach, c = centerGoal, born = again ? now - 10 : now
         let packed = Self.packed(Self.uncolored)
         change(.captured) { l in
             l.vertices = points.filter { (p: SIMD3<Float>) -> Bool in simd_distance(p, c) < reach }
                 .map { (p: SIMD3<Float>) -> PointVertex in PointVertex(p, color: packed, birth: born) }
         }
+        nearPoints = points.filter { (p: SIMD3<Float>) -> Bool in simd_distance(p, c) < radiusGoal }
         set(.captured, 0.8); set(.features, 0.9); set(.adjusted, 1); set(.depth, 1); set(.seed, 1)
         layers[LayerKind.captured.rawValue].opacity = again ? 0.8 : 0
         layers[LayerKind.captured.rawValue].size = 2
@@ -301,6 +320,7 @@ public final class PreparationScene: @unchecked Sendable {
     private func light(_ frame: Int, rays points: [SIMD3<Float>]) {
         guard cameras.indices.contains(frame) else { return }
         light(frame)
+        guard cameras[frame].drawn > 0.5 else { return }
         let c = centerGoal, near = radiusGoal * 1.3   // not into the background
         rays = (frame, PreparationReporter.subset(points.filter { (p: SIMD3<Float>) -> Bool in simd_distance(p, c) < near }, 8), now)
     }
@@ -316,21 +336,66 @@ public final class PreparationScene: @unchecked Sendable {
         let t = now, every = max(1, n / 2)
         for (k, p) in waitingLinks.prefix(n).enumerated() where cameras.indices.contains(p.a) && cameras.indices.contains(p.b) {
             if p.matched { (cameras[p.a].matched, cameras[p.b].matched) = (true, true) }
-            guard p.matched, p.kind == .wideLoop || k % every == 0 else { continue }
+            guard p.matched, k % every == 0 else { continue }
             light(p.a)
             light(p.b)
             let ranges = [featureRange[p.a], featureRange[p.b]].compactMap { $0 }
             change(.features) { l in for r in ranges { for i in r { l.vertices[i].flash = t } } }
-            guard p.kind != .neighbours else { continue }   // a line between them would draw the path
+            // A line between neighbours would draw the path.
+            guard p.kind != .neighbours, min(cameras[p.a].drawn, cameras[p.b].drawn) > 0.5 else { continue }
             var shared: [SIMD3<Float>] = []
             if let a = tracks[p.a], let b = tracks[p.b] {
                 shared = a.filter { (e: (key: UInt64, value: SIMD3<Float>)) -> Bool in b[e.key] != nil }.sorted { $0.key < $1.key }.map(\.value)
-                shared = PreparationReporter.subset(shared, p.kind == .wideLoop ? 12 : 5)
+                shared = PreparationReporter.subset(shared, 5)
             }
-            links.append(Link(a: p.a, b: p.b, at: t, kind: p.kind, shared: shared))
+            links.append(Link(a: p.a, b: p.b, at: t, shared: shared))
         }
         waitingLinks.removeFirst(n)
-        links.removeAll { (l: Link) -> Bool in t - l.at > (l.kind == .wideLoop ? Self.loopStays : Self.linkSeconds(l.kind)) }
+        links.removeAll { (l: Link) -> Bool in t - l.at > Self.linkSeconds }
+    }
+
+    /// Shows the pairs of the wide-angle matching one at a time, long enough to be seen; some are passed over when they
+    /// come faster. The last one stays while the next is compared.
+    private func releaseWidePair() {
+        guard stage == .comparing else { waitingWide = []; return endWidePair() }
+        let t = now
+        if let w = widePair {
+            if t - w.at < Self.widePairSeconds { return }
+            if waitingWide.isEmpty {
+                if t - w.at > 3 { endWidePair() }
+                return
+            }
+        }
+        // A pair that matched, if one waits; the newest, so that the picture keeps up.
+        guard let p = waitingWide.last(where: \.matched) ?? waitingWide.last else { return }
+        waitingWide = []
+        guard cameras.indices.contains(p.a), cameras.indices.contains(p.b), p.a != p.b else { return }
+        if p.matched { (cameras[p.a].matched, cameras[p.b].matched) = (true, true) }
+        (cameras[p.a].paired, cameras[p.b].paired) = (true, true)
+        endWidePair()
+        let a = cameras[p.a], b = cameras[p.b]
+        func sees(_ c: CameraState, _ q: SIMD3<Float>) -> Bool {
+            let v = c.motion.pose.rotation.transpose * (q - c.motion.pose.center)
+            return v.z > 0.05 && abs(v.x) < c.halfSize.x * v.z && abs(v.y) < c.halfSize.y * v.z
+        }
+        let both = nearPoints.filter { (q: SIMD3<Float>) -> Bool in sees(a, q) && sees(b, q) }
+        widePair = WidePair(a: p.a, b: p.b, at: t, matched: p.matched, shared: PreparationReporter.subset(both, 9))
+    }
+
+    private func endWidePair() {
+        if let w = widePair { (widePair, leavingPair) = (nil, (w, now)) }
+        if let l = leavingPair, now - l.since > Self.growSeconds { leavingPair = nil }
+    }
+
+    /// Which cameras are drawn: some of all, spread evenly, and while the photos are compared those with pairs to show.
+    private func settleCameras(_ dt: Float) {
+        var kept = 0
+        for i in cameras.indices {
+            if cameras[i].kept { kept += 1 }
+            let on = (cameras[i].kept ? kept : i) % frustumStep == 0 || (cameras[i].paired && stage == .comparing) || heroes.contains(i)
+            let way = dt / 0.5
+            cameras[i].drawn = on ? min(1, cameras[i].drawn + way) : max(0, cameras[i].drawn - way)
+        }
     }
 
     private func adjust(_ moved: [Int: [Float]], _ points: [PreparationPoint], _ errors: [Float]) {
@@ -441,7 +506,7 @@ public final class PreparationScene: @unchecked Sendable {
             (i, m * exp(-simd_distance_squared(p, at) / (near * near)), p) }.sorted { ($0.1, $1.0) > ($1.1, $0.0) }
         // Apart from each other as the eye sees them
         func seen(_ p: SIMD3<Float>) -> SIMD3<Float> { p - eye * simd_dot(p, eye) }
-        for (i, _, p) in ranked where heroes.count < 4 && (moves[i] ?? 0) * factor > frustumDepth * 0.3 {
+        for (i, _, p) in ranked where heroes.count < 4 && cameras[i].drawn > 0.5 && (moves[i] ?? 0) * factor > frustumDepth * 0.3 {
             if heroes.allSatisfy({ simd_distance(seen(cameras[$0].motion.pose.center), seen(p)) > frustumDepth * 2.6 }) { heroes.append(i) }
         }
     }
@@ -538,9 +603,10 @@ public final class PreparationScene: @unchecked Sendable {
                              SIMD4<Float>(0, 0, far / (near - far), -1), SIMD4<Float>(0, 0, near * far / (near - far), 0))
     }
 
-    /// How long a wide loop's line can be seen (s).
-    private static let loopStays: Float = 4
-    private static func linkSeconds(_ kind: PreparationEvent.Comparison) -> Float { kind == .wideLoop ? 1.4 : 0.35 }
+    /// How long the line between two frames can be seen, and a pair of the wide-angle matching at least (s).
+    private static let linkSeconds: Float = 0.35, widePairSeconds: Float = 0.9
+    /// How long a camera grows out of the small one, and shrinks back into it.
+    private static let growSeconds: Float = 0.3
     private static func packed(_ c: SIMD3<Float>, _ alpha: Float = 1) -> UInt32 {
         func byte(_ v: Float) -> UInt32 { UInt32(max(0, min(1, v)) * 255) }
         return byte(c.x) | byte(c.y) << 8 | byte(c.z) << 16 | byte(alpha) << 24
@@ -560,34 +626,49 @@ public final class PreparationScene: @unchecked Sendable {
         let age = now - (firstStep ?? -100), trace = heroes.isEmpty ? 0 : PreparationCorrection.trace(age)
         let dip = correction?.enlarged == true ? PreparationCorrection.shown(age) : 1
         func alive(_ i: Int) -> Float { cameras[i].kept ? 1 : max(0, 1 - (now - cameras[i].gone) / 1.5) }
-        var shown = 0
         for i in cameras.indices {
             let c = cameras[i], life = alive(i)
             guard life > 0 else { continue }
-            if c.kept { shown += 1 }
             // Brighter where the work has been
             let done: Bool = stage == .reading ? c.read : stage == .comparing ? c.matched : stage != .waiting
             // The last few are lit, however fast they follow each other.
-            let light = max(0, 1 - (now - c.lit) / 0.9) * max(0, 1 - Float(turns - c.turn) / 8)
-            guard (c.kept ? shown : i) % frustumStep == 0 || light > 0 else { continue }
+            let light = max(0, 1 - (now - c.lit) / 0.9) * max(0, 1 - Float(turns - c.turn) / 8) * (widePair == nil ? c.drawn : 0)
+            guard c.drawn > 0 else { continue }
             let color = simd_mix(c.kept ? Self.lavender : Self.amber, Self.white, SIMD3<Float>(repeating: light))
-            let alpha = max(light, (done && c.kept ? 0.6 : 0.42) * cameraOpacity) * life * dip
+            let alpha = max(light, (done && c.kept ? 0.6 : 0.42) * cameraOpacity * c.drawn) * life * dip
             frustum(poses[i], c.halfSize, depth: frustumDepth * (1 + 0.6 * light), Self.packed(color, alpha), 1.1 + 1.2 * light) {
                 line($0, $1, $2, $2, $3, inFront: light > 0)
             }
         }
-        for l in links where alive(l.a) > 0 && alive(l.b) > 0 {
-            let fade = max(0, 1 - (now - l.at) / Self.linkSeconds(l.kind)), a = poses[l.a].center, b = poses[l.b].center
-            let stays: Float = l.kind == .wideLoop ? 0.45 * max(0, 1 - (now - l.at) / Self.loopStays) : 0
-            let c = Self.packed(Self.mint, max(fade, stays) * cameraOpacity)
+        // The quick comparison may still run beside the wide-angle matching, whose pair then stands alone.
+        for l in links where widePair == nil && alive(l.a) > 0 && alive(l.b) > 0 {
+            let fade = max(0, 1 - (now - l.at) / Self.linkSeconds), a = poses[l.a].center, b = poses[l.b].center
+            let c = Self.packed(Self.mint, fade * cameraOpacity)
             line(a, b, c, c, 1.4 + 2 * fade, inFront: true)
             for p in l.shared where fade > 0 {
-                let near = Self.packed(Self.mint, (l.kind == .wideLoop ? 0.5 : 0.25) * fade), far = Self.packed(Self.mint, 0.1 * fade)
+                let near = Self.packed(Self.mint, 0.25 * fade), far = Self.packed(Self.mint, 0.1 * fade)
                 line(a, p, near, far, 1, inFront: true)
                 line(b, p, near, far, 1, inFront: true)
             }
         }
-        if let r = rays, stage == .comparing || stage == .depth {
+        func showPair(_ w: WidePair, grown: Float) {
+            // Two of the small cameras grow; from both of them rays to what both see, which turn to mint where the photos match.
+            let age = now - w.at, found = w.matched ? min(1, max(0, age - 0.35) / 0.25) : 0
+            let tint = simd_mix(Self.white, Self.mint, SIMD3<Float>(repeating: found)), gone = w.matched ? 1 : max(0.25, 1 - age / 1.5)
+            for i in [w.a, w.b] {
+                let color = simd_mix(Self.lavender, tint, SIMD3<Float>(repeating: grown))
+                frustum(poses[i], cameras[i].halfSize, depth: frustumDepth * (1 + 1.4 * grown), Self.packed(color, 0.6 + 0.4 * grown * gone), 1.1 + 1.5 * grown) {
+                    line($0, $1, $2, $2, $3, inFront: true)
+                }
+                for q in w.shared {
+                    let c = poses[i].center
+                    line(c, c + (q - c) * grown, Self.packed(tint, 0.7 * gone * grown), Self.packed(tint, (0.25 + 0.5 * found) * gone * grown), 1.4, inFront: true)
+                }
+            }
+        }
+        if let w = widePair { showPair(w, grown: min(1, (now - w.at) / Self.growSeconds)) }
+        if let l = leavingPair { showPair(l.pair, grown: max(0, 1 - (now - l.since) / Self.growSeconds)) }
+        if let r = rays, widePair == nil, stage == .comparing || stage == .depth {
             let fade = max(0, 1 - (now - r.at) / 0.6)
             for p in r.points where fade > 0 {
                 line(poses[r.frame].center, p, Self.packed(Self.lavender, 0.25 * fade), Self.packed(Self.lavender, 0.05 * fade), 1, inFront: true)

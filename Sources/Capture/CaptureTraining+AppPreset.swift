@@ -17,8 +17,9 @@ extension CaptureTraining {
             (InstantGSOptions(), InstantGSVariant.app(geometry: geometryRegularization, gaussianCap: gaussianCap))
         }
 
-        /// Gaussian cap (the app's picker default). Caps both the initial count and growth (InstantGS's
-        /// growth softly: the step that reaches it can end somewhat above).
+        /// The app's Gaussian cap. Caps both the initial count and growth (InstantGS's growth softly: the step that
+        /// reaches it can end somewhat above). With 600k, held-out PSNR over nine captures moved by -0.6 to +0.2 dB and
+        /// varied more from run to run.
         public static let defaultGaussianCap = 300_000
         /// Most initial Gaussians for `cap`: 5/6 of it (250k of 300k), which leaves room to densify.
         public static func initialGaussianCap(cap: Int) -> Int { cap * 5 / 6 }

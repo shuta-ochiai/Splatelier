@@ -44,12 +44,16 @@ public enum PreparationEvent: Sendable {
 
     /// The cameras as captured and the points ARKit saw (a subset).
     case started(cameras: [PreparationCamera], points: [SIMD3<Float>])
-    /// A frame's image is measured (the quality filter, the measuring of tracks).
+    /// A frame's image is measured (the quality filter, the wide-angle matching, the measuring of tracks).
     case reading(frame: Int)
     /// The frames that go on.
     case kept(frames: [Int])
     /// The feature points of a frame, with the frame's colors; `tracks` tells the same point in other frames.
     case features(frame: Int, points: [PreparationPoint], tracks: [UInt64])
+    /// The wide-angle matching waits for its models, which takes long the first time after an install or update.
+    case preparingModels(Bool)
+    /// The frames the wide-angle matching takes its pairs from.
+    case wideAngle(frames: [Int])
     /// Two frames were compared; `matched`: they show the same things.
     case compared(a: Int, b: Int, kind: Comparison, matched: Bool)
     /// Cameras (by frame) and points after a step of the adjustment, in the capture's coordinates. The points are the

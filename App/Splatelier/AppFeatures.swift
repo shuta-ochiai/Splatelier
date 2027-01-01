@@ -26,8 +26,6 @@ enum AppFeatures {
     /// after a capture, and sharing the training logs. Off, the files behind them aren't written
     /// either (the log, the seed PLY, the settings sidecar).
     static let developerInfo = false
-    /// The Gaussian cap before training (off: `AppPreset.defaultGaussianCap`).
-    static let trainingSettings = false
     /// The links to the GitHub repository and its issues in About. The licenses stay.
     static let projectLinks = false
     /// The wide-angle loop closure with FlexGlue. The AppStore configuration doesn't
@@ -40,7 +38,6 @@ enum AppFeatures {
     static let validationDatasets = true
     static let frameReview = true
     static let developerInfo = true
-    static let trainingSettings = true
     static let projectLinks = true
     static let wideLoopClosure = true
     #endif

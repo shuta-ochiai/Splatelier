@@ -202,26 +202,6 @@
         }
       }
     },
-    "About %@" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ について"
-          }
-        }
-      }
-    },
-    "About how many Gaussians the model may have. Training starts from at most 5/6 of it (initial points beyond that are thinned out) and adds Gaussians where detail is missing until it reaches the cap; the result can end up somewhat above it. Lower is lighter and runs cooler; higher keeps more detail." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "モデルに使うガウシアン数の目安です。学習は最大でこの 5/6 から始まり（それを超える初期点は間引かれます）、細部が足りないところに上限まで追加します。結果は上限を少し超えることがあります。少ないほど軽く発熱も抑えられ、多いほど細部が残ります。"
-          }
-        }
-      }
-    },
     "Add CAD model" : {
       "localizations" : {
         "ja" : {
@@ -912,6 +892,16 @@
         }
       }
     },
+    "Getting ready to match photos" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真の照合を準備中"
+          }
+        }
+      }
+    },
     "GPU active" : {
       "localizations" : {
         "ja" : {
@@ -928,16 +918,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "GPU ピーク"
-          }
-        }
-      }
-    },
-    "Gaussian cap" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ガウシアン上限"
           }
         }
       }
@@ -1292,32 +1272,12 @@
         }
       }
     },
-    "motion enlarged" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "動きは拡大表示"
-          }
-        }
-      }
-    },
     "Move a slider to change the colours" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "スライダーで色を変えます"
-          }
-        }
-      }
-    },
-    "Moved by up to %@" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最大 %@ 移動"
           }
         }
       }
@@ -2431,16 +2391,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "学習には A14 チップ以降が必要です（iPhone 12 以降、iPad Air（第4世代）、iPad（第10世代）、iPad mini（第6世代）、M チップ搭載の iPad、またはそれ以降）。スプラットファイルはライブラリで開けます。"
-          }
-        }
-      }
-    },
-    "Training settings" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "学習の設定"
           }
         }
       }

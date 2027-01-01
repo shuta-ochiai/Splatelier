@@ -70,6 +70,8 @@ struct PreparationProgressTests {
             case .kept: name = "kept"
             case .features: name = "features"
             case .compared: name = "compared"
+            case .preparingModels: name = "models"
+            case .wideAngle: name = "wide"
             case .adjusted(_, let points, let errors): name = "adjusted"; #expect(points.count == errors.count)
             case .posesFinished(let cameras): name = "finished"; finished = cameras
             case .depth(let f, let points): name = "depth"; depths.insert(f); #expect(!points.isEmpty)
@@ -135,6 +137,57 @@ struct PreparationProgressTests {
         #expect(scene.segments().lines.count < withFrame)
     }
 
+    /// The pair that matched is shown, and not beyond the matching.
+    @Test
+    func wideAnglePairIsShown() {
+        let scene = PreparationScene()
+        var side = Self.camera
+        side.viewmat = [0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, 2, 0, 0, 0, 1]   // from +x, looking along -x
+        scene.receive(.started(cameras: [Self.camera, side, Self.camera], points: [SIMD3<Float>(0, 0, 0)]))
+        scene.receive(.compared(a: 0, b: 1, kind: .wideLoop, matched: true))
+        scene.receive(.compared(a: 0, b: 2, kind: .wideLoop, matched: false))
+        scene.advance(to: 0.1)
+        #expect(scene.shownWidePair == [0, 1])
+        scene.receive(.adjusted(cameras: [:], points: [], errors: []))
+        scene.advance(to: 0.2)
+        #expect(scene.shownWidePair == nil)
+    }
+
+    /// Only a long wait for the models is told, and it ends with them.
+    /// Of many cameras only some are drawn; those of the wide-angle matching are, before one of them grows.
+    @Test
+    func wideAngleCamerasAreDrawnBeforeTheyGrow() {
+        let scene = PreparationScene()
+        let cameras = (0..<90).map { Self.camera(Float($0) * 0.1) }
+        scene.receive(.started(cameras: cameras, points: []))
+        scene.receive(.compared(a: 0, b: 1, kind: .neighbours, matched: false))
+        func isDrawn(_ i: Int) -> Bool {
+            let c = scene.poses[i].center
+            return scene.segments().lines.contains { simd_distance(SIMD3<Float>($0.ax, $0.ay, $0.az), c) < 1e-5 }
+        }
+        scene.advance(to: 0)
+        for k in 1...10 { scene.advance(to: Double(k) * 0.1) }
+        #expect(!isDrawn(7) && !isDrawn(49))
+        scene.receive(.wideAngle(frames: [7, 49]))
+        for k in 11...20 { scene.advance(to: Double(k) * 0.1) }
+        #expect(isDrawn(7) && isDrawn(49) && !isDrawn(9) && scene.shownWidePair == nil)
+    }
+
+    @Test
+    func longWaitForTheModelsIsTold() {
+        let scene = PreparationScene()
+        scene.receive(.started(cameras: [Self.camera], points: []))
+        scene.receive(.preparingModels(true))
+        scene.advance(to: 0)
+        scene.advance(to: 1)
+        #expect(!scene.waitsForModels)
+        scene.advance(to: 2)
+        #expect(scene.waitsForModels)
+        scene.receive(.preparingModels(false))
+        scene.advance(to: 2.1)
+        #expect(!scene.waitsForModels)
+    }
+
     @Test
     func factorFollowsTheMoves() {
         func factor(_ move: Float, turn: Float = 0) -> Int {
@@ -144,12 +197,6 @@ struct PreparationProgressTests {
         #expect(factor(0) == 10 && factor(0.002, turn: 0.12) == 5)
         // One camera far off does not make the others' moves invisible.
         #expect(PreparationCorrection.factor(moves: [Float](repeating: 0.002, count: 19) + [1], turns: [], size: 0.1) == 10)
-    }
-
-    @Test
-    func distanceIsToldInWholeUnits() {
-        let told = [0.0006, 0.0128, 0.0994, 0.0996, 0.1194].map { PreparationScene.Correction(factor: 1, typical: 0, largest: $0).distance }
-        #expect(told.map(\.value) == [1, 13, 99, 10, 12] && told.map(\.unit) == [.millimeters, .millimeters, .millimeters, .centimeters, .centimeters])
     }
 
     /// World to camera of a camera at (x, 0, 2), turned about y, looking along -z

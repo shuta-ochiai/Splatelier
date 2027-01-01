@@ -91,8 +91,14 @@ public final class InstantGSDensifier {
     public private(set) var lastCounts: [String: Int] = [:]
     /// The app variant's soft Gaussian cap (not upstream; nil: none): an event that starts with at least this many
     /// live Gaussians selects no clone, split or long-axis parents, and runs the rest of its plan (prunes, opacity
-    /// reset or decay, statistics) as upstream does. The event that crosses the cap adds all it selected.
+    /// reset or decay, statistics) as upstream does. The event that crosses the cap adds all it selected, up to
+    /// `growthCeiling`.
     public var growthLimit: Int?
+    /// No event ends with more live Gaussians than this, twice the soft cap. A long-axis split at most doubles the count,
+    /// so only the structure event, whose parents get several children, has to look (`thinGrowth`).
+    var growthCeiling: Int? { growthLimit.map { 2 * $0 } }
+    /// The last event `growthCeiling` cut (iteration, live Gaussians it would have ended with).
+    public private(set) var growthCutAt: (iteration: Int, live: Int)?
     /// The first event `growthLimit` stopped (iteration, live Gaussians at its start).
     public private(set) var growthStoppedAt: (iteration: Int, live: Int)?
 
@@ -120,9 +126,9 @@ public final class InstantGSDensifier {
     /// What the log says about the events so far, for `InstantGSRecovery` (the GPU idle): the returned closure puts it back
     /// and drops the work buffers.
     func save() -> () -> Void {
-        let (lastCounts, growthStoppedAt) = (lastCounts, growthStoppedAt)
+        let (lastCounts, growthStoppedAt, growthCutAt) = (lastCounts, growthStoppedAt, growthCutAt)
         return { [self] in
-            (self.lastCounts, self.growthStoppedAt) = (lastCounts, growthStoppedAt)
+            (self.lastCounts, self.growthStoppedAt, self.growthCutAt) = (lastCounts, growthStoppedAt, growthCutAt)
             optimizerPruneWorkspace = nil
             sorter.state.removeAll()
         }
@@ -441,7 +447,11 @@ public final class InstantGSDensifier {
         }
     }
 
-    struct StructureResult { var live: Int; var clones: Int; var children: Int; var retry: Bool }
+    struct StructureResult {
+        var live: Int, clones: Int, children: Int
+        /// Nothing was gathered: the storage is too small, or `live` is above `growthCeiling`.
+        var retry = false, over = false
+    }
 
     /// StructureDensifyAndPruneCUDA: the split plan, clones and split children appended after the live Gaussians,
     /// the survivors selected and Morton-ordered, one wait for the event counts, then the gather (if all fit).
@@ -567,14 +577,33 @@ public final class InstantGSDensifier {
         lastCounts = ["clones": host[0], "split parents": host[1], "children": host[2], "fits": host[4], "survivors": host[5]]
         guard host[3] == 0 else { throw InstantGSDensityError.splitGridOverflow }
         if host[4] == 0 { return StructureResult(live: 0, clones: host[0], children: host[2], retry: true) }
+        if let growthCeiling, host[5] > Swift.max(growthCeiling, n) {
+            return StructureResult(live: host[5], clones: host[0], children: host[2], over: true)
+        }
         guard host[5] > 0 else { throw InstantGSDensityError.noSurvivors("structure_densify_and_prune") }
         try s.gatherGaussians(gather, indices: order, m: host[5],
                               sources: .of(n, cloneSources: cloneGaussians, cloneCount: host[0],
                                            splitParents: host[2] > 0 ? childParents : nil, splitCount: host[2]))
-        return StructureResult(live: host[5], clones: host[0], children: host[2], retry: false)
+        return StructureResult(live: host[5], clones: host[0], children: host[2])
     }
 
-    /// structureDensifyWithCapacityRetry: grow the storage, or compact the probe slots, until the event fits.
+    /// Drops parents to clone and split, evenly over the Gaussians' Morton order, so that an event that would end with
+    /// `live` Gaussians ends with about `growthCeiling` at most. The GPU is done with the masks.
+    func thinGrowth(_ parents: StructureParents, live: Int, ceiling: Int) {
+        let n = storage.count
+        let share = Double(Swift.max(ceiling - n, 0)) / Double(live - n)
+        for buffer in [parents.clone, parents.splitCandidates] {
+            let mask = buffer.pointer(UInt8.self)
+            var due = 0.0
+            for i in 0..<n where mask[i] != 0 {
+                due += share
+                if due >= 1 { due -= 1 } else { mask[i] = 0 }
+            }
+        }
+    }
+
+    /// structureDensifyWithCapacityRetry: grow the storage, or compact the probe slots, until the event fits; with a
+    /// `growthCeiling`, also select less until the result does.
     func structureDensifyWithCapacityRetry(_ parents: StructureParents, event: InstantGSDensityEvent) throws -> (live: Int, added: Int) {
         let s = storage
         let gaussianCount = s.count
@@ -585,6 +614,11 @@ public final class InstantGSDensifier {
         while true {
             let result = try structureDensifyAndPruneOnce(parents, event: event, request: request)
             let added = result.clones + result.children
+            if result.over, let growthCeiling {
+                if growthCutAt?.iteration != event.iteration { growthCutAt = (event.iteration, result.live) }
+                thinGrowth(parents, live: result.live, ceiling: growthCeiling)
+                continue
+            }
             if result.retry {
                 if gaussianCount + added > s.capacity {
                     try s.growStorage(need: gaussianCount + added)

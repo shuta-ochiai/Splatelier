@@ -30,8 +30,8 @@
 //     same 0.01 applies, in place of upstream's 0.2.
 // (e) Gaussian cap. A soft cap on the live count (`gaussianCap`, `InstantGSDensifier.growthLimit`): a density
 //     event that starts at the cap or above selects no parents to clone, split or long-axis split, and runs the rest
-//     of its plan (prunes, opacity reset or decay, statistics) as upstream does. On in the app variant
-//     (`appGaussianCap`; `IGS_VARIANT_CAP=<n>` sets another one, 0 none).
+//     of its plan (prunes, opacity reset or decay, statistics) as upstream does. The event that crosses it may end with
+//     twice the cap at most. On in the app variant (`appGaussianCap`; `IGS_VARIANT_CAP=<n>` sets another one, 0 none).
 // (f) Iterations. Upstream trains a fixed 1,000 iterations whatever the capture. `iterations` takes another count and
 //     scales every iteration-valued entry of upstream's schedule with it (`InstantGSOptions.scaled(to:)`), so the run
 //     keeps upstream's shape. nil in the app variant (`IGS_VARIANT_ITERS=n<count>`).
@@ -94,7 +94,7 @@ public struct InstantGSVariant: Sendable {
     public static let appPhotometricGains: PhotometricGainConfig? = PhotometricGainConfig()
 
     /// The app variant's soft Gaussian cap: the app's default cap (`CaptureTraining.AppPreset.defaultGaussianCap`,
-    /// whose 5/6 the seed starts from; the app passes its picker's value). Where it engages, training is faster and the
+    /// whose 5/6 the seed starts from; the app passes that cap). Where it engages, training is faster and the
     /// meshes are flatter at the same held-out PSNR. Soft: an event that starts below the cap adds all it selected, so
     /// a long-axis event after an optimizer prune can end well above it.
     public static let appGaussianCap = 300_000

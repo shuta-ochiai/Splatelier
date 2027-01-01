@@ -36,6 +36,12 @@ struct RootView: View {
             }.value
             launchReady = true
             if launchVideoEnded { endLaunch() }
+            // The first load of the wide-angle matching models after an install or update takes about 20 s.
+            // Done here, beside whatever the user does, so the first training does not wait for it. Not at a
+            // lower priority: a training started right away waits for what is left of it.
+            if let models = TrainingViewModel.wideLoopModels {
+                DispatchQueue.global(qos: .userInitiated).async { try? FlexGlueMatcher.prepare(directory: models) }
+            }
         }
     }
 
