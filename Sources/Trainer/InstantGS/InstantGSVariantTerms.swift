@@ -142,7 +142,8 @@ struct InstantGSVariantTerms {
         }
         if let cap = variant.gaussianCap {
             log("[InstantGS] Gaussian cap \(cap): " + (trainer.densifier.growthStoppedAt.map {
-                "growth stopped from the event at iteration \($0.iteration) (\($0.live) live)" } ?? "never reached"))
+                "growth stopped from the event at iteration \($0.iteration) (\($0.live) live)" } ?? "never reached")
+                + (trainer.densifier.growthCutAt.map { "; the event at iteration \($0.iteration) cut, from \($0.live)" } ?? ""))
         }
     }
 }

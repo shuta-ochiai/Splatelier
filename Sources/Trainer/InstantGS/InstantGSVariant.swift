@@ -30,8 +30,8 @@
 //     same 0.01 applies, in place of upstream's 0.2.
 // (e) Gaussian cap. A soft cap on the live count (`gaussianCap`, `InstantGSDensifier.growthLimit`): a density
 //     event that starts at the cap or above selects no parents to clone, split or long-axis split, and runs the rest
-//     of its plan (prunes, opacity reset or decay, statistics) as upstream does. On in the app variant
-//     (`appGaussianCap`; `IGS_VARIANT_CAP=<n>` sets another one, 0 none).
+//     of its plan (prunes, opacity reset or decay, statistics) as upstream does. The event that crosses it may end with
+//     twice the cap at most. On in the app variant (`appGaussianCap`; `IGS_VARIANT_CAP=<n>` sets another one, 0 none).
 // (f) Iterations. Upstream trains a fixed 1,000 iterations whatever the capture. `iterations` takes another count and
 //     scales every iteration-valued entry of upstream's schedule with it (`InstantGSOptions.scaled(to:)`), so the run
 //     keeps upstream's shape. nil in the app variant (`IGS_VARIANT_ITERS=n<count>`).

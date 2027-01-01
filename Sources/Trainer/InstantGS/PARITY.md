@@ -260,7 +260,7 @@ with upstream's options (1,000 iterations, SH degree 3, black background).
 | Photometric gains per view and channel (`InstantGSViewGains`) | on, from 30 % | Exposure changes no longer pull the colours. Corrected PSNR +0.18 dB, MVS agreement 73.7 to 74.8 %. Raw PSNR falls by 0.43 dB, as the held-out photos keep their own exposure |
 | Multi-view photo and cycle terms (`InstantGSMultiView`) | photo 0.15, cycle 0.005 (a quarter of the paper's), from 60 % | DTU scans 24, 110, 114: mean Chamfer 1.09 to 0.78 mm. On the captures 0.09° rougher; coverage, thin parts, held-out PSNR and SSIM as before; see below |
 | Free-space term (`InstantGSFreeSpace`) | weight 4, first view of every 2nd draw, from 30 % | Thins out Gaussians in front of the measured surface: floating alpha 24.2e-3 to about 10e-3, for 0.08 dB raw and 6 % time |
-| Gaussian cap (`InstantGSDensifier.growthLimit`) | 300,000, soft | Count 473 k to 298 k, 11 to 22 % faster where it engages, same PSNR |
+| Gaussian cap (`InstantGSDensifier.growthLimit`) | 300,000, soft; 600,000 at most | Count 473 k to 298 k, 11 to 22 % faster where it engages, same PSNR. The firm limit, twice the soft one, only bounds the memory: no capture measured so far reached it |
 | Iteration count | upstream's 1,000 | A count per view saves time only with few views, and costs SSIM |
 | Memory plan | `lean` | Peak footprint 6.84 to 3.47 GB, see Memory |
 
