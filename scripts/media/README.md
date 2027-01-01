@@ -45,8 +45,8 @@ a set in `GuideSequence.sets` (`App/Splatelier/GuideClipView.swift`) and add it 
 
 ## README video
 
-The video at the top of the main README (30.6 s, 1280×800): the launch animation, the capture screen filling
-in, the trained splats with the camera swinging along the scene, the mesh of the same capture on the way back
+The video at the top of the main README (47.4 s, 1280×800): the launch animation, the capture screen filling
+in, what the app shows while it works, sped up, the trained splats with the camera swinging along the scene, the mesh of the same capture on the way back
 (in its colors, then in gray) and an end card. One command builds it from a capture's `.valset` folder, its
 trained model and its mesh, all three as exported from the app:
 
@@ -56,13 +56,16 @@ scripts/media/build_readme_video.sh --capture <capture.valset> --model <model.pl
 
 It needs a Mac with Xcode. The capture scene draws the app's capture screen on an iPhone; when that screen changes,
 change `app_screen` in `render_readme_video.py` too. The other pictures come from the command-line tool:
-`live-mvs-replay` replays the capture screen's view, `render-path` draws the splats and the mesh as the app's viewer
+`live-mvs-replay` replays the capture screen's view, `processing-film` prepares, trains and meshes the capture again
+and draws the app's view of it, `render-path` draws the splats and the mesh as the app's viewer
 does. The script builds the tool with `scripts/run-release.sh` unless `SPLATELIER_CLI=<path>` names a built one.
 
 - `--draft`: half the size and a third of the frames, for a quick look.
 - `--work <folder>` keeps the rendered pictures (otherwise they go to a temporary folder). With it,
-  `--only launch|capture|splats|mesh|end` renders that scene again and puts the whole video together; without
+  `--only launch|capture|process|splats|mesh|end` renders that scene again and puts the whole video together; without
   it, `--only` writes that scene alone.
+- `--processing <folder>`: what `processing-film record` kept of the capture (about 500 MB), to skip that step. With
+  `WIDE_LOOP_MODELS=<folder with the FlexGlue models>` in the environment, the recording shows the wide-angle matching.
 - `--config <config.json>`: what changes per scene. `readme_video.json` holds every setting and its default; a
   config names only those that differ, as `readme_video_slide.json` does for the slide in a park:
   - `capture.first`, `capture.keyframes`: the stretch of the capture that is replayed. Each keyframe is shown

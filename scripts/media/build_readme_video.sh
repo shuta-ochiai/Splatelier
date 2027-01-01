@@ -5,7 +5,7 @@
 #
 #   scripts/media/build_readme_video.sh --capture <capture.valset> --model <model.ply> --mesh <mesh.obj> \
 #       --out <video.mp4> [--config <config.json>] [--cameras <model.cams.json>] [--draft] \
-#       [--only launch|capture|splats|mesh|end] [--work <folder>]
+#       [--only launch|capture|process|splats|mesh|end] [--work <folder>]
 #
 # See README.md beside this script. Needs macOS (the pictures come from the command-line tool), python3 with
 # numpy and Pillow, and ffmpeg. SPLATELIER_CLI=<path> uses that build of the tool instead of
