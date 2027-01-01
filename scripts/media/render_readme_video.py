@@ -369,9 +369,9 @@ class Composer:
         ImageDraw.Draw(im).text(self.px(x, y), text, font=font, fill=colour, anchor=anchor)
 
     def pill(self, im, text):
-        font = self.font(22)
-        self.rounded(im, (24, 736, 56 + font.getlength(text) / self.k, 777), 20.5, DARK)
-        self.words(im, 40, 763, text, font, WHITE)
+        font = self.font(36)
+        self.rounded(im, (24, 710, 76 + font.getlength(text) / self.k, 776), 33, DARK)
+        self.words(im, 50, 755, text, font, WHITE)
 
     # scenes: the picture at frame i of the scene (past its end: held)
     def launch(self, i):
@@ -390,8 +390,8 @@ class Composer:
         a = min(1.0, max(0.0, (i - self.n["tagline_after"]) / self.n["tagline_fade"]))
         if a > 0:
             over = im.copy()
-            self.words(over, W / 2, 650, self.text["tagline"], self.font(26), (241, 245, 255), "ms")
-            self.words(over, W / 2, 707, self.text["address"], self.font(20, 0, MONO), URL, "ms")
+            self.words(over, W / 2, 640, self.text["tagline"], self.font(36), (241, 245, 255), "ms")
+            self.words(over, W / 2, 712, self.text["address"], self.font(30, 0, MONO), URL, "ms")
             im = Image.blend(im, over, a)
         return im
 
@@ -530,9 +530,9 @@ class Composer:
     def caption(self, im, scene, i):
         """Captions stay out of the fades: each stands at full strength until the next takes its place."""
         if scene == "capture":
-            self.words(im, 130, 360, self.text["capture_title"], self.font(29.6, 1), LAV)
+            self.words(im, 110, 340, self.text["capture_title"], self.font(50, 1), LAV)
             for n, line in enumerate(self.text["capture_text"].split("\n")):
-                self.words(im, 130, 409 + 42 * n, line, self.font(29.6), WHITE)
+                self.words(im, 110, 420 + 66 * n, line, self.font(50), WHITE)
         elif scene == "process":
             title = ([t for start, t in self.titles if start <= i and t] or [next(t for _, t in self.titles if t)])[-1]
             self.pill(im, f'{self.text["process"]}{title[0].lower()}{title[1:]}')
