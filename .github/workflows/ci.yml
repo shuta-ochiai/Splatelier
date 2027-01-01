@@ -30,8 +30,36 @@ jobs:
       - run: ./scripts/install_slang.sh
       - run: ./scripts/compile_slang.sh --check
 
-  build:
-    name: Build package and iOS app
+  # A pull request that only touches the documents needs no build. Anything not listed here, and every
+  # push to main and develop, is built.
+  changes:
+    name: Find what changed
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.files.outputs.build }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 2
+      - id: files
+        run: |
+          build=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # The checkout is the merge commit; its first parent is the base branch.
+            files="$(git diff --name-only --no-renames HEAD^1 HEAD)"
+            echo "$files"
+            if [ -n "$files" ] && ! grep -qvE '^(README\.md|CONTRIBUTING\.md|LICENSE|docs/.*\.md)$' <<< "$files"; then
+              build=false
+            fi
+          fi
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
+
+  # The package and the app build on a runner each, at the same time.
+  package:
+    name: Build the Swift package
+    needs: changes
+    # Also builds when the job above failed: only a clear "false" skips.
+    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -55,7 +83,7 @@ jobs:
       # STEP import links native/stepmesh (Rust, cadmpeg), built into StepMesh.xcframework here rather
       # than checked in (each slice is about 240 MB before linking). The built xcframework is cached by
       # the crate's sources, so Rust only builds when they change. When it does, only the slices this
-      # job links are built, with the crate's `ci` profile (no LTO): with LTO and all three slices the
+      # jobs link are built, with the crate's `ci` profile (no LTO): with LTO and all three slices the
       # step took over 20 minutes on the runner.
       - id: stepmesh
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -72,7 +100,37 @@ jobs:
           ./scripts/build-stepmesh.sh
       - name: Build the Swift package
         run: swift build
-      # The iOS app builds into its own DerivedData, so the .build cache above does not help it. Most
+
+  app:
+    name: Build the iOS app
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      # The steps up to the STEP library are those of the package job.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Select the newest Xcode
+        run: |
+          xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+      - id: image
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - id: stepmesh
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: native/stepmesh/StepMesh.xcframework
+          key: stepmesh-${{ runner.os }}-${{ hashFiles('native/stepmesh/Cargo.lock', 'native/stepmesh/Cargo.toml', 'native/stepmesh/src/**', 'native/stepmesh/include/**', 'scripts/build-stepmesh.sh') }}
+      - name: Build the STEP import library
+        if: steps.stepmesh.outputs.cache-hit != 'true'
+        env:
+          STEPMESH_TARGETS: aarch64-apple-darwin aarch64-apple-ios-sim
+          STEPMESH_PROFILE: ci
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal --target aarch64-apple-ios-sim
+          ./scripts/build-stepmesh.sh
+      # The iOS app builds into its own DerivedData, so the package's .build cache does not help it. Most
       # of its time is compiling mlx-swift (C++ and Metal), which is the same every run, so keep
       # DerivedData too. Without it that took about 5 minutes of the 6.5 the app build needed.
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
