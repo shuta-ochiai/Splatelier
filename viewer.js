@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // A small WebGL2 viewer for antimatter15 `.splat` files (32 bytes per splat: position float3,
@@ -45,7 +45,7 @@ void main() {
     -u_focal.x * cam.x * iz * iz, -u_focal.y * cam.y * iz * iz, 0.0);
   mat3 T = J * mat3(u_view);
   mat3 c2 = T * sigma * transpose(T);
-  float a = c2[0][0] + 0.3, b = c2[0][1], c = c2[1][1] + 0.3;
+  float a = c2[0][0] + 0.1, b = c2[0][1], c = c2[1][1] + 0.1;
 
   float mid = 0.5 * (a + c);
   float rad = length(vec2(0.5 * (a - c), b));

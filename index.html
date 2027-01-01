@@ -62,7 +62,11 @@ header.top { display: flex; align-items: center; justify-content: space-between;
 
 .hero { padding: 40px 0 28px; }
 .eyebrow { font: 500 13px/1 "IBM Plex Mono", ui-monospace, monospace; letter-spacing: .18em; text-transform: uppercase; color: var(--accent); }
-h1 { font: 400 clamp(44px, 7vw, 84px)/1.02 "Instrument Serif", Georgia, serif; letter-spacing: -.01em; margin: 16px 0 18px; max-width: 14ch; }
+/* The headings break where their <br> are; .narrow: on phones only. */
+br.narrow { display: none; }
+@media (max-width: 640px) { br.narrow { display: inline; } }
+h1 { font: 400 clamp(44px, 7vw, 84px)/1.02 "Instrument Serif", Georgia, serif; letter-spacing: -.01em; margin: 16px 0 18px; text-wrap: balance; }
+@media (max-width: 400px) { h1 { font-size: 11.4vw; } }
 .lede { font-size: clamp(17px, 2vw, 20px); color: var(--ink-2); max-width: 46ch; margin: 0 0 28px; }
 .cta { display: flex; flex-wrap: wrap; gap: 12px; }
 .btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 999px; font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid var(--line); color: var(--ink); background: var(--card); }
@@ -170,7 +174,7 @@ section { padding: 72px 0 8px; }
   color: #8d8aa8; font: 13px/1.4 "IBM Plex Mono", monospace; border: 1px dashed #4a4c6a;
   border-radius: 8px; padding: 8px 12px;
 }
-h2 { font: 400 clamp(34px, 4.5vw, 52px)/1.1 "Instrument Serif", Georgia, serif; margin: 12px 0 28px; max-width: 22ch; }
+h2 { font: 400 clamp(34px, 4.5vw, 52px)/1.1 "Instrument Serif", Georgia, serif; margin: 12px 0 28px; text-wrap: balance; }
 .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; counter-reset: step; }
 @media (max-width: 900px) { .steps { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 560px) { .steps { grid-template-columns: 1fr; } }
@@ -199,6 +203,16 @@ pre {
 pre .c { color: #8d8aa8; }
 .note { color: var(--muted); font-size: 14px; margin-top: 12px; }
 
+/* Architecture figure: the apps, the libraries they share, the GPU below. */
+.arch-intro { color: var(--ink-2); max-width: 52ch; margin: -12px 0 28px; }
+.arch { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.arch div { grid-column: span 2; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
+.arch .app { grid-column: span 3; }
+.arch .gpu { grid-column: 1 / -1; background: var(--bg-2); }
+.arch b { display: block; font-size: 17px; }
+.arch span { color: var(--ink-2); font-size: 15px; }
+@media (max-width: 640px) { .arch .lib { grid-column: 1 / -1; } .arch div { padding: 14px 16px; } }
+
 footer { margin-top: 88px; padding: 28px 0 40px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
 footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; }
 footer a { color: var(--ink-2); }
@@ -210,6 +224,7 @@ footer a { color: var(--ink-2); }
     <a class="brand" href="./"><img src="assets/icon.png" alt="">Splatelier</a>
     <nav>
       <a class="opt" href="#how">How it works</a>
+      <a class="opt" href="#architecture">Architecture</a>
       <a class="opt" href="#start">Get started</a>
       <a href="https://github.com/shuta-ochiai/Splatelier">GitHub</a>
     </nav>
@@ -217,7 +232,7 @@ footer a { color: var(--ink-2); }
 
   <div class="hero">
     <div class="eyebrow">iOS · 3D Gaussian Splatting</div>
-    <h1>Gaussian splats, made on your iPhone.</h1>
+    <h1>Gaussian splats,<br> made on your iPhone.</h1>
     <p class="lede">Walk around an object, and Splatelier captures, trains and shows it as a 3D Gaussian Splatting scene. Everything runs on the device: no server, no upload, no desktop GPU.</p>
     <div class="cta">
       <a class="btn primary" href="https://github.com/shuta-ochiai/Splatelier">
@@ -253,9 +268,9 @@ footer a { color: var(--ink-2); }
 
   <section id="capture">
     <div class="eyebrow">Guided capture</div>
-    <h2>See what you have covered while you capture.</h2>
+    <h2>See what you have covered<br> while you capture.</h2>
     <article class="tool capture-card">
-      <div class="media capture-media"><video data-ambient src="media/capture.mp4?v=20261116a" poster="media/capture.jpg?v=20261116a" muted loop playsinline preload="none" disablepictureinpicture disableremoteplayback tabindex="-1" aria-label="Capture replay: the white camera view fills in with colored splats as the phone moves along a painted wall"></video></div>
+      <div class="media capture-media"><video data-ambient src="media/capture.mp4?v=20270101a" poster="media/capture.jpg?v=20270101a" muted loop playsinline preload="none" disablepictureinpicture disableremoteplayback tabindex="-1" aria-label="Capture replay: the white camera view fills in with colored splats as the phone moves along a painted wall"></video></div>
       <div>
         <h3>Color fills in where you have been</h3>
         <p>As you walk around, the camera view turns white and fills in with splats wherever the phone has seen the surface, finer the closer you get. A gap is easy to spot and go back for. Frames that would come out motion-blurred are left out of training, and short animated tips on the start screen show how to move.</p>      </div>
@@ -264,7 +279,7 @@ footer a { color: var(--ink-2); }
 
   <section id="edit">
     <div class="eyebrow">Mesh and editing</div>
-    <h2>More than splats: a mesh, and the tools to tidy up.</h2>
+    <h2>More than splats: a mesh,<br> and the tools to tidy up.</h2>
     <div class="showcase">
       <article class="tool wide">
         <div class="media mesh-view" id="mesh-view">
@@ -275,20 +290,20 @@ footer a { color: var(--ink-2); }
           </div>
         </div>
         <h3>A mesh from the same capture</h3>
-        <p>Splatelier can turn a trained scene into a vertex-colored mesh: it fuses the Gaussians’ depth into a TSDF and extracts the surface. Show it with the splats or as plain shape in the viewer, measure on it, and export it as OBJ.</p>
+        <p>Splatelier turns every trained scene into a vertex-colored mesh: it fuses the Gaussians’ depth into a TSDF as fine as one pixel of the depth maps and extracts the surface. Show it with the splats or as plain shape in the viewer, measure on it, and export it as OBJ.</p>
       </article>
       <article class="tool">
-        <div class="media portrait"><video src="media/crop.mp4?v=20261116a" poster="media/crop.jpg?v=20261116a" muted loop playsinline preload="none" aria-label="Screen recording: a box turned and fitted to the pay phone keeps it and removes the wall and floor around it"></video></div>
+        <div class="media portrait"><video src="media/crop.mp4?v=20270101a" poster="media/crop.jpg?v=20270101a" muted loop playsinline preload="none" aria-label="Screen recording: a box turned and fitted to the pay phone keeps it and removes the wall and floor around it"></video></div>
         <h3>Crop with a box, sphere or lasso</h3>
         <p>Move, turn and resize a box or sphere with its handles to keep or remove what is inside, or draw a loop on screen to cut through the scene. Crops only hide splats, so undo is instant.</p>
       </article>
       <article class="tool">
-        <div class="media portrait"><video src="media/floaters.mp4?v=20261116a" poster="media/floaters.jpg?v=20261116a" muted loop playsinline preload="none" aria-label="Screen recording: behind the lion, haze hides the statue; Auto Detect selects it in orange and Delete clears the view"></video></div>
+        <div class="media portrait"><video src="media/floaters.mp4?v=20270101a" poster="media/floaters.jpg?v=20270101a" muted loop playsinline preload="none" aria-label="Screen recording: turning round the lion, haze hides the statue; Auto Detect selects it in orange and Delete clears the view"></video></div>
         <h3>Clear the floaters</h3>
         <p>Stray splats can hang in the air and hide the subject from some angles. Let Auto Detect find them, or tap them with a brush, then delete them together. Undo brings them back.</p>
       </article>
       <article class="tool">
-        <div class="media portrait"><video src="media/color.mp4?v=20261116a" poster="media/color.jpg?v=20261116a" muted loop playsinline preload="none" aria-label="Screen recording: moving the temperature and saturation sliders, then Reset"></video></div>
+        <div class="media portrait"><video src="media/color.mp4?v=20270101a" poster="media/color.jpg?v=20270101a" muted loop playsinline preload="none" aria-label="Screen recording: moving the temperature and saturation sliders, then Reset"></video></div>
         <h3>Grade the colors</h3>
         <p>Tint, temperature, saturation, brightness, black and white points and opacity. The grade is non-destructive: the trained data stays as it was, and Reset brings it back.</p>
       </article>
@@ -298,7 +313,7 @@ footer a { color: var(--ink-2); }
 
   <section id="how">
     <div class="eyebrow">How it works</div>
-    <h2>From a short walk-around to a 3D scene.</h2>
+    <h2>From a short walk-around<br> to a 3D scene.</h2>
     <div class="steps">
       <div class="step">
         <h3>Capture</h3>
@@ -306,11 +321,11 @@ footer a { color: var(--ink-2); }
       </div>
       <div class="step">
         <h3>Poses and seeds</h3>
-        <p>Bundle adjustment refines the ARKit poses, with loop closures. Multi-view stereo turns the frames into dense seed points.</p>
+        <p>Bundle adjustment refines the ARKit poses and solves the lens with them. Multi-view stereo turns the frames into depth maps and dense seed points.</p>
       </div>
       <div class="step">
         <h3>Train</h3>
-        <p>The Gaussians are trained on the iPhone’s GPU with Slang kernels on MLX, slowing down when the phone gets hot.</p>
+        <p>The Gaussians are trained on the iPhone’s GPU in about a minute, with a port of <a href="https://github.com/jonggul2/InstantGS">InstantGS</a> to Swift and Metal that also holds them to the measured surface.</p>
       </div>
       <div class="step">
         <h3>View and export</h3>
@@ -319,33 +334,47 @@ footer a { color: var(--ink-2); }
     </div>
   </section>
 
+  <section id="architecture">
+    <div class="eyebrow">Architecture</div>
+    <h2>One Swift codebase,<br> from ARKit to the GPU.</h2>
+    <p class="arch-intro">The iPhone app and a Mac command-line tool share the same three libraries. The heavy work runs on the GPU.</p>
+    <figure class="arch" aria-label="Splatelier architecture: two apps on three shared libraries, which run on Metal">
+      <div class="app"><b>iPhone app</b><span>Capture to finished scene</span></div>
+      <div class="app"><b>Mac tool</b><span>Retrain and convert</span></div>
+      <div class="lib"><b>Capture</b><span>Images, poses and depth</span></div>
+      <div class="lib"><b>Trainer</b><span>Splats and mesh</span></div>
+      <div class="lib"><b>SplatViewerKit</b><span>Viewing and editing</span></div>
+      <div class="gpu"><b>Metal</b><span>With Slang kernels and MLX-Swift</span></div>
+    </figure>
+  </section>
+
   <section>
     <div class="eyebrow">Features</div>
-    <h2>Everything stays on the phone.</h2>
+    <h2>Everything stays<br class="narrow"> on the phone.</h2>
     <div class="features">
       <div class="feature">
         <h3>Guided capture</h3>
-        <p>Blur and exposure filtering while you capture, a live splat preview of the coverage, and short animated tips.</p>
+        <p>A live preview of what is covered, and blurred frames left out.</p>
       </div>
       <div class="feature">
         <h3>On-device training</h3>
-        <p>Pose refinement, dense seeds and training in one screen, with one progress bar and a picture that sharpens as it trains.</p>
+        <p>One screen and one progress bar, with a 3D view that follows the work.</p>
       </div>
       <div class="feature">
         <h3>Metric scale</h3>
-        <p>The scene keeps ARKit’s real-world scale, so distances you measure in the viewer are in meters.</p>
+        <p>Scenes keep their real size, so you can measure in meters.</p>
       </div>
       <div class="feature">
-        <h3>Train more</h3>
-        <p>Not sharp enough yet? Continue training a finished model from the viewer; the optimizer state is kept, so it picks up where it stopped.</p>
+        <h3>English and Japanese</h3>
+        <p>The app follows the language of your phone.</p>
       </div>
       <div class="feature">
         <h3>Standard formats</h3>
-        <p>Share 3DGS PLY, compressed PLY, SPZ, .splat, glTF (GLB), SOG, OpenUSD and the OBJ mesh. The Library also opens .ply, .splat and .spz files.</p>
+        <p>Splats as PLY, SPZ, .splat, GLB, SOG or USD, and the mesh as OBJ.</p>
       </div>
       <div class="feature">
         <h3>Mac tools</h3>
-        <p>Retrain a capture on a Mac, train and evaluate on COLMAP scenes, and convert PLY files from the command line.</p>
+        <p>Retrain a capture, train COLMAP scenes and convert files.</p>
       </div>
     </div>
   </section>
@@ -365,15 +394,17 @@ footer a { color: var(--ink-2); }
       <pre><span class="c"># clone and open the project</span>
 git clone https://github.com/shuta-ochiai/Splatelier.git
 cd Splatelier
+<span class="c"># signing: set your team ID and a bundle identifier in this file</span>
+cp App/Config/Local.xcconfig.example App/Config/Local.xcconfig
 open App/Splatelier.xcodeproj
-<span class="c"># choose your team, select your device, run</span></pre>
+<span class="c"># select the Splatelier scheme and your device, run</span></pre>
     </div>
   </section>
 </div>
 
 <footer>
   <div class="wrap">
-    <span>Splatelier · Apache License 2.0</span>
+    <span>Splatelier <a href="https://github.com/shuta-ochiai/Splatelier/releases/tag/v0.8.0">v0.8.0</a> · Code: AGPL-3.0 · Scenes and clips: all rights reserved</span>
     <span><a href="https://github.com/shuta-ochiai/Splatelier">github.com/shuta-ochiai/Splatelier</a></span>
   </div>
 </footer>
@@ -381,16 +412,16 @@ open App/Splatelier.xcodeproj
 <script type="module">
 // Bump VERSION (here and in the import) whenever the viewer or the scene files change, so browsers
 // don't keep showing cached copies.
-import { SplatViewer, parseMesh, decodeSpz, gunzip } from './viewer.js?v=20261116a';
-const VERSION = '20261116a';
+import { SplatViewer, parseMesh, decodeSpz, gunzip } from './viewer.js?v=20270101a';
+const VERSION = '20270101a';
 const versioned = (url) => `${url}?v=${VERSION}`;
 
 const SCENES = {
   playground: { file: 'scenes/playground.spz', path: 'scenes/playground.path.json', cam: { target: [0.016, -1.722, -3.148], yaw: -0.747, pitch: 0.657, dist: 4.5, fovY: 56 } },
   lion:       { file: 'scenes/lion.spz',       path: 'scenes/lion.path.json', cam: { target: [0.062, -0.97, -0.889],  yaw: -2.647, pitch: 0.75,  dist: 1.9, fovY: 56 } },
-  phone:      { file: 'scenes/phone.spz',      path: 'scenes/phone.path.json', cam: { target: [-0.225, -1.376, -0.704], yaw: 1.64,  pitch: 0.774, dist: 2.3, fovY: 56 } },
+  phone:      { file: 'scenes/phone.spz',      path: 'scenes/phone.path.json', cam: { target: [0.02, -0.45, -0.72], yaw: 0.45, pitch: 0.4, dist: 1.05, fovY: 56 } },
   stump:      { file: 'scenes/stump.spz',      path: 'scenes/stump.path.json', cam: { target: [-0.322, -0.94, -1.338], yaw: 1.275, pitch: 0.6, dist: 1.3, fovY: 56 } },
-  graffiti:   { file: 'scenes/graffiti.spz',   path: 'scenes/graffiti.path.json', cam: { target: [-2.926, -0.284, -5.743], yaw: -0.862, pitch: 0.1, dist: 5.1, fovY: 56 } },
+  graffiti:   { file: 'scenes/graffiti.spz',   path: 'scenes/graffiti.path.json', cam: { target: [-2.926, -0.284, -5.743], yaw: -0.3, pitch: 0.1, dist: 4.8, fovY: 56 } },
 };
 
 const status = document.getElementById('status');
