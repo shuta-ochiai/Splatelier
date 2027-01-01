@@ -305,8 +305,6 @@ private func drawFilm(_ folder: URL, _ url: URL) throws {
         } else if renderer.splats.count > 0 {
             title = meshing.isEmpty && time > trained ? "The finished splats" : "Training the splats"
             detail = "\(number(renderer.splats.count)) splats · step \(number(renderer.splats.iteration)) of \(number(record.snapshots.last?.iterations ?? 0))"
-        } else if let c = scene.correction {
-            detail = "Moved by up to \(Int(c.distance.value)) \(c.distance.unit.symbol)" + (c.enlarged ? " (motion enlarged)" : "")
         }
         film.add(bytes, title: title, detail: detail)
         frames += 1
