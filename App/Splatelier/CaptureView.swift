@@ -82,6 +82,15 @@ struct CaptureView: View {
         .toolbar {
             // About is on the start screen only; during capture and training the bar stays clean.
             if trainer == nil, vm.capturedScene == nil, !isLive {
+                // Capture options few people need.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Toggle("Record location and heading", isOn: $recordLocation)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("Options")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showAbout = true } label: { Image(systemName: "info.circle") }
                         .accessibilityLabel("About")
@@ -89,6 +98,9 @@ struct CaptureView: View {
             }
         }
         .sheet(isPresented: $showAbout) { AboutView() }
+        .onChange(of: recordLocation) { _, on in
+            if on { CaptureGeoPermission.request() }
+        }
         .onAppear {
             checkForRecoverableDataset()
             refreshValidationSets()
@@ -161,18 +173,19 @@ struct CaptureView: View {
                     Toggle("LiDAR depth (experimental)", isOn: $useLiDAR)
                         .padding(.horizontal)
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Toggle("Record location and heading", isOn: $recordLocation)
-                        .onChange(of: recordLocation) { _, on in
-                            if on { CaptureGeoPermission.request() }
+                // The switch is in the toolbar's menu; this line shows only while it is on.
+                if recordLocation {
+                    Group {
+                        if CaptureGeoPermission.isDenied {
+                            Label("Location access is off. Allow it in Settings.", systemImage: "location.slash")
+                                .foregroundStyle(.orange)
+                        } else {
+                            Label("Record location and heading", systemImage: "location.fill")
+                                .foregroundStyle(.secondary)
                         }
-                    if recordLocation && CaptureGeoPermission.isDenied {
-                        Text("Location access is off. Allow it in Settings.")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
                     }
+                    .font(.caption)
                 }
-                .padding(.horizontal)
                 controlRow
             }
             .frame(maxWidth: DesignSystem.readableWidth)
