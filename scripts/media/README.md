@@ -67,7 +67,7 @@ does. The script builds the tool with `scripts/run-release.sh` unless `SPLATELIE
 - `--processing <folder>`: what `processing-film record` kept of the capture (about 500 MB), to skip that step. With
   `WIDE_LOOP_MODELS=<folder with the FlexGlue models>` in the environment, the recording shows the wide-angle matching.
 - `--config <config.json>`: what changes per scene. `readme_video.json` holds every setting and its default; a
-  config names only those that differ, as `readme_video_slide.json` does for the slide in a park:
+  config names only those that differ, as `readme_video_camellia.json` does for a camellia in a hedge:
   - `capture.first`, `capture.keyframes`: the stretch of the capture that is replayed. Each keyframe is shown
     for `seconds.keyframe`.
   - `swing.keys`: the cameras the swing goes through, two or more, each `{"eye": [x, y, z], "target": [x, y, z]}`
