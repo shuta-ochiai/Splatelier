@@ -313,6 +313,26 @@ struct PreparationProgressTests {
         #expect(abs((pixel(roomy, aside).y - 300) / (pixel(plain, aside).y - 250) - 0.75) < 1e-3)
     }
 
+    /// From one side, all that the photos show is shown; around a thing seen from all sides, only the thing.
+    @Test
+    func aWallIsShownWhole() {
+        // Three places before a wall 3 m away, each photo 3 m wide
+        let wall = (0..<3).map { PreparationCamera(viewmat: [1, 0, 0, 1 - Float($0), 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+                                                   halfSize: SIMD2<Float>(0.5, 0.45), sceneDepth: 3) }
+        let scene = PreparationScene()
+        scene.receive(.started(cameras: wall, points: []))
+        scene.advance(to: 0)
+        let s = scene.subject, edge = simd_distance(SIMD3<Float>(2.5, 1.35, 3), SIMD3<Float>(s.x, s.y, s.z))
+        #expect(edge <= MeshScene.near * s.w * scene.range + 1e-3 && scene.range < 3)
+        let around = (0..<12).map { (i: Int) -> PreparationCamera in
+            let a = Float(i) * .pi / 6, c = cos(a), s = sin(a)
+            return PreparationCamera(viewmat: [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 3, 0, 0, 0, 1], halfSize: SIMD2<Float>(0.6, 0.45), sceneDepth: 3)
+        }
+        scene.receive(.started(cameras: around, points: []))
+        scene.advance(to: 0.1)
+        #expect(scene.range == 1)
+    }
+
     /// The depth maps can come in the middle of the enlarged step: it ends there, also what is told of it.
     @Test
     func depthEndsTheCorrection() {

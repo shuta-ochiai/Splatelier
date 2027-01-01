@@ -67,6 +67,7 @@ public final class PreparationScene: @unchecked Sendable {
 
     /// Points further from the center than this many radii of the orbit are left out.
     private static let reach: Float = 2.5
+    private static let widest: Float = 3
     public static let background = SIMD3<Float>(22, 27, 70) / 255
 
     private static let lavender = SIMD3<Float>(176, 156, 255) / 255, purple = SIMD3<Float>(124, 92, 230) / 255
@@ -146,6 +147,8 @@ public final class PreparationScene: @unchecked Sendable {
     private var center = SIMD3<Float>(0, 0, 0), centerGoal = SIMD3<Float>(0, 0, 0), centerSpeed = SIMD3<Float>(0, 0, 0)
     private var radius: Float = 1, radiusGoal: Float = 1, radiusSpeed: Float = 0
     private var azimuth: Float = 0, sweep: Float = .pi, phase: Float = 0
+    /// How far around the subject everything is shown (× its radius, `MeshScene.near` and `far`).
+    public private(set) var range: Float = 1
     private var zoom: Float = 1, zoomSpeed: Float = 0
     private var focus: SIMD3<Float>?
     private var frustumDepth: Float = 0.05, frustumStep = 1
@@ -292,6 +295,20 @@ public final class PreparationScene: @unchecked Sendable {
         azimuth = simd_length(side) > 0.05 ? atan2(-side.x, -side.y) : 0
         sweep = simd_length(side) > 0.45 ? 0.9 : .infinity
         phase = 0
+        // What is around a thing seen from all sides would hide it. From one side, the whole of what the photos show is the
+        // subject: a wall goes on beyond the places that the cameras look at.
+        range = 1
+        if sweep.isFinite {
+            var corners: [Float] = []
+            for c in list {
+                let (rotation, eye) = PreparationReporter.pose(c.viewmat), depth = min(c.sceneDepth ?? 1.5, 8)
+                for s in [SIMD2<Float>(-1, -1), SIMD2<Float>(1, -1), SIMD2<Float>(-1, 1), SIMD2<Float>(1, 1)] {
+                    corners.append(simd_distance(eye + rotation * (SIMD3<Float>(s * c.halfSize, 1) * depth), centerGoal))
+                }
+            }
+            corners.sort()
+            range = min(Self.widest, max(1, corners[corners.count * 9 / 10] / (MeshScene.near * radiusGoal)))
+        }
     }
 
     private func addFeatures(_ frame: Int, _ points: [PreparationPoint], _ ids: [UInt64]) {

@@ -27,7 +27,7 @@ public final class SplatScene {
         var start: Float, seconds: Float
     }
     private static let goneBit: UInt32 = 1 << 31, ancestorBits = 24
-    /// Splats fade between these distances from the subject (× its radius), and between these sizes (standard deviation,
+    /// Splats fade between these distances from the subject (× its radius and the scene's `range`), and between these sizes (standard deviation,
     /// × its radius): what is around the subject would hide it. Fainter ones than `faintest` are not drawn.
     private static let near = MeshScene.near, far = MeshScene.far, small: Float = 0.08, large: Float = 0.2, faintest: Float = 0.016
     /// A new order from back to front every so many pictures.
@@ -44,7 +44,7 @@ public final class SplatScene {
         var hasAncestors: UInt32
         var pad: UInt32 = 0
         /// near, far, small, large
-        var fades: SIMD4<Float> = SIMD4<Float>(SplatScene.near, SplatScene.far, SplatScene.small, SplatScene.large)
+        var fades: SIMD4<Float>
         var ground: Float
     }
 
@@ -60,7 +60,8 @@ public final class SplatScene {
     private var orders: [MTLBuffer?] = [nil, nil, nil], nextOrder = 0, current: MTLBuffer?, age = 0
     private var keys: [UInt32] = [], sorted: [UInt32] = [], other: [UInt32] = []
 
-    /// The splats' picture against the display's, in pixels a side, and the most splats drawn (those that cover most):
+    /// The splats' picture against the display's, in pixels a side, and the most splats drawn (those that cover most; × the
+    /// range, as a wall twice as wide has gaps with as many):
     /// the training needs the GPU, and in a small moving picture neither shows.
     public var detail: Float = 0.5, budget = 80_000
 
@@ -108,11 +109,12 @@ public final class SplatScene {
         firstAt = nil
     }
 
-    /// Goes on to `snapshot` from `time` on, within `seconds`. `subject`: center and radius of what is shown.
-    public func show(_ snapshot: InstantGSSplatSnapshot, at time: Float, within seconds: Float, subject: SIMD4<Float>) {
+    /// Goes on to `snapshot` from `time` on, within `seconds`. `subject`: center and radius of what is shown, `range`: how far
+    /// around it.
+    public func show(_ snapshot: InstantGSSplatSnapshot, at time: Float, within seconds: Float, subject: SIMD4<Float>, range: Float) {
         let begin = Date()
         defer { prepareSeconds += Date().timeIntervalSince(begin) }
-        let n = snapshot.count, center = SIMD3<Float>(subject.x, subject.y, subject.z), far = pow(subject.w * Self.far, 2)
+        let n = snapshot.count, center = SIMD3<Float>(subject.x, subject.y, subject.z), far = pow(subject.w * Self.far * range, 2)
         let now = UnsafeBufferPointer(start: snapshot.splats.contents().assumingMemoryBound(to: Splat.self), count: n)
         let largest = Float16(log(subject.w * Self.large))
         var shown: [UInt32] = [], positions: [SIMD3<Float>] = []
@@ -136,6 +138,7 @@ public final class SplatScene {
             for j in children.indices where children[j] == 0 { add(was[j], UInt32(j) | Self.goneBit) }
             ancestors = from
         }
+        let budget = Int(Float(budget) * range)
         if shown.count > budget {
             func cover(_ i: UInt32) -> Float {
                 let s = i & Self.goneBit == 0 ? now[Int(i)] : old!.snapshot.splats.contents().assumingMemoryBound(to: Splat.self)[Int(i & ~Self.goneBit)]
@@ -190,7 +193,7 @@ public final class SplatScene {
 
     /// Draws the splats of `time` into their own picture, in a pass of its own. `distance`: from the eye to the subject.
     public func render(_ commands: MTLCommandBuffer, time: Float, viewProjection: simd_float4x4, viewport: SIMD2<Float>,
-                       subject: SIMD4<Float>, ground: Float, distance: Float) {
+                       subject: SIMD4<Float>, range: Float, ground: Float, distance: Float) {
         isDrawn = false
         guard opacity > 0.01, let s = step, !s.shown.isEmpty else { return }
         if current == nil || age >= Self.sortEvery { (current, age) = (order(s, viewProjection), 0) }
@@ -208,7 +211,8 @@ public final class SplatScene {
         guard let order = current, target != nil, let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
         var u = Uniforms(viewProjection: viewProjection, subject: subject, viewport: viewport,
                          mix: min(1, max(0, (time - s.start) / s.seconds)), opacity: opacity * min(1, max(0, (time - (firstAt ?? time)) / Self.appears)), distance: distance,
-                         hasBefore: s.before == nil ? 0 : 1, hasAncestors: s.ancestors == nil ? 0 : 1, ground: ground)
+                         hasBefore: s.before == nil ? 0 : 1, hasAncestors: s.ancestors == nil ? 0 : 1,
+                         fades: SIMD4<Float>(Self.near * range, Self.far * range, Self.small, Self.large), ground: ground)
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBuffer(order, offset: 0, index: 0)
         encoder.setVertexBuffer(s.snapshot.splats, offset: 0, index: 1)

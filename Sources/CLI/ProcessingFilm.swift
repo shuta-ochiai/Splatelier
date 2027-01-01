@@ -84,7 +84,7 @@ private func recordFilm(_ dataset: URL, _ folder: URL) throws {
         depth.maxViews = preset.maxDepthViews
         MLX.Memory.clearCache()
         _ = try CaptureMeshing.reconstruct(model: source.model, cameras: source.cameras, shDegree: source.shDegree, finish: source.finish,
-                                           parameters: preset.parameters, depth: depth, progress: MeshingReporter(subject: scene.subject) { events.append($0) })
+                                           parameters: preset.parameters, depth: depth, progress: MeshingReporter(subject: scene.subject, range: scene.range) { events.append($0) })
         for (k, e) in events.enumerated() {
             let base = "mesh\(k)"
             switch e {
@@ -190,7 +190,7 @@ private func drawFilm(_ folder: URL, _ url: URL) throws {
     let subject = whole.subject
     // Only the slabs through what is shown take time in the film.
     func isShown(_ m: FilmRecord.Meshing) throws -> Bool {
-        guard case .built(let f, let end, _) = m, end > subject.z - 0.8 * subject.w else { return false }
+        guard case .built(let f, let end, _) = m, end > subject.z - 0.8 * subject.w * whole.range else { return false }
         return try !load(UInt32.self, folder.appendingPathComponent(f).appendingPathExtension("i")).isEmpty
     }
     let built = try meshing.filter(isShown).count
@@ -236,7 +236,7 @@ private func drawFilm(_ folder: URL, _ url: URL) throws {
     }
     try film.finish()
     if renderer.mesh != nil { try check("check_mesh.png") }
-    print(String(format: "%d frames; training from %.1f s, mesh from %.1f s, end %.1f s", frames, prepared, trained + 0.6, end))
+    print(String(format: "%d frames; training from %.1f s, mesh from %.1f s, end %.1f s; shown %.2f x the radius", frames, prepared, trained + 0.6, end, whole.range))
     for (i, name) in ["preparation", "training", "mesh"].enumerated() { print(String(format: "GPU a frame, %@: %.2f ms", name, 1000 * gpu[i] / Double(max(1, drawn[i])))) }
     print(String(format: "splats: up to %d drawn, %.1f MB; preparing a copy %.1f ms, sorting a frame %.2f ms; mesh display %.1f MB", most.drawn, Double(most.splats) / 1e6,
                  1000 * renderer.splats.prepareSeconds / Double(max(1, record.snapshots.count)), 1000 * renderer.splats.sortSeconds / Double(max(1, drawn[1])), Double(most.mesh) / 1e6))

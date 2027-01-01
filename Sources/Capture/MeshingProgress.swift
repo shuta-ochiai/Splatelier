@@ -24,20 +24,23 @@ public enum MeshingEvent: Sendable {
 public final class MeshingReporter {
     private let send: (MeshingEvent) -> Void
     /// The part of the world the display shows: a cube of half edge `reach` around `center`.
-    private let center: SIMD3<Float>, reach: Float
+    private let center: SIMD3<Float>, reach: Float, cell: Float
     /// Time spent for the display (s), without the observer's.
     public private(set) var seconds = 0.0
     private var coarsener: MeshCoarsener
+    /// `cells`: cubes of the coarse copy across the subject, of the same size in what is shown around it: in larger ones the
+    /// edges of the triangles would stand out.
     static let pointsPerView = 700, cells: Float = 220
 
-    /// `subject`: center and radius of what the display shows (`PreparationScene.subject`).
-    public init(subject: SIMD4<Float>, send: @escaping (MeshingEvent) -> Void) {
-        (center, reach, self.send) = (SIMD3<Float>(subject.x, subject.y, subject.z), MeshScene.far * subject.w, send)
-        coarsener = MeshCoarsener(cell: 2 * reach / Self.cells, center: center, reach: reach)
+    /// `subject`: center and radius of what the display shows, `range`: how far around it (`PreparationScene`).
+    public init(subject: SIMD4<Float>, range: Float = 1, send: @escaping (MeshingEvent) -> Void) {
+        (center, reach, self.send) = (SIMD3<Float>(subject.x, subject.y, subject.z), MeshScene.far * range * subject.w, send)
+        cell = 2 * MeshScene.far * subject.w / Self.cells
+        coarsener = MeshCoarsener(cell: cell, center: center, reach: reach)
     }
 
     func started() {
-        coarsener = MeshCoarsener(cell: 2 * reach / Self.cells, center: center, reach: reach)
+        coarsener = MeshCoarsener(cell: cell, center: center, reach: reach)
         send(.started)
     }
 
