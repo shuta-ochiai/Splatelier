@@ -4,12 +4,13 @@
 
   launch  : the end of the launch animation (render_launch.py)
   capture : the capture screen in a phone frame, filling in with splats (the CLI's live-mvs-replay)
+  process : what the app shows while it works: cameras and points, the splats in training, the mesh (the CLI's processing-film)
   splats  : the trained splats, the camera swinging along the scene (the CLI's render-path)
   mesh    : back along the same path, the mesh in its colors, then in gray (render-path)
   end     : logo, tagline and address
 
 usage: python3 render_readme_video.py --cli CLI --capture C.valset --model M.ply --mesh M.obj --out V.mp4
-       [--config C.json] [--cameras M.cams.json] [--work DIR] [--only SCENE] [--draft]
+       [--config C.json] [--cameras M.cams.json] [--processing DIR] [--work DIR] [--only SCENE] [--draft]
 Run it through build_readme_video.sh, which checks what it needs.
 """
 import argparse, json, math, os, re, shutil, subprocess, sys, tempfile
@@ -18,7 +19,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCENES = ["launch", "capture", "splats", "mesh", "end"]
+SCENES = ["launch", "capture", "process", "splats", "mesh", "end"]
 W, H = 1280, 800                         # the layout; --draft draws it at half the size
 BG = (22, 27, 70)                        # launch-screen colour #161B46
 DARK = (22, 22, 46)                      # behind the mesh, and the caption pills
@@ -265,6 +266,21 @@ class Sources:
         with open(os.path.join(out, "info.json"), "w") as f:
             json.dump(info, f)
 
+    def process(self):
+        """The processing is recorded once: the capture is prepared, trained and meshed again for it, as the app does."""
+        record, out, s = self.args.processing or self.folder("processing"), self.fresh("process"), self.config["seconds"]
+        if not os.path.exists(os.path.join(record, "record.plist")):
+            self.run([self.args.cli, "processing-film", "record", self.args.capture, record], "processing.log")
+        film, rate, pictures = os.path.join(out, "film.mp4"), 30, self.fresh(os.path.join("process", "pictures"))
+        text = self.run([self.args.cli, "processing-film", "draw", record, film], "process.log", SIZE=f"{W}x{H}", TITLES="0",
+                        PREPARE_SECONDS=str(s["process_prepare"]), TRAIN_SECONDS=str(s["process_train"]),
+                        MEASURE_SECONDS=str(s["process_measure"]), BUILD_SECONDS=str(s["process_build"]), HOLD_SECONDS=str(s["process_hold"]))
+        self.run(["ffmpeg", "-v", "error", "-i", film, "-vf", f"select='not(mod(n,{rate // self.fps}))',scale={int(W * self.k)}:{int(H * self.k)}",
+                  "-fps_mode", "passthrough", os.path.join(pictures, "%04d.png")], "process_frames.log")
+        titles = [(round(float(t) * self.fps), title) for t, title in re.findall(r"^title ([\d.]+) (.*)$", text, re.M)]
+        with open(os.path.join(out, "titles.json"), "w") as f:
+            json.dump(titles, f)
+
     def path(self, counts, layers):
         """The splats on the way out, or the mesh on the way back."""
         a, w, h = self.args, int(W * self.k), int(H * self.k)
@@ -287,6 +303,7 @@ class Sources:
     def make(self, scene, counts):
         if scene in ("launch", "end"): self.launch()
         elif scene == "capture": self.capture()
+        elif scene == "process": self.process()
         elif scene == "splats": self.path(counts, ["splats"])
         else: self.path(counts, ["mesh", "shaded"])
 
@@ -303,6 +320,9 @@ class Composer:
         self.info = json.load(open(info)) if os.path.exists(info) else None
         keyframes = len(self.info["keyframes"]) if self.info else 1
         self.n["capture"] = self.n["capture_hold"] + self.n["keyframe"] * (keyframes - 1)
+        titles = os.path.join(work, "process", "titles.json")
+        self.titles = json.load(open(titles)) if os.path.exists(titles) else None
+        self.n["process"] = max(1, len(self.pictures("process/pictures")))
         self.length = {scene: self.n[scene] for scene in SCENES}
 
     def pictures(self, name):
@@ -311,7 +331,7 @@ class Composer:
             if os.path.isdir(folder) else []
 
     def has(self, scene):
-        return bool({"launch": self.launch_frames, "end": self.launch_frames, "capture": self.info,
+        return bool({"launch": self.launch_frames, "end": self.launch_frames, "capture": self.info, "process": self.titles,
                      "splats": len(self.pictures("path/splats")) == self.n["splats"],
                      "mesh": len(self.pictures("path/shaded")) == self.n["mesh"] + 1}[scene])
 
@@ -349,9 +369,9 @@ class Composer:
         ImageDraw.Draw(im).text(self.px(x, y), text, font=font, fill=colour, anchor=anchor)
 
     def pill(self, im, text):
-        font = self.font(22)
-        self.rounded(im, (24, 736, 56 + font.getlength(text) / self.k, 777), 20.5, DARK)
-        self.words(im, 40, 763, text, font, WHITE)
+        font = self.font(36)
+        self.rounded(im, (24, 710, 76 + font.getlength(text) / self.k, 776), 33, DARK)
+        self.words(im, 50, 755, text, font, WHITE)
 
     # scenes: the picture at frame i of the scene (past its end: held)
     def launch(self, i):
@@ -370,8 +390,8 @@ class Composer:
         a = min(1.0, max(0.0, (i - self.n["tagline_after"]) / self.n["tagline_fade"]))
         if a > 0:
             over = im.copy()
-            self.words(over, W / 2, 650, self.text["tagline"], self.font(26), (241, 245, 255), "ms")
-            self.words(over, W / 2, 707, self.text["address"], self.font(20, 0, MONO), URL, "ms")
+            self.words(over, W / 2, 640, self.text["tagline"], self.font(36), (241, 245, 255), "ms")
+            self.words(over, W / 2, 712, self.text["address"], self.font(30, 0, MONO), URL, "ms")
             im = Image.blend(im, over, a)
         return im
 
@@ -493,6 +513,10 @@ class Composer:
         im.paste(shown, (0, 0), self.cached_mask(box, radius, im.size))
         return im
 
+    def process(self, i):
+        shown = self.pictures("process/pictures")
+        return Image.open(shown[min(i, len(shown) - 1)]).convert("RGB")
+
     def splats(self, i):
         shown = self.pictures("path/splats")
         return Image.open(shown[min(i, len(shown) - 1)]).convert("RGB")
@@ -506,9 +530,12 @@ class Composer:
     def caption(self, im, scene, i):
         """Captions stay out of the fades: each stands at full strength until the next takes its place."""
         if scene == "capture":
-            self.words(im, 130, 360, self.text["capture_title"], self.font(29.6, 1), LAV)
+            self.words(im, 110, 340, self.text["capture_title"], self.font(50, 1), LAV)
             for n, line in enumerate(self.text["capture_text"].split("\n")):
-                self.words(im, 130, 409 + 42 * n, line, self.font(29.6), WHITE)
+                self.words(im, 110, 420 + 66 * n, line, self.font(50), WHITE)
+        elif scene == "process":
+            title = ([t for start, t in self.titles if start <= i and t] or [next(t for _, t in self.titles if t)])[-1]
+            self.pill(im, f'{self.text["process"]}{title[0].lower()}{title[1:]}')
         elif scene == "splats":
             self.pill(im, self.text["splats"])
         elif scene == "mesh":
@@ -517,7 +544,7 @@ class Composer:
     def frames(self, scenes):
         """The frames of the scenes one after the other; the first ones of a scene fade in over the held last
         picture of the one before (the mesh takes over from the splats at once)."""
-        fades = dict(capture=self.n["capture_fade"], splats=self.n["splats_fade"], end=self.n["end_fade"])
+        fades = dict(capture=self.n["capture_fade"], process=self.n["process_fade"], splats=self.n["splats_fade"], end=self.n["end_fade"])
         before = None
         for scene in scenes:
             draw = getattr(self, scene)
@@ -575,6 +602,7 @@ def main():
     ap.add_argument("--out", required=True, help="the video to write (.mp4)")
     ap.add_argument("--config", help="settings that differ from readme_video.json")
     ap.add_argument("--cameras", help="training cameras (default: <model>.cams.json, <capture>.cams.json, the capture's poses)")
+    ap.add_argument("--processing", help="what processing-film record kept of the capture (default: recorded into the work folder)")
     ap.add_argument("--only", choices=SCENES, help="render this scene only: a video of it alone, or with the --work "
                                                    "folder of an earlier run the whole video again")
     ap.add_argument("--work", help="keep the rendered pictures in this folder (default: a temporary one)")
@@ -603,7 +631,7 @@ def main():
     try:
         sources = Sources(args, config, k, fps)
         counts = Composer(args.work, config, k, fps).n
-        for scene in [args.only] if args.only else ["launch", "capture", "splats", "mesh"]:
+        for scene in [args.only] if args.only else ["launch", "capture", "process", "splats", "mesh"]:
             print(f"rendering: {scene}", flush=True)
             sources.make(scene, counts)
         composer = Composer(args.work, config, k, fps)

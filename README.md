@@ -10,7 +10,7 @@
 </p>
 
 <div align="center">
-  <video src="https://github.com/user-attachments/assets/dbe89a1d-8d6c-4d13-8a25-ed6a3f979690" width="100%"></video>
+  <video src="https://github.com/user-attachments/assets/06ce3c32-1e0d-4622-93f0-c5289cff7259" width="100%"></video>
 </div>
 
 <p align="center">

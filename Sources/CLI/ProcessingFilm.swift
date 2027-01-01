@@ -4,8 +4,9 @@
 // The moving picture of the whole processing (Capture's ProcessingRenderer) as a video:
 //   splatelier processing-film record <dataset.valset> <folder>   prepares, trains and meshes a capture as the app does and
 //       keeps what the display gets
-//   splatelier processing-film draw <folder> <video.mp4>          film of what was kept; also check.png, a photo beside the
-//       last splats and the mesh from the same camera
+//   splatelier processing-film draw <folder> <video.mp4>          film of what was kept, and the splats and the mesh from a
+//       photo's camera (check_splats.png, check_mesh.png). SIZE=<width>x<height>, TITLES=0 (only printed, with their times),
+//       PREPARE_SECONDS, TRAIN_SECONDS, MEASURE_SECONDS, BUILD_SECONDS and HOLD_SECONDS change it, MESH=0 ends it on the splats
 
 import AVFoundation
 import Capture
@@ -154,11 +155,14 @@ private func drawFilm(_ folder: URL, _ url: URL) throws {
     let record = try PropertyListDecoder().decode(FilmRecord.self, from: Data(contentsOf: folder.appendingPathComponent("record.plist")))
     let env = ProcessInfo.processInfo.environment
     func seconds(_ name: String, _ usual: Double) -> Double { env[name].flatMap { Double($0) } ?? usual }
-    let times = PreparationTimes(idle: 0.5, reading: 0.7, comparing: 3, adjusting: 4.8, depth: 2, seed: 2)
+    let pace = seconds("PREPARE_SECONDS", 13) / 13
+    let times = PreparationTimes(idle: 0.5 * pace, reading: 0.7 * pace, comparing: 3 * pace, adjusting: 4.8 * pace, depth: 2 * pace, seed: 2 * pace)
     let prepared = times.total, trained = prepared + seconds("TRAIN_SECONDS", 12)
-    let measuring = seconds("MEASURE_SECONDS", 3), building = seconds("BUILD_SECONDS", 4.5), hold = 6.0
+    let measuring = seconds("MEASURE_SECONDS", 3), building = seconds("BUILD_SECONDS", 4.5), hold = seconds("HOLD_SECONDS", 6)
     // FROM=<s>: the first second of the film that is drawn, to look at a part
-    let from = seconds("FROM", 0), width = 720, height = 900
+    let from = seconds("FROM", 0), size = (env["SIZE"] ?? "720x900").split(separator: "x").compactMap { Int($0) }
+    guard size.count == 2, size.allSatisfy({ $0 > 0 && $0 % 2 == 0 }) else { throw CocoaError(.formatting) }
+    let (width, height) = (size[0], size[1]), showsTitles = env["TITLES"] != "0"
     let scene = PreparationScene(), renderer = try ProcessingRenderer(scene: ProcessingScene(preparation: scene, device: device))
 
     var steps: [(time: Double, run: () throws -> Void)] = []
@@ -198,6 +202,7 @@ private func drawFilm(_ folder: URL, _ url: URL) throws {
         }
     }
     let film = try FilmWriter(url, width: width, height: height)
+    var lastTitle = ""
     var next = 0, frames = 0, gpu = [0.0, 0.0, 0.0], drawn = [0, 0, 0], most = (splats: 0, mesh: 0, drawn: 0), checked = false
     func check(_ name: String) throws {
         guard let camera = record.photoCamera else { return }
@@ -224,7 +229,9 @@ private func drawFilm(_ folder: URL, _ url: URL) throws {
             title = meshing.isEmpty && time > trained ? "The finished splats" : "Training the splats"
             detail = "\(number(renderer.splats.count)) splats · step \(number(renderer.splats.iteration)) of \(number(record.snapshots.last?.iterations ?? 0))"
         }
-        film.add(bytes, title: title, detail: detail)
+        if title != lastTitle { print(String(format: "title %.3f ", time - from) + title) }
+        lastTitle = title
+        film.add(bytes, title: showsTitles ? title : "", detail: showsTitles ? detail : "")
         frames += 1
     }
     try film.finish()
