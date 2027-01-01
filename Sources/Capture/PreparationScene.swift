@@ -138,6 +138,8 @@ public final class PreparationScene: @unchecked Sendable {
     private var adjustedReady = false
     private var now: Float = 0
     private var cameraOpacity: Float = 1
+    /// When the surface was last measured from a camera, for the mesh.
+    private var measuredAt: Float = -100
     private var linkCredit: Float = 0
     private var turns = 0
     // The orbit
@@ -533,10 +535,13 @@ public final class PreparationScene: @unchecked Sendable {
     /// The training's splats take the place of the points they start from.
     func fadeSeed() { set(.seed, 0) }
 
-    /// Lights the camera with this pose, and rays to some of the points measured from it.
+    /// The surface is measured from the camera with this pose. Some of the cameras come back meanwhile; one of these, once
+    /// it can be seen, lights up in its turn with rays to some of its points. The others' points come without a camera.
     func flash(viewmat: [Float], points: [PreparationPoint]) {
+        measuredAt = now
         let at = PreparationReporter.pose(viewmat).center, places = poses
-        guard let i = places.indices.min(by: { simd_distance_squared(places[$0].center, at) < simd_distance_squared(places[$1].center, at) }) else { return }
+        guard let i = places.indices.min(by: { simd_distance_squared(places[$0].center, at) < simd_distance_squared(places[$1].center, at) }),
+              cameras[i].kept, cameras[i].drawn > 0.5, cameraOpacity > 0.5 else { return }
         light(i, rays: points.map(\.position))
     }
 
@@ -562,7 +567,7 @@ public final class PreparationScene: @unchecked Sendable {
         var size = SIMD2<Float>(radius, zoom), speed = SIMD2<Float>(radiusSpeed, zoomSpeed)
         follow(&size, &speed, SIMD2<Float>(radiusGoal, zoomGoal))
         (radius, zoom, radiusSpeed, zoomSpeed) = (size.x, size.y, speed.x, speed.y)
-        cameraOpacity += ((stage == .seed ? 0 : stage == .depth ? 0.6 : 1) - cameraOpacity) * min(1, dt * 1.5)
+        cameraOpacity += ((stage == .seed ? (now - measuredAt < 1 ? 1 : 0) : stage == .depth ? 0.6 : 1) - cameraOpacity) * min(1, dt * 1.5)
         if calm { (center, radius, zoom) = (centerGoal, radiusGoal, 0.85) } else { phase += dt * (focus != nil ? 0.5 : 1) }
     }
 

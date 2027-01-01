@@ -153,7 +153,6 @@ struct PreparationProgressTests {
         #expect(scene.shownWidePair == nil)
     }
 
-    /// Only a long wait for the models is told, and it ends with them.
     /// Of many cameras only some are drawn; those of the wide-angle matching are, before one of them grows.
     @Test
     func wideAngleCamerasAreDrawnBeforeTheyGrow() {
@@ -173,6 +172,37 @@ struct PreparationProgressTests {
         #expect(isDrawn(7) && isDrawn(49) && !isDrawn(9) && scene.shownWidePair == nil)
     }
 
+    /// While the surface is measured for the mesh: a camera lights up only where a small one is seen already.
+    @Test
+    func measuringCamerasAreDrawnBeforeTheyLightUp() {
+        let scene = PreparationScene(), cameras = (0..<90).map { Self.camera(Float($0) * 0.1) }
+        scene.receive(.started(cameras: cameras, points: []))
+        scene.receive(.seed(points: [PreparationPoint(SIMD3<Float>(0, 0, 0), color: 0)]))
+        var time = 0.0
+        func wait(_ seconds: Double) { for _ in 0..<Int((seconds * 20).rounded()) { time += 0.05; scene.advance(to: time) } }
+        /// The strongest line at a camera's center; its width, which grows with the light.
+        func look(_ i: Int) -> (alpha: UInt32, width: Float) {
+            let at = scene.poses[i].center
+            let lines = scene.segments().lines.filter { simd_distance(SIMD3<Float>($0.ax, $0.ay, $0.az), at) < 1e-5 }
+            return (lines.map { $0.colorA >> 24 }.max() ?? 0, lines.map(\.width).max() ?? 0)
+        }
+        wait(6)
+        guard let drawn = (0..<5).first(where: { look($0).width > 0 }) else { Issue.record("no camera drawn"); return }
+        #expect(look(drawn).alpha < 10)
+        let hidden = drawn + 1, points = [PreparationPoint(SIMD3<Float>(0, 0, 0), color: 0)]
+        scene.flash(viewmat: cameras[drawn].viewmat, points: points)
+        wait(0.05)
+        #expect(look(drawn).width < 1.2)   // not out of nothing
+        for _ in 0..<4 { scene.flash(viewmat: cameras[hidden].viewmat, points: points); wait(0.5) }
+        #expect(look(drawn).alpha > 60 && look(drawn).width < 1.2 && look(hidden).width == 0)
+        scene.flash(viewmat: cameras[drawn].viewmat, points: points)
+        wait(0.05)
+        #expect(look(drawn).width > 2)
+        wait(7)
+        #expect(look(drawn).alpha < 10)
+    }
+
+    /// Only a long wait for the models is told, and it ends with them.
     @Test
     func longWaitForTheModelsIsTold() {
         let scene = PreparationScene()
