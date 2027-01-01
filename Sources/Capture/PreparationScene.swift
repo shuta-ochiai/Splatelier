@@ -271,11 +271,12 @@ public final class PreparationScene: @unchecked Sendable {
     /// The orbit around what the cameras look at: their centers and the places at the depth of their points.
     private func frame(_ list: [PreparationCamera]) {
         guard !list.isEmpty else { return }
-        var seen: [SIMD3<Float>] = [], centers: [SIMD3<Float>] = [], look = SIMD3<Float>(0, 0, 0)
+        var seen: [SIMD3<Float>] = [], centers: [SIMD3<Float>] = [], looks: [SIMD3<Float>] = [], look = SIMD3<Float>(0, 0, 0)
         for c in list {
             let (rotation, center) = PreparationReporter.pose(c.viewmat)
             centers.append(center)
             seen.append(center + rotation.columns.2 * min(c.sceneDepth ?? 1.5, 8))
+            looks.append(rotation.columns.2)
             look += rotation.columns.2
         }
         let all = centers + seen
@@ -293,7 +294,12 @@ public final class PreparationScene: @unchecked Sendable {
         look /= Float(list.count)
         let side = SIMD2<Float>(look.x, look.z)
         azimuth = simd_length(side) > 0.05 ? atan2(-side.x, -side.y) : 0
-        sweep = simd_length(side) > 0.45 ? 0.9 : .infinity
+        // No further to the sides than the photos were taken from: what is there was not seen, and may hide the subject.
+        let turns = looks.map { (l: SIMD3<Float>) -> Float in
+            let turn = atan2(-l.x, -l.z) - azimuth
+            return abs(atan2(sin(turn), cos(turn)))
+        }.sorted()
+        sweep = simd_length(side) > 0.45 ? min(0.9, max(0.3, turns[turns.count * 9 / 10])) : .infinity
         phase = 0
         // What is around a thing seen from all sides would hide it. From one side, the whole of what the photos show is the
         // subject: a wall goes on beyond the places that the cameras look at.

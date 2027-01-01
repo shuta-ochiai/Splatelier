@@ -333,6 +333,23 @@ struct PreparationProgressTests {
         #expect(scene.range == 1)
     }
 
+    /// The swing before a thing seen from one side goes no further to the sides than the photos were taken from.
+    @Test
+    func theSwingStaysWhereThePhotosWereTaken() {
+        func furthest(_ widest: Float) -> Float {
+            let scene = PreparationScene()
+            scene.receive(.started(cameras: (0...20).map { Self.camera(0, angle: widest * (Float($0) / 10 - 1)) }, points: []))
+            return (0..<600).map { (i: Int) -> Float in
+                scene.advance(to: Double(i) * 0.1)
+                let d = scene.viewDirection
+                return abs(atan2(d.x, d.z))
+            }.max() ?? 0
+        }
+        let narrow = furthest(0.5), wide = furthest(1.2)
+        #expect(narrow > 0.35 && narrow < 0.5)
+        #expect(wide > 0.85 && wide < 0.91)
+    }
+
     /// The depth maps can come in the middle of the enlarged step: it ends there, also what is told of it.
     @Test
     func depthEndsTheCorrection() {
