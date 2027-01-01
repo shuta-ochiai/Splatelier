@@ -21,7 +21,8 @@ public final class ProcessingScene: @unchecked Sendable {
     private var splats: (snapshot: InstantGSSplatSnapshot, seconds: Float)?, lastAt: Date?, isBroken = false
     private var meshing: [MeshScene.Update] = []
     private var isReady = false, finishedAt: Date?
-    private var drawn: [Stage: (pictures: Int, gpuSeconds: Double, bytes: Int)] = [:], held = 0
+    private struct Drawn { var pictures = 0, gpuSeconds = 0.0, bytes = 0 }
+    private var drawn: [Stage: Drawn] = [:], held = 0
 
     public init(preparation: PreparationScene, device: MTLDevice, hasRoom: @escaping @Sendable () -> Bool = { true }) {
         (self.preparation, self.device, self.hasRoom) = (preparation, device, hasRoom)
@@ -71,8 +72,8 @@ public final class ProcessingScene: @unchecked Sendable {
     /// Notes a picture and what was held for it.
     public func drew(_ stage: Stage, gpuSeconds: Double, bytes: Int) {
         lock.withLock {
-            let d = drawn[stage] ?? (0, 0, 0)
-            drawn[stage] = (d.pictures + 1, d.gpuSeconds + gpuSeconds, max(d.bytes, bytes))
+            let d = drawn[stage] ?? Drawn()
+            drawn[stage] = Drawn(pictures: d.pictures + 1, gpuSeconds: d.gpuSeconds + gpuSeconds, bytes: max(d.bytes, bytes))
             held = bytes
         }
     }
@@ -90,7 +91,7 @@ public final class ProcessingScene: @unchecked Sendable {
 
     /// A log line of the pictures drawn in a stage.
     public func summary(_ stage: Stage) -> String {
-        let d = lock.withLock { drawn[stage] } ?? (0, 0, 0)
+        let d = lock.withLock { drawn[stage] } ?? Drawn()
         return String(format: "[display] %@: %d pictures, %.2f ms of the GPU each (%.2f s in all), at most %.1f MB held", stage.rawValue, d.pictures,
                       1000 * d.gpuSeconds / Double(max(1, d.pictures)), d.gpuSeconds, Double(d.bytes) / 1_048_576)
     }
