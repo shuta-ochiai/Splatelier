@@ -475,6 +475,13 @@ export class SplatViewer {
     return v + d / (1 + Math.max(0, over) / STRETCH) ** 2;
   }
 
+  // The distance `d` zoomed by e to the power of `by`: harder the further it is past the limits, as turning is.
+  zoomed(d, by) {
+    const L = this.limits;
+    if (!L) return clamp(d * Math.exp(by), MIN_DIST, 100);
+    return Math.exp(this.stretched(Math.log(d), by, L.dist.map(Math.log)));
+  }
+
   // Eases back what is outside of the limits; called for every frame in which nobody holds the view.
   settle(dt) {
     const L = this.limits;
@@ -487,7 +494,9 @@ export class SplatViewer {
     };
     if (L.yaw) this.yaw = back(this.nearYaw(), L.yaw);
     this.pitch = back(this.pitch, L.pitch);
+    // A wheel has no release, and a trackpad goes on by itself: its goal is pulled back all the time.
     if (this.distGoal == null) this.dist = back(this.dist, L.dist);
+    else this.distGoal = back(this.distGoal, L.dist);
     const d = sub(this.target, L.center), r = Math.hypot(d[0], d[1], d[2]);
     if (r > L.pan) {
       const to = back(r, [0, L.pan]) / r;
@@ -672,7 +681,7 @@ export class SplatViewer {
       }
       if (g.n >= 2 && last.span > 0) {
         this.distGoal = null;
-        this.dist = clamp(this.dist * (last.span / g.span), this.limits ? 0.7 * this.limits.dist[0] : MIN_DIST, 100);
+        this.dist = this.zoomed(this.dist, Math.log(last.span / g.span));
       }
       last = g;
       this.dirty = true;
@@ -687,8 +696,7 @@ export class SplatViewer {
       e.preventDefault();
       stop();
       const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
-      const [near, far] = this.limits ? this.limits.dist : [MIN_DIST, 100];
-      this.distGoal = clamp((this.distGoal ?? this.dist) * Math.exp(dy * 0.0015), near, far);
+      this.distGoal = this.zoomed(this.distGoal ?? this.dist, dy * 0.0015);
       this.dirty = true;
     }, { passive: false });
     c.addEventListener('dblclick', () => this.resetView());
