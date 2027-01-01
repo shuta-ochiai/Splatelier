@@ -6,6 +6,7 @@
 
 import SwiftUI
 import UIKit
+import Capture
 import Trainer
 
 /// One capture to share.
@@ -32,6 +33,8 @@ struct ShareOptionsSheet: View {
     @AppStorage("share.splatFormat") private var formatRaw = SplatExportFormat.ply.rawValue
     @State private var includeSplats = true
     @State private var includeMesh = false
+    /// Off every time: it tells whoever receives the files where they were made.
+    @State private var includeLocation = false
     /// Progress text while files are being made; non-nil while busy.
     @State private var preparing: String?
     @State private var prepared: PreparedFiles?
@@ -42,6 +45,9 @@ struct ShareOptionsSheet: View {
     private var meshCount: Int { entries.filter { $0.meshURL != nil }.count }
     /// Only a PLY can be converted; imported .spz / .splat files go out as they are.
     private var convertibleCount: Int { entries.filter { $0.splatURL.pathExtension.lowercased() == "ply" }.count }
+    private var hasLocation: Bool {
+        entries.contains { CaptureGeoSidecar.load(for: $0.splatURL) != nil }
+    }
     private var canShare: Bool { (includeSplats || (includeMesh && meshCount > 0)) && preparing == nil }
 
     var body: some View {
@@ -76,6 +82,14 @@ struct ShareOptionsSheet: View {
                         }
                     }
                 }
+                if hasLocation {
+                    Section {
+                        Toggle("Location and heading", isOn: $includeLocation)
+                            .tint(Color.kikyoFill)
+                    } footer: {
+                        Text("Adds a .geo.json file that shows where the capture was made.")
+                    }
+                }
                 Section {
                     Button(action: start) {
                         HStack(spacing: 8) {
@@ -105,7 +119,7 @@ struct ShareOptionsSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
         .sheet(item: $prepared, onDismiss: { dismiss() }) { files in
             SystemShareSheet(urls: files.urls)
         }
@@ -124,6 +138,7 @@ struct ShareOptionsSheet: View {
         guard canShare else { return }
         let format = format, withSplats = includeSplats, withMesh = includeMesh
         let entries = entries
+        let withLocation = includeLocation
         preparing = String(localized: "Preparing…")
         task = Task {
             do {
@@ -132,10 +147,18 @@ struct ShareOptionsSheet: View {
                 for (i, entry) in entries.enumerated() {
                     try Task.checkCancellation()
                     if entries.count > 1 { preparing = String(localized: "Preparing \(i + 1) of \(entries.count)…") }
+                    var models: [URL] = []
                     if withSplats {
-                        urls.append(try await SplatExportShare.file(for: entry.splatURL, as: format, in: dir))
+                        models.append(try await SplatExportShare.file(for: entry.splatURL, as: format, in: dir))
                     }
-                    if withMesh, let mesh = entry.meshURL { urls.append(mesh) }
+                    if withMesh, let mesh = entry.meshURL { models.append(mesh) }
+                    urls += models
+                    if withLocation, !models.isEmpty, let geo = CaptureGeoSidecar.load(for: entry.splatURL) {
+                        let sidecar = dir.appendingPathComponent(
+                            CaptureGeoSidecar.url(for: entry.splatURL).lastPathComponent)
+                        try CaptureGeoSidecar.write(geo, files: models.map(\.lastPathComponent), to: sidecar)
+                        urls.append(sidecar)
+                    }
                 }
                 try Task.checkCancellation()
                 preparing = nil

@@ -1531,6 +1531,11 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
             model.cadProjection.update(SplatCropFrame())
         }
         model.brushProjection.update(brushFrame(camera: camera))
+        model.compassProjection.update(model.headingDegrees.flatMap {
+            SplatViewerLocation.northAngle(
+                headingDegrees: $0, fileRotation: model.fileRotation, viewRotation: model.viewRotation,
+                azimuth: camera.azimuth)
+        })
         let colorTexture = view.multisampleColorTexture ?? drawable.texture
         let colorStoreAction: MTLStoreAction = view.multisampleColorTexture == nil ? .store : .multisampleResolve
         if let depthTexture = view.depthStencilTexture {

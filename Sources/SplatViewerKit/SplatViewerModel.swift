@@ -540,6 +540,9 @@ final class SplatViewerModel: ObservableObject {
     @Published private(set) var isShowingBrush = false { didSet { onNeedsRedraw?() } }
     /// Position and size of the brush circle (updated by the renderer on every draw).
     let brushProjection = SplatBrushProjection()
+    /// Azimuth of the scene's -Z axis, when the capture recorded one (`SplatViewerLocation`).
+    var headingDegrees: Double?
+    let compassProjection = SplatViewerCompassProjection()
     private var brushHideID = 0
     /// Detect is working out the clusters (the first Detect after the splats changed).
     @Published private(set) var isFindingFloaters = false

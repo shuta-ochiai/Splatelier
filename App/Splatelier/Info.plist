@@ -26,6 +26,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Splatelier uses the camera with ARKit to reconstruct scenes in 3D.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Splatelier records where a capture was made and which way it faces, when you turn this on.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

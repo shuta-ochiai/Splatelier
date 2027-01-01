@@ -406,25 +406,30 @@ public struct CapturedScene {
     public let lidarPoints: [SIMD3<Float>]
     /// Capture-time diagnostic counters (ARKit / LiDAR). Non-nil only for scenes from capture.
     public let diagnostics: CaptureDiagnostics?
+    /// Where the capture was taken and which way it faces, when it was recorded.
+    public let geoTag: CaptureGeoTag?
 
     public init(
         frames: [CapturedFrame],
         sparsePoints: [SIMD3<Float>],
         baRefinedPoints: [SIMD3<Float>]? = nil,
         lidarPoints: [SIMD3<Float>] = [],
-        diagnostics: CaptureDiagnostics? = nil
+        diagnostics: CaptureDiagnostics? = nil,
+        geoTag: CaptureGeoTag? = nil
     ) {
         self.frames = frames
         self.sparsePoints = sparsePoints
         self.baRefinedPoints = baRefinedPoints
         self.lidarPoints = lidarPoints
         self.diagnostics = diagnostics
+        self.geoTag = geoTag
     }
 
     /// Scene with only the frames replaced (point clouds and diagnostics unchanged).
     public func withFrames(_ frames: [CapturedFrame]) -> CapturedScene {
         CapturedScene(frames: frames, sparsePoints: sparsePoints, baRefinedPoints: baRefinedPoints,
-                      lidarPoints: lidarPoints, diagnostics: diagnostics)
+                      lidarPoints: lidarPoints, diagnostics: diagnostics,
+                      geoTag: geoTag)
     }
 
     /// A LiDAR sample in world coordinates with its fusion confidence, the depth it was seen at

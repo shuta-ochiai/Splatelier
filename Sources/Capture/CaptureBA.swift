@@ -1075,7 +1075,8 @@ public enum CaptureBA {
             sparsePoints: combinedSparse,
             baRefinedPoints: baRefinedPoints,
             lidarPoints: scene.lidarPoints,
-            diagnostics: scene.diagnostics
+            diagnostics: scene.diagnostics,
+            geoTag: scene.geoTag
         )
     }
 
