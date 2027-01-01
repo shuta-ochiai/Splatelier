@@ -324,6 +324,10 @@ final class TrainingViewModel: ObservableObject {
         let plyURL = captureDir.appendingPathComponent("capture_\(timestamp).ply")
         // Write it before the PLY is finished so a resume after a crash can still pick up the name.
         CaptureMetadataName.save(captureNameSnapshot, for: plyURL)
+        if let geo = captured.geoTag {
+            try? CaptureGeoSidecar.write(
+                geo, files: [plyURL.lastPathComponent], to: CaptureGeoSidecar.url(for: plyURL))
+        }
         TrainingSettingsStore.save(
             TrainingSettingsRecord(
                 version: 1,

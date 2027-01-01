@@ -1,6 +1,23 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "NSLocationWhenInUseUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Splatelier records where a capture was made and which way it faces, when you turn this on."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オンにした場合、撮影した場所と向きを記録します。"
+          }
+        }
+      }
+    },
     "CFBundleDisplayName" : {
       "shouldTranslate" : false
     },

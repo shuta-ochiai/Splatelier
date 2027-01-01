@@ -180,6 +180,7 @@ struct TrainingView: View {
             name: CaptureMetadataName.load(for: target.plyURL),
             shareItems: shareItems,
             cropExport: SplatExportShare.cropExport,
+            location: SceneLocationFile.load(for: target.plyURL),
             onRename: { newName in
                 vm.captureName = newName
                 vm.saveCaptureName()

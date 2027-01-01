@@ -71,6 +71,8 @@ public enum CaptureDatasetStore {
         var sparsePoints: [Float]       // flattened xyz
         var baRefinedPoints: [Float]?
         var lidarPoints: [Float]
+        // Location and heading (nil unless recorded).
+        var geo: CaptureGeoTag?
     }
 
     struct FrameRecord: Codable {
@@ -145,7 +147,8 @@ public enum CaptureDatasetStore {
             frames: records,
             sparsePoints: packPoints(scene.sparsePoints),
             baRefinedPoints: scene.baRefinedPoints.map(packPoints),
-            lidarPoints: packPoints(scene.lidarPoints)
+            lidarPoints: packPoints(scene.lidarPoints),
+            geo: scene.geoTag
         )
         let data = try JSONEncoder().encode(manifest)
         try data.write(to: tmp.appendingPathComponent("manifest.json"))
@@ -231,7 +234,8 @@ public enum CaptureDatasetStore {
             sparsePoints: unpackPoints(manifest.sparsePoints),
             baRefinedPoints: manifest.baRefinedPoints.map(unpackPoints),
             lidarPoints: unpackPoints(manifest.lidarPoints),
-            diagnostics: nil
+            diagnostics: nil,
+            geoTag: manifest.geo
         )
     }
 

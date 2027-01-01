@@ -36,6 +36,7 @@ public struct SplatViewerScreen: View {
     private let onImportCAD: ((URL) throws -> URL)?
     private let onRemoveCAD: (() -> Void)?
     private let shareItems: [SplatViewerShareItem]
+    private let location: SplatViewerLocation?
     /// Receiver of rename notifications. nil hides the editing UI (saving the sidecar is the app's
     /// job).
     private let onRename: ((String) -> Void)?
@@ -90,6 +91,7 @@ public struct SplatViewerScreen: View {
     ///   - onRemoveCAD: Forgets the CAD model when Remove is confirmed (the app deletes its copy and
     ///     placement); the viewer takes it out of the scene either way.
     ///   - name: Display name (file name if nil).
+    ///   - location: Where the scene was captured. Shows a compass (nil: nothing).
     ///   - shareItems: Files offered by the Share button, one entry each. Empty hides the button.
     public init(
         url: URL?,
@@ -105,6 +107,7 @@ public struct SplatViewerScreen: View {
         name: String? = nil,
         shareItems: [SplatViewerShareItem] = [],
         cropExport: SplatViewerCropExport? = nil,
+        location: SplatViewerLocation? = nil,
         onRename: ((String) -> Void)? = nil
     ) {
         _model = StateObject(wrappedValue: SplatViewerModel(cropExport: cropExport, sceneRotation: sceneRotation))
@@ -118,6 +121,7 @@ public struct SplatViewerScreen: View {
         self.onImportCAD = onImportCAD
         self.onRemoveCAD = onRemoveCAD
         self.shareItems = shareItems
+        self.location = location
         self.onRename = onRename
         _displayName = State(initialValue: name ?? Self.fileName(url ?? meshURL ?? cadURL))
     }
@@ -137,6 +141,7 @@ public struct SplatViewerScreen: View {
                 .onAppear {
                     model.onCADPlacementChange = onCADPlacementChange
                     model.onSceneRotationChange = onSceneRotationChange
+                    model.headingDegrees = location?.headingDegrees
                 }
             #if os(macOS)
                 .gesture(orbitGesture)
@@ -157,6 +162,11 @@ public struct SplatViewerScreen: View {
                 .ignoresSafeArea()
 
             overlay
+            if let location, isSceneLoaded {
+                SplatViewerCompassButton(location: location, projection: model.compassProjection)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            }
             #if os(iOS)
             preparingOverlay
             #endif
@@ -1367,6 +1377,7 @@ public struct SplatViewerScreen: View {
         onRemoveCAD: (() -> Void)? = nil,
         name: String? = nil,
         shareItems: [SplatViewerShareItem] = [],
+        location: SplatViewerLocation? = nil,
         onRename: ((String) -> Void)? = nil
     ) {}
     public var body: some View {

@@ -81,6 +81,8 @@ targets:
         # Input is RGB + coarse pose from ARKit. CameraUsageDescription is the text shown in the OS dialog
         # when the ARSession starts. Unified as "Splatelier" to match the display name.
         NSCameraUsageDescription: Splatelier uses the camera with ARKit to reconstruct scenes in 3D.
+        # Asked only when "Record location and heading" is turned on.
+        NSLocationWhenInUseUsageDescription: Splatelier records where a capture was made and which way it faces, when you turn this on.
         # For moving Documents (trained PLYs / logs) in and out via Files.app / iTunes.
         # SplatLibraryView's import / ShareLink export rely on these two.
         UIFileSharingEnabled: true
