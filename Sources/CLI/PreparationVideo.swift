@@ -41,7 +41,7 @@ private struct PreparationTimes {
             case .started: return 0
             case .reading: return max(now, 1)
             case .kept: return max(now, 1)
-            case .features, .compared: return max(now, 2)
+            case .features, .preparingModels, .compared: return max(now, 2)
             case .adjusted, .posesFinished: return max(now, 3)
             case .depth, .depthChecked: return max(now, 4)
             case .seed: return 5

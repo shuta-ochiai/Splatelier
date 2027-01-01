@@ -590,16 +590,12 @@ public enum CaptureBA {
         defer { wideLoop.running.wait() }   // also when a check below throws
         if let wideLoopModels {
             let parameters = FlexGlueLoopParameters(directory: wideLoopModels), attempt = GPUStage.current
-            let ids = reporter?.indices(scene.frames) ?? []
             wideLoop.running.enter()
             Thread {
-                let onPair: ((Int, Int, Bool) -> Void)? = reporter.map { r in
-                    { r.send(.compared(a: ids[$0], b: ids[$1], kind: .wideLoop, matched: $2)) }
-                }
                 let found = Stream.withNewDefaultStream(device: .gpu) {
                     GPUStage.join(attempt) {
                         defer { _ = GPUStage.failed }   // notes a failure for the check after the wait
-                        return flexGlueLoopPairs(scene: wideLoop.scene, parameters: parameters, onPair: onPair, log: { line in
+                        return flexGlueLoopPairs(scene: wideLoop.scene, parameters: parameters, reporter: reporter, log: { line in
                             wideLoop.lock.lock(); wideLoop.logs.append(line); wideLoop.lock.unlock()
                         })
                     }

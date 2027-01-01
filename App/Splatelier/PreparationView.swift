@@ -19,23 +19,29 @@ struct PreparationView: View {
     @Binding var failed: Bool
 
     @State private var correction: PreparationScene.Correction?
+    @State private var waitsForModels = false
     @State private var isOnScreen = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Heights of the texts at the top (two lines) and of the chip at the bottom, with their distance to the edge.
-    @ScaledMetric(relativeTo: .caption) private var topText: CGFloat = 58
+    @ScaledMetric(relativeTo: .caption) private var topRoom: CGFloat = 58
     @ScaledMetric(relativeTo: .caption) private var bottomText: CGFloat = 44
 
     var body: some View {
         PreparationMetalView(
             scene: scene, isPlaying: isOnScreen && scenePhase == .active, calm: reduceMotion,
-            top: showsKeepOpen ? topText : 0, bottom: showsKeepOpen ? bottomText : 0,
-            correction: $correction, failed: $failed)
+            top: showsKeepOpen ? topRoom : 0, bottom: showsKeepOpen ? bottomText : 0,
+            correction: $correction, waitsForModels: $waitsForModels, failed: $failed)
             .accessibilityHidden(true)
             .overlay(alignment: .top) {
-                if let correction, scene != nil { correctionText(correction) }
+                if let correction, scene != nil {
+                    correctionText(correction)
+                } else if waitsForModels, scene != nil {
+                    topText { Text("Getting ready to match photos") } detail: {}
+                }
             }
             .animation(.easeInOut(duration: 0.25), value: correction)
+            .animation(.easeInOut(duration: 0.25), value: waitsForModels)
             .onAppear { isOnScreen = true }
             .onDisappear { isOnScreen = false }
     }
@@ -43,14 +49,13 @@ struct PreparationView: View {
     /// How far the cameras were moved, and that the picture is not to scale while it is not.
     private func correctionText(_ correction: PreparationScene.Correction) -> some View {
         let distance = correction.distance.formatted(.measurement(width: .abbreviated, usage: .asProvided))
-        return VStack(spacing: 2) {
-            Text("Moved by up to \(distance)")
-                .font(.caption.weight(.semibold).monospacedDigit())
-            if correction.enlarged {
-                Text("motion enlarged")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
+        return topText { Text("Moved by up to \(distance)") } detail: { if correction.enlarged { Text("motion enlarged") } }
+    }
+
+    private func topText(@ViewBuilder _ title: () -> some View, @ViewBuilder detail: () -> some View) -> some View {
+        VStack(spacing: 2) {
+            title().font(.caption.weight(.semibold).monospacedDigit())
+            detail().font(.caption2).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -67,6 +72,7 @@ private struct PreparationMetalView: UIViewRepresentable {
     let calm: Bool
     let top: CGFloat, bottom: CGFloat
     @Binding var correction: PreparationScene.Correction?
+    @Binding var waitsForModels: Bool
     @Binding var failed: Bool
 
     func makeCoordinator() -> PreparationDrawing { PreparationDrawing() }
@@ -87,8 +93,9 @@ private struct PreparationMetalView: UIViewRepresentable {
 
     func updateUIView(_ view: MTKView, context: Context) {
         let drawing = context.coordinator
-        let (correction, failed) = ($correction, $failed)
+        let (correction, waitsForModels, failed) = ($correction, $waitsForModels, $failed)
         drawing.onCorrection = { correction.wrappedValue = $0 }
+        drawing.onWait = { waitsForModels.wrappedValue = $0 }
         drawing.onFailure = { failed.wrappedValue = true }
         (drawing.calm, drawing.top, drawing.bottom, drawing.isPlaying) = (calm, Float(top), Float(bottom), isPlaying)
         drawing.show(scene, in: view)
@@ -106,13 +113,13 @@ private final class PreparationDrawing: NSObject, MTKViewDelegate {
     var calm = false, isPlaying = false
     /// Room for the texts (points).
     var top: Float = 0, bottom: Float = 0
-    var onCorrection: ((PreparationScene.Correction?) -> Void)?, onFailure: (() -> Void)?
+    var onCorrection: ((PreparationScene.Correction?) -> Void)?, onWait: ((Bool) -> Void)?, onFailure: (() -> Void)?
 
     private var scene: PreparationScene?
     private var renderer: PreparationRenderer?
     private var queue: MTLCommandQueue?
     private var color: MTLTexture?, depth: MTLTexture?
-    private var told: PreparationScene.Correction?
+    private var told: PreparationScene.Correction?, toldWait = false
     private var lastTime: CFTimeInterval = 0
     /// `top` and `bottom` as drawn, which follow softly.
     private var drawnRoom: SIMD2<Float>?
@@ -169,6 +176,10 @@ private final class PreparationDrawing: NSObject, MTKViewDelegate {
         if scene.correction != told {
             told = scene.correction
             onCorrection?(told)
+        }
+        if scene.waitsForModels != toldWait {
+            toldWait.toggle()
+            onWait?(toldWait)
         }
         let room = SIMD2<Float>(top, bottom), before = drawnRoom ?? room
         let drawn = calm ? room : before + (room - before) * Float(min(1, dt * 3))

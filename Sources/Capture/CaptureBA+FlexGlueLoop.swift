@@ -120,7 +120,7 @@ extension CaptureBA {
     /// own thread (Neural Engine) while this one prepares the next frames (MLX); the transformer
     /// runs on another (Neural Engine) while this one reads out the matches (MLX) and fits the poses.
     static func flexGlueLoopPairs(scene: CapturedScene, parameters p: FlexGlueLoopParameters,
-                                  onPair: ((Int, Int, Bool) -> Void)? = nil,
+                                  reporter: PreparationReporter? = nil,
                                   log: (String) -> Void) -> [FlexGlueLoopPair] {
         let start = Date()
         let candidates = flexGlueLoopCandidates(
@@ -128,10 +128,13 @@ extension CaptureBA {
             sizes: scene.frames.map { (width: $0.width, height: $0.height) }, points: scene.sparsePoints, parameters: p)
         guard !candidates.isEmpty else { log("wide-angle loop closure: no candidate pairs"); return [] }
         let matcher: FlexGlueMatcher
+        reporter?.send(.preparingModels(true))
+        defer { reporter?.send(.preparingModels(false)) }   // also when they can't be loaded
         do { matcher = try FlexGlueMatcher(directory: p.directory) } catch {
             log("wide-angle loop closure: FlexGlue models not loaded (\(error))"); return []
         }
         let loaded = Date()
+        reporter?.send(.preparingModels(false))
         // MLX keeps freed buffers for reuse; cap that cache for this stage, which Core ML works beside
         let cacheLimit = MLX.Memory.cacheLimit
         MLX.Memory.cacheLimit = 256 * 1024 * 1024
@@ -171,6 +174,7 @@ extension CaptureBA {
                 done.signal()
             }.start()
             for f in frames {
+                if let reporter { reporter.send(.reading(frame: reporter.index(scene.frames[f]))) }
                 autoreleasepool {
                     let image = scene.frames[f].imageFloat
                     keypoints[f] = fastGridKeypoints(luma: CensusTransform.rgbToLuma(image), cells: p.cells, threshold: p.fastThreshold)
@@ -216,7 +220,12 @@ extension CaptureBA {
             guard let tokens else { continue }
             tried += 1
             let kept = out.count
-            defer { onPair?(a, b, out.count > kept) }
+            defer {
+                if let reporter {
+                    reporter.send(.compared(a: reporter.index(scene.frames[a]), b: reporter.index(scene.frames[b]),
+                                            kind: .wideLoop, matched: out.count > kept))
+                }
+            }
             if tokens.stoppedEarly { stopped += 1; continue }
             guard tokens.covisibility >= p.minCovisibility else { lowCovisibility += 1; continue }
             let fA = scene.frames[a], fB = scene.frames[b]

@@ -70,6 +70,7 @@ struct PreparationProgressTests {
             case .kept: name = "kept"
             case .features: name = "features"
             case .compared: name = "compared"
+            case .preparingModels: name = "models"
             case .adjusted(_, let points, let errors): name = "adjusted"; #expect(points.count == errors.count)
             case .posesFinished(let cameras): name = "finished"; finished = cameras
             case .depth(let f, let points): name = "depth"; depths.insert(f); #expect(!points.isEmpty)
@@ -133,6 +134,38 @@ struct PreparationProgressTests {
         let middle = (50 * 100 + 50) * 4
         #expect(before[middle] > 150 && after[middle] < 90)
         #expect(scene.segments().lines.count < withFrame)
+    }
+
+    /// The pair that matched is shown, and not beyond the matching.
+    @Test
+    func wideAnglePairIsShown() {
+        let scene = PreparationScene()
+        var side = Self.camera
+        side.viewmat = [0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, 2, 0, 0, 0, 1]   // from +x, looking along -x
+        scene.receive(.started(cameras: [Self.camera, side, Self.camera], points: [SIMD3<Float>(0, 0, 0)]))
+        scene.receive(.compared(a: 0, b: 1, kind: .wideLoop, matched: true))
+        scene.receive(.compared(a: 0, b: 2, kind: .wideLoop, matched: false))
+        scene.advance(to: 0.1)
+        #expect(scene.shownWidePair == [0, 1])
+        scene.receive(.adjusted(cameras: [:], points: [], errors: []))
+        scene.advance(to: 0.2)
+        #expect(scene.shownWidePair == nil)
+    }
+
+    /// Only a long wait for the models is told, and it ends with them.
+    @Test
+    func longWaitForTheModelsIsTold() {
+        let scene = PreparationScene()
+        scene.receive(.started(cameras: [Self.camera], points: []))
+        scene.receive(.preparingModels(true))
+        scene.advance(to: 0)
+        scene.advance(to: 1)
+        #expect(!scene.waitsForModels)
+        scene.advance(to: 2)
+        #expect(scene.waitsForModels)
+        scene.receive(.preparingModels(false))
+        scene.advance(to: 2.1)
+        #expect(!scene.waitsForModels)
     }
 
     @Test

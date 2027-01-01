@@ -892,6 +892,16 @@
         }
       }
     },
+    "Getting ready to match photos" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真の照合を準備中"
+          }
+        }
+      }
+    },
     "GPU active" : {
       "localizations" : {
         "ja" : {
