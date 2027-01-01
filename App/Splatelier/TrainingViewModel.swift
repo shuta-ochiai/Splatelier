@@ -625,7 +625,7 @@ final class TrainingViewModel: ObservableObject {
         // What came while the card was hidden counts for the subject.
         let picture = drawsTraining ? self.picture : nil
         picture?.preparation.advance(by: 0)
-        let subject = picture?.preparation.subject
+        let shown = picture.map { (subject: $0.preparation.subject, range: $0.preparation.range) }
         let (parameters, depthParameters, presetNote) = Self.meshSettings(displayed: picture?.bytes ?? 0)
         trainQueue.async { [weak self] in
             logHandler(sourceNote)
@@ -634,8 +634,8 @@ final class TrainingViewModel: ObservableObject {
             // The mesh step's peak physical footprint, for the mesh log.
             let footprint = MemoryFootprintSampler(interval: 0.02, resetMLXPeak: false)
             var built: (mesh: TriangleMesh, source: String)?
-            let progress = subject.map { subject in
-                MeshingReporter(subject: subject) { event in
+            let progress = shown.map { shown in
+                MeshingReporter(subject: shown.subject, range: shown.range) { event in
                     picture?.receive(event)
                     if case .built(_, .greatestFiniteMagnitude, _) = event {
                         DispatchQueue.main.async { self?.meshIsWhole = true }

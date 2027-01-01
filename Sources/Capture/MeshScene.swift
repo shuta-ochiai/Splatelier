@@ -73,12 +73,13 @@ public final class MeshScene {
         var finished: UInt32
         var size: Float
         var distance: Float
-        var fades: SIMD2<Float> = SIMD2<Float>(MeshScene.near, MeshScene.far)
+        var fades: SIMD2<Float>
         var ground: Float
         var background = SIMD4<Float>(PreparationScene.background, 1)
     }
 
-    /// Everything fades between these distances from the subject (× its radius), like the splats.
+    /// Everything fades between these distances from the subject (× its radius and the
+    /// scene's `range`), like the splats.
     static let near: Float = 0.62, far: Float = 1
 
     private let device: MTLDevice
@@ -86,7 +87,8 @@ public final class MeshScene {
     private var pieces: [Part] = [], final: Part?
     private var points: [PointVertex] = [], pointBuffer: MTLBuffer?, uploaded = 0
     private var now: Float = 0
-    private let subject: SIMD4<Float>
+    private let subject: SIMD4<Float>, range: Float
+    private var reach: Float { Self.far * range * subject.w }
     private var front: Float = 0, frontGoal: Float = 0, frontSpeed: Float = 0
     private var riseStart: Float?
     private let ground: Float
@@ -101,9 +103,9 @@ public final class MeshScene {
             + (pointBuffer?.length ?? 0) + points.capacity * MemoryLayout<PointVertex>.stride
     }
 
-    /// `subject`: center and radius of what is shown, `ground`: its height (`PreparationScene`), `time`: that of its first picture.
-    init(device: MTLDevice, shaders: Shaders, subject: SIMD4<Float>, ground: Float, time: Float) {
-        (self.device, self.shaders, self.subject, self.ground, now) = (device, shaders, subject, ground, time)
+    /// `subject`: center and radius of what is shown, `range`: how far around it, `ground`: its height (`PreparationScene`), `time`: that of its first picture.
+    init(device: MTLDevice, shaders: Shaders, subject: SIMD4<Float>, range: Float, ground: Float, time: Float) {
+        (self.device, self.shaders, self.subject, self.range, self.ground, now) = (device, shaders, subject, range, ground, time)
         start()
     }
 
@@ -111,7 +113,7 @@ public final class MeshScene {
     private func start() {
         (pieces, final, points, pointBuffer, uploaded) = ([], nil, [], nil, 0)
         (riseStart, triangles, frontSpeed) = (nil, 0, 0)
-        front = subject.z - Self.far * subject.w
+        front = subject.z - reach
         frontGoal = front
     }
 
@@ -123,10 +125,10 @@ public final class MeshScene {
         case .built(let piece, let end, let count):
             triangles = count
             if let piece { pieces.append(piece) }
-            frontGoal = max(frontGoal, min(end, subject.z + Self.far * subject.w))
+            frontGoal = max(frontGoal, min(end, subject.z + reach))
         case .finished(let mesh, let count):
             (final, triangles) = (mesh, count)
-            frontGoal = subject.z + Self.far * subject.w
+            frontGoal = subject.z + reach
             riseStart = now
         }
     }
@@ -166,15 +168,16 @@ public final class MeshScene {
                      distance: Float, scale: Float) {
         let risen = riseStart.map { (now - $0) / Self.riseSeconds } ?? 0
         var u = Uniforms(viewProjection: viewProjection, subject: subject, eye: SIMD4<Float>(eye, 0), viewport: viewport, time: now, front: front,
-                         rise: riseStart == nil ? -.greatestFiniteMagnitude : risen >= 1 ? .greatestFiniteMagnitude : Self.far * subject.w * risen,
-                         finished: 0, size: 2.2 * scale, distance: distance, ground: ground)
+                         rise: riseStart == nil ? -.greatestFiniteMagnitude : risen >= 1 ? .greatestFiniteMagnitude : reach * risen,
+                         finished: 0, size: 2.2 * scale, distance: distance,
+                         fades: SIMD2<Float>(Self.near, Self.far) * range, ground: ground)
         encoder.setDepthStencilState(shaders.written)
         if uploaded != points.count, !points.isEmpty {
             pointBuffer = points.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
                 device.makeBuffer(bytes: raw.baseAddress!, length: raw.count, options: .storageModeShared) }
             uploaded = points.count
         }
-        if let pointBuffer, front < subject.z + 0.98 * Self.far * subject.w {
+        if let pointBuffer, front < subject.z + 0.98 * reach {
             encoder.setRenderPipelineState(shaders.points)
             encoder.setVertexBuffer(pointBuffer, offset: 0, index: 0)
             encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 2)

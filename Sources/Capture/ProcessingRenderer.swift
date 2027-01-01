@@ -39,14 +39,14 @@ public final class ProcessingRenderer {
     /// The next copy of the training's splats, shown from now on; `seconds`: the time until the one after it is expected.
     public func show(_ snapshot: InstantGSSplatSnapshot, within seconds: Float) {
         if splats.count == 0 { preparation.fadeSeed() }
-        splats.show(snapshot, at: preparation.time, within: seconds, subject: preparation.subject)
+        splats.show(snapshot, at: preparation.time, within: seconds, subject: preparation.subject, range: preparation.range)
     }
 
     public func receive(_ event: MeshingEvent) { receive(MeshScene.Update(event, device: scene.device)) }
 
     private func receive(_ update: MeshScene.Update) {
-        let mesh = self.mesh ?? MeshScene(device: scene.device, shaders: meshShaders, subject: preparation.subject, ground: preparation.ground,
-                                          time: preparation.time)
+        let mesh = self.mesh ?? MeshScene(device: scene.device, shaders: meshShaders, subject: preparation.subject, range: preparation.range,
+                                          ground: preparation.ground, time: preparation.time)
         self.mesh = mesh
         if case .measured(let viewmat, let points) = update { preparation.flash(viewmat: viewmat, points: points) }
         mesh.receive(update)
@@ -91,7 +91,7 @@ public final class ProcessingRenderer {
     public func render(_ commands: MTLCommandBuffer, for target: Target) {
         let (view, distance) = view(target)
         splats.render(commands, time: preparation.time, viewProjection: view, viewport: target.viewport, subject: preparation.subject,
-                      ground: preparation.ground, distance: distance)
+                      range: preparation.range, ground: preparation.ground, distance: distance)
     }
 
     public func draw(in encoder: MTLRenderCommandEncoder, for target: Target) {
