@@ -151,7 +151,7 @@ struct SplatViewerSubject: Sendable, Equatable {
     }
 
     /// `transform` over `items` on all cores, in order.
-    private static func concurrentMap<Item: Sendable, Result: Sendable>(
+    static func concurrentMap<Item: Sendable, Result: Sendable>(
         _ items: [Item], _ transform: @Sendable (Item) -> Result
     ) -> [Result] {
         guard !items.isEmpty else { return [] }
