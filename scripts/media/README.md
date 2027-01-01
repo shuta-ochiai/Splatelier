@@ -84,5 +84,5 @@ tag, and remove the inserted line. GitHub takes videos of up to 10 MB on a free 
 ## Fonts
 
 Instrument Serif (the logo's typeface), Lora and Noto Sans JP, all SIL Open Font License 1.1. The
-license texts are fetched next to the fonts. They are credited in the main README. The README video also draws
+license texts are fetched next to the fonts. They are credited in [docs/references.md](../../docs/references.md). The README video also draws
 text with Helvetica and SF Mono, which it reads from macOS.
