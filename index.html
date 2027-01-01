@@ -256,8 +256,8 @@ footer a { color: var(--ink-2); }
       </div>
     </div>
     <div class="scenes" role="group" aria-label="Scenes">
-      <button class="scene" data-scene="playground" aria-pressed="true">Playground slide</button>
-      <button class="scene" data-scene="flower" aria-pressed="false">Camellia</button>
+      <button class="scene" data-scene="flower" aria-pressed="true">Camellia</button>
+      <button class="scene" data-scene="playground" aria-pressed="false">Playground slide</button>
       <button class="scene" data-scene="brick" aria-pressed="false">Brick wall</button>
       <button class="scene" data-scene="phone" aria-pressed="false">Pay phone</button>
       <button class="scene" data-scene="stump" aria-pressed="false">Tree stump</button>
@@ -271,7 +271,7 @@ footer a { color: var(--ink-2); }
     <div class="eyebrow">Guided capture</div>
     <h2>See what you have covered<br> while you capture.</h2>
     <article class="tool capture-card">
-      <div class="media capture-media"><video data-ambient src="media/capture.mp4?v=20270101f" poster="media/capture.jpg?v=20270101f" muted loop playsinline preload="none" disablepictureinpicture disableremoteplayback tabindex="-1" aria-label="Capture replay: the white camera view fills in with colored splats as the phone moves along a painted wall"></video></div>
+      <div class="media capture-media"><video data-ambient src="media/capture.mp4?v=20270101g" poster="media/capture.jpg?v=20270101g" muted loop playsinline preload="none" disablepictureinpicture disableremoteplayback tabindex="-1" aria-label="Capture replay: the white camera view fills in with colored splats as the phone moves along a painted wall"></video></div>
       <div>
         <h3>Color fills in where you have been</h3>
         <p>As you walk around, the camera view turns white and fills in with splats wherever the phone has seen the surface, finer the closer you get. A gap is easy to spot and go back for. Frames that would come out motion-blurred are left out of training, and short animated tips on the start screen show how to move.</p>      </div>
@@ -294,17 +294,17 @@ footer a { color: var(--ink-2); }
         <p>Splatelier turns every trained scene into a vertex-colored mesh: it fuses the Gaussians’ depth into a TSDF as fine as one pixel of the depth maps and extracts the surface. Show it with the splats or as plain shape in the viewer, measure on it, and export it as OBJ.</p>
       </article>
       <article class="tool">
-        <div class="media portrait"><video src="media/crop.mp4?v=20270101f" poster="media/crop.jpg?v=20270101f" muted loop playsinline preload="none" aria-label="Screen recording: a box turned and fitted to the pay phone keeps it and removes the wall and floor around it"></video></div>
+        <div class="media portrait"><video src="media/crop.mp4?v=20270101g" poster="media/crop.jpg?v=20270101g" muted loop playsinline preload="none" aria-label="Screen recording: a box turned and fitted to the pay phone keeps it and removes the wall and floor around it"></video></div>
         <h3>Crop with a box, sphere or lasso</h3>
         <p>Move, turn and resize a box or sphere with its handles to keep or remove what is inside, or draw a loop on screen to cut through the scene. Crops only hide splats, so undo is instant.</p>
       </article>
       <article class="tool">
-        <div class="media portrait"><video src="media/floaters.mp4?v=20270101f" poster="media/floaters.jpg?v=20270101f" muted loop playsinline preload="none" aria-label="Screen recording: haze hides a tree stump; Auto Detect selects it in orange and Delete clears the view"></video></div>
+        <div class="media portrait"><video src="media/floaters.mp4?v=20270101g" poster="media/floaters.jpg?v=20270101g" muted loop playsinline preload="none" aria-label="Screen recording: haze hides a tree stump; Auto Detect selects it in orange and Delete clears the view"></video></div>
         <h3>Clear the floaters</h3>
         <p>Stray splats can hang in the air and hide the subject from some angles. Let Auto Detect find them, or tap them with a brush, then delete them together. Undo brings them back.</p>
       </article>
       <article class="tool">
-        <div class="media portrait"><video src="media/color.mp4?v=20270101f" poster="media/color.jpg?v=20270101f" muted loop playsinline preload="none" aria-label="Screen recording: moving the temperature and saturation sliders over a brick wall, then Reset"></video></div>
+        <div class="media portrait"><video src="media/color.mp4?v=20270101g" poster="media/color.jpg?v=20270101g" muted loop playsinline preload="none" aria-label="Screen recording: moving the temperature and saturation sliders over a brick wall, then Reset"></video></div>
         <h3>Grade the colors</h3>
         <p>Tint, temperature, saturation, brightness, black and white points and opacity. The grade is non-destructive: the trained data stays as it was, and Reset brings it back.</p>
       </article>
@@ -413,13 +413,13 @@ open App/Splatelier.xcodeproj
 <script type="module">
 // Bump VERSION (here and in the import) whenever the viewer or the scene files change, so browsers
 // don't keep showing cached copies.
-import { SplatViewer, parseMesh, decodeSpz, gunzip } from './viewer.js?v=20270101f';
-const VERSION = '20270101f';
+import { SplatViewer, parseMesh, decodeSpz, gunzip } from './viewer.js?v=20270101g';
+const VERSION = '20270101g';
 const versioned = (url) => `${url}?v=${VERSION}`;
 
 const SCENES = {
-  playground: { file: 'scenes/playground.spz', path: 'scenes/playground.path.json', cam: { target: [0.05, -0.45, -3.15], yaw: -0.747, pitch: 0.29, dist: 3.86, fovY: 56 } },
   flower:     { file: 'scenes/flower.spz',     path: 'scenes/flower.path.json', cam: { target: [-0.05, 0, -0.34], yaw: 0.35, pitch: 0.14, dist: 0.26, fovY: 56 } },
+  playground: { file: 'scenes/playground.spz', path: 'scenes/playground.path.json', cam: { target: [0.05, -0.45, -3.15], yaw: -0.747, pitch: 0.29, dist: 3.86, fovY: 56 } },
   brick:      { file: 'scenes/brick.spz',      path: 'scenes/brick.path.json', cam: { target: [1.15, -0.3, -2.6], yaw: 0.3, pitch: 0.1, dist: 3, fovY: 56 } },
   phone:      { file: 'scenes/phone.spz',      path: 'scenes/phone.path.json', cam: { target: [0.02, -0.45, -0.72], yaw: 0.45, pitch: 0.4, dist: 1.05, fovY: 56 } },
   stump:      { file: 'scenes/stump.spz',      path: 'scenes/stump.path.json', cam: { target: [-0.322, -0.94, -1.338], yaw: 1.275, pitch: 0.6, dist: 1.3, fovY: 56 } },
@@ -570,7 +570,7 @@ if (!reduce && 'IntersectionObserver' in window) {
 }
 
 const initial = location.hash.slice(1);
-show(SCENES[initial] ? initial : 'playground');
+show(SCENES[initial] ? initial : 'flower');
 
 // The mesh card: a second viewer with the playground's mesh, loaded when the card comes into view and
 // orbiting like the main viewer. The still image behind it stays if WebGL or the load fails.
