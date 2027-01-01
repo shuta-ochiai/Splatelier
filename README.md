@@ -91,4 +91,4 @@ and it matches wide angles with [FlexGlue](https://github.com/cvg/FlexGlue). All
 
 [AGPL-3.0](LICENSE). For a commercial license, write to [splatelierdgs@gmail.com](mailto:splatelierdgs@gmail.com).
 
-v0.7.0 and earlier stay under the Apache License 2.0. Third-party code keeps its own license.
+Third-party code keeps its own license.

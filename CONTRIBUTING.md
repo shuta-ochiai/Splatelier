@@ -19,5 +19,4 @@ larger change.
 ## License of each file
 
 Files that contain ported code name both licenses in their first line. Files without a license line are under
-the AGPL-3.0, except in `Vendor/`; generated kernels follow their Slang source. Code published up to pull
-request #100 stays available under the Apache License 2.0.
+the AGPL-3.0, except in `Vendor/`; generated kernels follow their Slang source.
