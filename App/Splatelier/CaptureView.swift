@@ -15,6 +15,8 @@ struct CaptureView: View {
     @State private var showFrameReview = false
     /// LiDAR depth during capture (LiDAR devices only). Still experimental, so off by default.
     @AppStorage("capture.useLiDAR") private var useLiDAR = false
+    /// Keep the location and compass heading with new captures. Off unless asked for.
+    @AppStorage("capture.recordLocation") private var recordLocation = false
 
     // MARK: training (in this screen)
     /// Set once there is something to train: a fresh capture, a resumed dataset or a validation
@@ -80,6 +82,15 @@ struct CaptureView: View {
         .toolbar {
             // About is on the start screen only; during capture and training the bar stays clean.
             if trainer == nil, vm.capturedScene == nil, !isLive {
+                // Capture options few people need.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Toggle("Record location and heading", isOn: $recordLocation)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("Options")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showAbout = true } label: { Image(systemName: "info.circle") }
                         .accessibilityLabel("About")
@@ -87,6 +98,9 @@ struct CaptureView: View {
             }
         }
         .sheet(isPresented: $showAbout) { AboutView() }
+        .onChange(of: recordLocation) { _, on in
+            if on { CaptureGeoPermission.request() }
+        }
         .onAppear {
             checkForRecoverableDataset()
             refreshValidationSets()
@@ -158,6 +172,19 @@ struct CaptureView: View {
                 if AppFeatures.lidarDepth && ARKitCaptureSession.isLiDARAvailable {
                     Toggle("LiDAR depth (experimental)", isOn: $useLiDAR)
                         .padding(.horizontal)
+                }
+                // The switch is in the toolbar's menu; this line shows only while it is on.
+                if recordLocation {
+                    Group {
+                        if CaptureGeoPermission.isDenied {
+                            Label("Location access is off. Allow it in Settings.", systemImage: "location.slash")
+                                .foregroundStyle(.orange)
+                        } else {
+                            Label("Record location and heading", systemImage: "location.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .font(.caption)
                 }
                 controlRow
             }
@@ -288,12 +315,29 @@ struct CaptureView: View {
 
     // MARK: - subviews
 
+    private static func locationSummary(_ geo: CaptureGeoTag) -> String {
+        let accuracy = Int(geo.horizontalAccuracy.rounded())
+        guard let heading = geo.headingDegrees else {
+            return String(localized: "Location recorded (±\(accuracy) m), no heading")
+        }
+        return String(localized: "Location recorded (±\(accuracy) m), heading \(Int(heading.rounded()) % 360)°")
+    }
+
     private func resultCard(_ scene: CapturedScene, trainer: TrainingViewModel) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Capture complete", systemImage: "checkmark.circle.fill")
                 .font(.headline)
                 .foregroundStyle(.green)
             FrameQualityLine(trainer: trainer, frameCount: scene.frames.count)
+            if let geo = scene.geoTag {
+                Label(Self.locationSummary(geo), systemImage: "location.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if recordLocation {
+                Label("Location was not recorded", systemImage: "location.slash")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
             if AppFeatures.developerInfo {
                 Text("\(scene.sparsePoints.count) ARKit points")
                     .font(.caption.monospacedDigit())
@@ -576,7 +620,7 @@ struct CaptureView: View {
     }
 
     private var captureStartButton: some View {
-        Button(action: { vm.start(useLiDAR: AppFeatures.lidarDepth && useLiDAR) }) {
+        Button(action: { vm.start(useLiDAR: AppFeatures.lidarDepth && useLiDAR, recordGeoTag: recordLocation) }) {
             Label("Start capture", systemImage: "record.circle")
                 .frame(maxWidth: .infinity)
         }

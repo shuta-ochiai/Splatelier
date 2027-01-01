@@ -371,6 +371,9 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
                 self.model.setLoadState(.loaded(count: shownCount))
                 self.isLoaded = true
                 self.requestRedraw()
+                if let chunk = scene.gs.chunk, !scene.cameras.isEmpty {
+                    self.findRange(cameras: scene.cameras, chunk: chunk)
+                }
             } catch {
                 self?.model.setLoadState(.failed(error.localizedDescription))
             }
@@ -421,6 +424,8 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
         /// How far along the opening view's axis the orbit turns (`SplatViewerSubject`); nil when
         /// neither the capture's cameras nor the surface in the middle of that view say.
         let openingPivotDistance: Float?
+        /// The capture's cameras, when they told what it looked at.
+        let cameras: [SplatViewerCaptureCameras.Camera]
         let mesh: LoadedMesh?
         let meshError: Error?
         let cad: LoadedMesh?
@@ -496,6 +501,7 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
         // What the capture looked at, from its cameras and the surface of the splats, and with it
         // where the orbit turns on the opening view. Nothing else reads the chunk yet.
         var subject: SplatViewerSubject?
+        var cameras: [SplatViewerCaptureCameras.Camera] = []
         var openingPivotDistance: Float?
         if let url, let chunk = gs.chunk {
             let caster = SplatViewerRayCaster(splatChunks: [chunk], mesh: nil)
@@ -505,8 +511,9 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
             let surfaceDepth: SplatViewerSubject.SurfaceDepth = {
                 caster.cast(origin: $0, direction: $1, pixelAngle: pixelAngle)
             }
-            if let cameras = SplatViewerCaptureCameras.load(siblingOf: url, sceneFromWorld: sceneFromWorld) {
-                subject = SplatViewerSubject.estimate(cameras: cameras.cameras, surfaceDepth: surfaceDepth)
+            if let capture = SplatViewerCaptureCameras.load(siblingOf: url, sceneFromWorld: sceneFromWorld) {
+                subject = SplatViewerSubject.estimate(cameras: capture.cameras, surfaceDepth: surfaceDepth)
+                if subject != nil { cameras = capture.cameras }
             }
             if let view {
                 openingPivotDistance = SplatViewerSubject.openingPivotDistance(
@@ -526,6 +533,7 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
             splatFrame: subject.map { ($0.center, framingDistance(radius: $0.reach * SplatViewerSubject.frameReach)) }
                 ?? (framePoints.isEmpty ? nil : boundingFrame(framePoints)),
             openingPivotDistance: openingPivotDistance,
+            cameras: cameras,
             mesh: mesh,
             meshError: meshError,
             cad: cad,
@@ -581,14 +589,17 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
 
     /// One-finger drag: rotate around the look-at point.
     func orbit(dxPixels dx: Float, dyPixels dy: Float) {
-        model.azimuth += dx * 0.01
-        model.elevation = min(1.5, max(-1.5, model.elevation + dy * 0.01))
+        model.turn(azimuth: dx * 0.01, elevation: dy * 0.01)
+    }
+
+    /// A gesture that moves the view began or ended.
+    func setHold(_ hold: SplatViewerModel.Hold, _ isOn: Bool) {
+        if isOn { model.holds.insert(hold) } else { model.holds.remove(hold) }
     }
 
     /// Pinch: look-at distance. factor > 1 zooms in.
     func zoom(by factor: Float) {
-        guard factor > 0 else { return }
-        model.distance = max(0.05, model.distance / factor)
+        model.zoom(by: factor)
     }
 
     /// Two-finger drag: pans the look-at point within the screen plane. dy is a pixel delta,
@@ -1415,6 +1426,7 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
     }
 
     private func animateFocus(to target: (center: SIMD3<Float>, distance: Float)) {
+        model.admitToRange(center: target.center, distance: target.distance)
         focusAnimation = FocusAnimation(
             fromCenter: model.center, toCenter: target.center,
             fromDistance: model.distance, toDistance: target.distance,
@@ -1445,6 +1457,33 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
         focusAnimation = s < 1 ? a : nil
     }
 
+    // MARK: - Range of the view
+
+    /// When the view last had a chance to ease back into its range.
+    private var lastSettle: CFTimeInterval = 0
+
+    /// Eases the view back into its range by one frame.
+    private func settleView() {
+        let now = CACurrentMediaTime()
+        // The draw loop sleeps while nothing changes; the first frame after that is an ordinary one.
+        let seconds = Float(min(now - lastSettle, 1.0 / 30))
+        lastSettle = now
+        if focusAnimation == nil { model.settle(seconds: seconds) }
+    }
+
+    /// Works out how far the view may go, from the capture's cameras and its splats. Runs beside the
+    /// viewer once the scene is on screen; until it is done the view moves freely.
+    private func findRange(cameras: [SplatViewerCaptureCameras.Camera], chunk: SplatChunk) {
+        let opening = model.openingOrbit, upright = model.fileRotation
+        Task { [weak self] in
+            let range = await Task.detached(priority: .utility) {
+                SplatViewerRangeEstimate.estimate(
+                    cameras: cameras, opening: opening, upright: upright, chunk: chunk)
+            }.value
+            self?.model.setRange(range)
+        }
+    }
+
     // MARK: MTKViewDelegate
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
@@ -1469,6 +1508,7 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
     func draw(in view: MTKView) {
         drawableSize = view.drawableSize
         stepFocusAnimation()
+        settleView()
         // After the final image is out, if the next frame comes with nothing changed, stop without
         // drawing. Stopping right after the final image would, in modes like stochastic that are
         // final every frame, stop and wake every frame even during interaction, dropping frames
@@ -1531,6 +1571,11 @@ final class SplatViewerRenderer: NSObject, MTKViewDelegate {
             model.cadProjection.update(SplatCropFrame())
         }
         model.brushProjection.update(brushFrame(camera: camera))
+        model.compassProjection.update(model.headingDegrees.flatMap {
+            SplatViewerLocation.northAngle(
+                headingDegrees: $0, fileRotation: model.fileRotation, viewRotation: model.viewRotation,
+                azimuth: camera.azimuth)
+        })
         let colorTexture = view.multisampleColorTexture ?? drawable.texture
         let colorStoreAction: MTLStoreAction = view.multisampleColorTexture == nil ? .store : .multisampleResolve
         if let depthTexture = view.depthStencilTexture {

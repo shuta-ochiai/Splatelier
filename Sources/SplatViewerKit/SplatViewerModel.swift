@@ -540,6 +540,9 @@ final class SplatViewerModel: ObservableObject {
     @Published private(set) var isShowingBrush = false { didSet { onNeedsRedraw?() } }
     /// Position and size of the brush circle (updated by the renderer on every draw).
     let brushProjection = SplatBrushProjection()
+    /// Azimuth of the scene's -Z axis, when the capture recorded one (`SplatViewerLocation`).
+    var headingDegrees: Double?
+    let compassProjection = SplatViewerCompassProjection()
     private var brushHideID = 0
     /// Detect is working out the clusters (the first Detect after the splats changed).
     @Published private(set) var isFindingFloaters = false
@@ -583,6 +586,73 @@ final class SplatViewerModel: ObservableObject {
     var center = SIMD3<Float>(0, 0, 0) { didSet { onNeedsRedraw?() } }
     /// Receiver of double taps (normalized coordinates). Set by the renderer.
     var onFocusTap: ((SIMD2<Float>) -> Void)?
+
+    // MARK: Range
+
+    /// How far the view may go (`SplatViewerRange`); none for a scene without the capture's cameras.
+    private(set) var rangeKeeper = SplatViewerRangeKeeper()
+    /// Gestures that move the view now. It eases back into its range only once all of them ended.
+    enum Hold { case turn, pan, pinch }
+    var holds: Set<Hold> = [] { didSet { if holds != oldValue { onNeedsRedraw?() } } }
+
+    /// The range counts while the scene is looked at. Tools that reach for something in it (Measure,
+    /// Crop, Floaters, Orient) move freely: what they are for may lie at the edge or behind. So does
+    /// everything the capture's cameras say nothing about: a CAD model, the seed and camera layers,
+    /// and a scene that Orient turned.
+    private var rangeApplies: Bool {
+        !(isMeasuring || isCropping || isRemovingFloaters || isOrienting || isSceneTurned
+            || (hasCAD && showCAD) || showSeed || showCameraMarkers)
+    }
+
+    /// The range worked out from the capture, which may come long after the scene is on screen.
+    func setRange(_ range: SplatViewerRange?) { rangeKeeper.set(range) }
+
+    private var orbit: SplatViewerOrbit {
+        SplatViewerOrbit(azimuth: azimuth, elevation: elevation, distance: distance, center: center)
+    }
+
+    /// The view that Reset goes back to, with the scene as its file has it.
+    var openingOrbit: SplatViewerOrbit {
+        let angles = previewCamera?.orbitAngles(sceneRotation: fileRotation) ?? (azimuth: 0, elevation: 0)
+        return SplatViewerOrbit(
+            azimuth: angles.azimuth, elevation: angles.elevation, distance: framedDistance, center: framedCenter)
+    }
+
+    /// Turns the view about the look-at point, by radians.
+    func turn(azimuth dAzimuth: Float, elevation dElevation: Float) {
+        var view = orbit
+        if let range = rangeKeeper.range(at: view, applies: rangeApplies) {
+            view = range.turned(view, azimuth: dAzimuth, elevation: dElevation)
+        } else {
+            view.azimuth += dAzimuth
+            view.elevation += dElevation
+        }
+        azimuth = view.azimuth
+        elevation = min(1.5, max(-1.5, view.elevation))
+    }
+
+    /// Divides the distance to the look-at point by `factor` (> 1 zooms in).
+    func zoom(by factor: Float) {
+        guard factor > 0 else { return }
+        let range = rangeKeeper.range(at: orbit, applies: rangeApplies)
+        distance = max(0.05, range?.zoomed(distance, by: factor) ?? distance / factor)
+    }
+
+    /// Lets in a point that the user zooms to.
+    func admitToRange(center: SIMD3<Float>, distance: Float) {
+        rangeKeeper.admit(center: center, distance: distance)
+    }
+
+    /// One frame of easing back into the range.
+    func settle(seconds: Float) {
+        guard holds.isEmpty else { return }
+        let view = rangeKeeper.settle(orbit, seconds: seconds, applies: rangeApplies)
+        guard view != orbit else { return }
+        azimuth = view.azimuth
+        elevation = view.elevation
+        distance = view.distance
+        center = view.center
+    }
 
     /// Formats and conversions offered for a cropped result. Set by the screen that made the viewer.
     let cropExport: SplatViewerCropExport?
@@ -652,6 +722,7 @@ final class SplatViewerModel: ObservableObject {
         distance = framedDistance
         center = framedCenter
         fovyRadians = framedFovyRadians
+        rangeKeeper.reset()
     }
 }
 

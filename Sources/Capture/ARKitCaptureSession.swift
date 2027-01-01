@@ -52,6 +52,8 @@ public enum LiveReconstructionMode: String, Sendable, CaseIterable {
 
 /// Capture settings.
 public struct CaptureConfiguration: Sendable {
+    /// Record a `CaptureGeoTag` (asks for the location permission).
+    public var recordGeoTag = false
     /// Minimum translation between accepted frames (m). Matches FrameSubsampler's τ_d.
     public var minMotionMeters: Float
     /// Minimum rotation between accepted frames (rad). ORed with the translation condition.
@@ -525,6 +527,7 @@ private final class IOSImpl: NSObject, ARSessionDelegate {
     private var anchorUpdateCount = 0
     private var relocalizationObserved = false
     private var stillnessDetector = CaptureStillnessDetector()
+    private var geoRecorder: CaptureGeoRecorder?
     private var cameraStill = false
     private var stateChange: ((DiagnosticsUpdate) -> Void)?
     // AE/AWB lock: arm the timer once on the first .normal frame and lock once when it fires
@@ -575,6 +578,8 @@ private final class IOSImpl: NSObject, ARSessionDelegate {
             self.anchorUpdateCount = 0
             self.relocalizationObserved = false
             self.stillnessDetector.reset()
+            self.geoRecorder?.stop()
+            self.geoRecorder = self.configuration.recordGeoTag ? CaptureGeoRecorder() : nil
             self.cameraStill = false
             self.exposureLockScheduled = false
             self.exposureLockDone = false
@@ -650,6 +655,8 @@ private final class IOSImpl: NSObject, ARSessionDelegate {
     func cancel() {
         delegateQueue.async {
             self.capturing = false
+            self.geoRecorder?.stop()
+            self.geoRecorder = nil
             self.liveMVS?.stopAndWait()
             self.liveMVS = nil
             self.liveLiDAR?.cancel()
@@ -726,6 +733,9 @@ private final class IOSImpl: NSObject, ARSessionDelegate {
     private func finalizeCapture() {
         // On delegateQueue
         session.pause()
+        let geoTag = geoRecorder?.tag()
+        geoRecorder?.stop()
+        geoRecorder = nil
         // Drain pending incremental MVS work before creating MLXArrays (do not use MLX concurrently
         // with preprocessing/training).
         if let mvs = liveMVS {
@@ -790,7 +800,7 @@ private final class IOSImpl: NSObject, ARSessionDelegate {
         )
         cont.resume(returning: CapturedScene(
             frames: frames, sparsePoints: worldPoints,
-            diagnostics: diag
+            diagnostics: diag, geoTag: geoTag
         ))
     }
 
@@ -843,6 +853,7 @@ private final class IOSImpl: NSObject, ARSessionDelegate {
         if case .normal = frame.camera.trackingState {
             still = stillnessDetector.update(cameraToWorld: frame.camera.transform,
                                              timestamp: frame.timestamp)
+            geoRecorder?.add(cameraToWorld: frame.camera.transform, timestamp: frame.timestamp)
         } else {
             stillnessDetector.reset()
             still = false

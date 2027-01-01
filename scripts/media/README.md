@@ -45,7 +45,7 @@ a set in `GuideSequence.sets` (`App/Splatelier/GuideClipView.swift`) and add it 
 
 ## README video
 
-The video at the top of the main README (47.4 s, 1280×800): the launch animation, the capture screen filling
+The video at the top of the main README (56.6 s, 1280×800): the launch animation, the capture screen filling
 in, what the app shows while it works, sped up, the trained splats with the camera swinging along the scene, the mesh of the same capture on the way back
 (in its colors, then in gray) and an end card. One command builds it from a capture's `.valset` folder, its
 trained model and its mesh, all three as exported from the app:
@@ -67,7 +67,7 @@ does. The script builds the tool with `scripts/run-release.sh` unless `SPLATELIE
 - `--processing <folder>`: what `processing-film record` kept of the capture (about 500 MB), to skip that step. With
   `WIDE_LOOP_MODELS=<folder with the FlexGlue models>` in the environment, the recording shows the wide-angle matching.
 - `--config <config.json>`: what changes per scene. `readme_video.json` holds every setting and its default; a
-  config names only those that differ, as `readme_video_slide.json` does for the slide in a park:
+  config names only those that differ, as `readme_video_camellia.json` does for a camellia in a hedge:
   - `capture.first`, `capture.keyframes`: the stretch of the capture that is replayed. Each keyframe is shown
     for `seconds.keyframe`.
   - `swing.keys`: the cameras the swing goes through, two or more, each `{"eye": [x, y, z], "target": [x, y, z]}`
@@ -84,5 +84,5 @@ tag, and remove the inserted line. GitHub takes videos of up to 10 MB on a free 
 ## Fonts
 
 Instrument Serif (the logo's typeface), Lora and Noto Sans JP, all SIL Open Font License 1.1. The
-license texts are fetched next to the fonts. They are credited in the main README. The README video also draws
+license texts are fetched next to the fonts. They are credited in [docs/references.md](../../docs/references.md). The README video also draws
 text with Helvetica and SF Mono, which it reads from macOS.

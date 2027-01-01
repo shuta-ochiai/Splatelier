@@ -255,6 +255,7 @@ struct SplatLibraryView: View {
                         name: item.name,
                         shareItems: shareItems(for: item),
                         cropExport: SplatExportShare.cropExport,
+                        location: SceneLocationFile.load(for: item.mainURL),
                         onRename: { newName in
                             CaptureMetadataName.save(newName, for: item.mainURL)
                             reload()

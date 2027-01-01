@@ -273,7 +273,8 @@ class Sources:
             self.run([self.args.cli, "processing-film", "record", self.args.capture, record], "processing.log")
         film, rate, pictures = os.path.join(out, "film.mp4"), 30, self.fresh(os.path.join("process", "pictures"))
         text = self.run([self.args.cli, "processing-film", "draw", record, film], "process.log", SIZE=f"{W}x{H}", TITLES="0",
-                        PREPARE_SECONDS=str(s["process_prepare"]), TRAIN_SECONDS=str(s["process_train"]),
+                        READ_SECONDS=str(s["process_read"]), MATCH_SECONDS=str(s["process_match"]), CORRECT_SECONDS=str(s["process_correct"]),
+                        DEPTH_SECONDS=str(s["process_depth"]), SEED_SECONDS=str(s["process_seed"]), TRAIN_SECONDS=str(s["process_train"]),
                         MEASURE_SECONDS=str(s["process_measure"]), BUILD_SECONDS=str(s["process_build"]), HOLD_SECONDS=str(s["process_hold"]))
         self.run(["ffmpeg", "-v", "error", "-i", film, "-vf", f"select='not(mod(n,{rate // self.fps}))',scale={int(W * self.k)}:{int(H * self.k)}",
                   "-fps_mode", "passthrough", os.path.join(pictures, "%04d.png")], "process_frames.log")

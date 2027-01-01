@@ -57,13 +57,15 @@ final class CaptureViewModel: ObservableObject {
 
     /// - Parameter useLiDAR: record LiDAR depth with each frame and draw it over the MVS surfels.
     ///   Ignored on devices without LiDAR.
-    func start(useLiDAR: Bool) {
+    /// - Parameter recordGeoTag: keep the location and the compass heading with the capture.
+    func start(useLiDAR: Bool, recordGeoTag: Bool) {
         guard state != .running else { return }
         capturedScene = nil
         errorMessage = nil
         var cfg = baseConfiguration
         cfg.enableLiDARDepth = useLiDAR && ARKitCaptureSession.isLiDARAvailable
         cfg.liveReconstructionMode = .mvs
+        cfg.recordGeoTag = recordGeoTag
         // Quality selection during capture (drop blurred / badly exposed frames before saving) is
         // always ON.
         cfg.enableRealtimeQualityGate = true
@@ -176,10 +178,6 @@ final class CaptureViewModel: ObservableObject {
 
 // MARK: - Display name sidecar
 
-/// Reads and writes the display name of a capture / .valset as a sibling `<base>.name.json`
-/// sidecar. The actual files are never renamed (that would break the companion base match, and with
-/// it the Library grouping and bulk delete). The sidecar also uses the base + "." prefix, so it is
-/// deleted together with the capture.
 /// How the viewer's Orient turned a scene upright, kept beside its splats as
 /// `<base>.orientation.json`. It starts with `<base>.`, so deleting the capture removes it too.
 enum SceneRotationFile {
@@ -203,6 +201,22 @@ enum SceneRotationFile {
     }
 }
 
+/// The location recorded with a capture (`<base>.geo.json`), for the viewer.
+enum SceneLocationFile {
+    static func load(for main: URL) -> SplatViewerLocation? {
+        CaptureGeoSidecar.load(for: main).map {
+            SplatViewerLocation(
+                latitude: $0.latitude, longitude: $0.longitude, horizontalAccuracy: $0.horizontalAccuracy,
+                altitude: $0.altitude, headingDegrees: $0.headingDegrees,
+                headingSpreadDegrees: $0.headingSpreadDegrees)
+        }
+    }
+}
+
+/// Reads and writes the display name of a capture / .valset as a sibling `<base>.name.json`
+/// sidecar. The actual files are never renamed (that would break the companion base match, and with
+/// it the Library grouping and bulk delete). The sidecar also uses the base + "." prefix, so it is
+/// deleted together with the capture.
 enum CaptureMetadataName {
     private struct Meta: Codable { let version: Int; let name: String }
 

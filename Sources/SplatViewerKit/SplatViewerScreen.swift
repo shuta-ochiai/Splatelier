@@ -36,6 +36,7 @@ public struct SplatViewerScreen: View {
     private let onImportCAD: ((URL) throws -> URL)?
     private let onRemoveCAD: (() -> Void)?
     private let shareItems: [SplatViewerShareItem]
+    private let location: SplatViewerLocation?
     /// Receiver of rename notifications. nil hides the editing UI (saving the sidecar is the app's
     /// job).
     private let onRename: ((String) -> Void)?
@@ -57,10 +58,10 @@ public struct SplatViewerScreen: View {
     #endif
 
 #if os(macOS)
-    // Values at gesture start. drag / pinch are handled as absolute amounts from the start point
-    // (macOS only).
-    @State private var dragBase: SIMD2<Float>?
-    @State private var zoomBase: Float?
+    // SwiftUI gives drag / pinch as amounts from the start of the gesture (macOS only); only what
+    // changed since the last call is passed on.
+    @State private var isDragging = false
+    @State private var zoomBase: Float = 1
     /// Rotation of the trackpad twist so far, to pass on only what changed.
     @State private var twistBase: Float?
     /// The drag in progress moves a crop handle, and the translation applied so far.
@@ -90,6 +91,7 @@ public struct SplatViewerScreen: View {
     ///   - onRemoveCAD: Forgets the CAD model when Remove is confirmed (the app deletes its copy and
     ///     placement); the viewer takes it out of the scene either way.
     ///   - name: Display name (file name if nil).
+    ///   - location: Where the scene was captured. Shows a compass (nil: nothing).
     ///   - shareItems: Files offered by the Share button, one entry each. Empty hides the button.
     public init(
         url: URL?,
@@ -105,6 +107,7 @@ public struct SplatViewerScreen: View {
         name: String? = nil,
         shareItems: [SplatViewerShareItem] = [],
         cropExport: SplatViewerCropExport? = nil,
+        location: SplatViewerLocation? = nil,
         onRename: ((String) -> Void)? = nil
     ) {
         _model = StateObject(wrappedValue: SplatViewerModel(cropExport: cropExport, sceneRotation: sceneRotation))
@@ -118,6 +121,7 @@ public struct SplatViewerScreen: View {
         self.onImportCAD = onImportCAD
         self.onRemoveCAD = onRemoveCAD
         self.shareItems = shareItems
+        self.location = location
         self.onRename = onRename
         _displayName = State(initialValue: name ?? Self.fileName(url ?? meshURL ?? cadURL))
     }
@@ -137,6 +141,7 @@ public struct SplatViewerScreen: View {
                 .onAppear {
                     model.onCADPlacementChange = onCADPlacementChange
                     model.onSceneRotationChange = onSceneRotationChange
+                    model.headingDegrees = location?.headingDegrees
                 }
             #if os(macOS)
                 .gesture(orbitGesture)
@@ -157,6 +162,11 @@ public struct SplatViewerScreen: View {
                 .ignoresSafeArea()
 
             overlay
+            if let location, isSceneLoaded {
+                SplatViewerCompassButton(location: location, projection: model.compassProjection)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            }
             #if os(iOS)
             preparingOverlay
             #endif
@@ -1048,9 +1058,9 @@ public struct SplatViewerScreen: View {
     private var orbitGesture: some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                if dragBase == nil {
+                if !isDragging {
                     // A drag that starts on a crop handle resizes the region instead of orbiting.
-                    dragBase = SIMD2(model.azimuth, model.elevation)
+                    isDragging = true
                     lastDragTranslation = .zero
                     // So does one on the CAD model, which moves it, or on a ring of the selected model,
                     // which turns it.
@@ -1067,12 +1077,15 @@ public struct SplatViewerScreen: View {
                     lastDragTranslation = value.translation
                     return
                 }
-                let base = dragBase ?? SIMD2(model.azimuth, model.elevation)
-                model.azimuth = base.x + Float(value.translation.width) * 0.01
-                model.elevation = min(1.5, max(-1.5, base.y + Float(value.translation.height) * 0.01))
+                model.holds.insert(.turn)
+                model.turn(
+                    azimuth: Float(value.translation.width - lastDragTranslation.width) * 0.01,
+                    elevation: Float(value.translation.height - lastDragTranslation.height) * 0.01)
+                lastDragTranslation = value.translation
             }
             .onEnded { _ in
-                dragBase = nil
+                isDragging = false
+                model.holds.remove(.turn)
                 if cropDragging {
                     cropDragging = false
                     model.onCropHandleEnd?()
@@ -1097,11 +1110,16 @@ public struct SplatViewerScreen: View {
     private var zoomGesture: some Gesture {
         MagnifyGesture()
             .onChanged { value in
-                let base = zoomBase ?? model.distance
-                if zoomBase == nil { zoomBase = base }
-                model.distance = max(0.05, base / Float(value.magnification))
+                let total = Float(value.magnification)
+                guard total > 0 else { return }
+                model.holds.insert(.pinch)
+                model.zoom(by: total / zoomBase)
+                zoomBase = total
             }
-            .onEnded { _ in zoomBase = nil }
+            .onEnded { _ in
+                zoomBase = 1
+                model.holds.remove(.pinch)
+            }
     }
 
     /// Click in measure or floater mode, or on the CAD model to select it (anywhere else lets go).
@@ -1182,7 +1200,7 @@ private struct SplatMetalView: SplatViewRepresentable {
                       view.bounds.contains(view.convert(event.locationInWindow, from: nil))
                 else { return event }
                 let step = Float(event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.01 : event.scrollingDeltaY * 0.1)
-                model.distance = max(0.05, model.distance * exp(-step))
+                model.zoom(by: exp(step))
                 return nil
             }
         }
@@ -1239,10 +1257,20 @@ private struct SplatMetalView: SplatViewRepresentable {
                 }
                 return
             }
+            hold(.turn, g)
             renderer?.orbit(dxPixels: Float(t.x), dyPixels: Float(t.y))
         }
 
+        /// The view eases back into its range once no gesture holds it.
+        private func hold(_ hold: SplatViewerModel.Hold, _ g: UIGestureRecognizer) {
+            switch g.state {
+            case .began, .changed: renderer?.setHold(hold, true)
+            default: renderer?.setHold(hold, false)
+            }
+        }
+
         @objc private func handlePan(_ g: UIPanGestureRecognizer) {
+            hold(.pan, g)
             let t = g.translation(in: g.view)
             g.setTranslation(.zero, in: g.view)
             // Two fingers twisting the selected CAD model shouldn't slide the view as well.
@@ -1285,6 +1313,7 @@ private struct SplatMetalView: SplatViewRepresentable {
         }
 
         @objc private func handlePinch(_ g: UIPinchGestureRecognizer) {
+            hold(.pinch, g)
             renderer?.zoom(by: Float(g.scale))
             g.scale = 1
         }
@@ -1367,6 +1396,7 @@ public struct SplatViewerScreen: View {
         onRemoveCAD: (() -> Void)? = nil,
         name: String? = nil,
         shareItems: [SplatViewerShareItem] = [],
+        location: SplatViewerLocation? = nil,
         onRename: ((String) -> Void)? = nil
     ) {}
     public var body: some View {

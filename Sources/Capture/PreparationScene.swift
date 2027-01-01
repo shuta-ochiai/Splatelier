@@ -67,6 +67,7 @@ public final class PreparationScene: @unchecked Sendable {
 
     /// Points further from the center than this many radii of the orbit are left out.
     private static let reach: Float = 2.5
+    private static let widest: Float = 3
     public static let background = SIMD3<Float>(22, 27, 70) / 255
 
     private static let lavender = SIMD3<Float>(176, 156, 255) / 255, purple = SIMD3<Float>(124, 92, 230) / 255
@@ -146,6 +147,8 @@ public final class PreparationScene: @unchecked Sendable {
     private var center = SIMD3<Float>(0, 0, 0), centerGoal = SIMD3<Float>(0, 0, 0), centerSpeed = SIMD3<Float>(0, 0, 0)
     private var radius: Float = 1, radiusGoal: Float = 1, radiusSpeed: Float = 0
     private var azimuth: Float = 0, sweep: Float = .pi, phase: Float = 0
+    /// How far around the subject everything is shown (× its radius, `MeshScene.near` and `far`).
+    public private(set) var range: Float = 1
     private var zoom: Float = 1, zoomSpeed: Float = 0
     private var focus: SIMD3<Float>?
     private var frustumDepth: Float = 0.05, frustumStep = 1
@@ -268,11 +271,12 @@ public final class PreparationScene: @unchecked Sendable {
     /// The orbit around what the cameras look at: their centers and the places at the depth of their points.
     private func frame(_ list: [PreparationCamera]) {
         guard !list.isEmpty else { return }
-        var seen: [SIMD3<Float>] = [], centers: [SIMD3<Float>] = [], look = SIMD3<Float>(0, 0, 0)
+        var seen: [SIMD3<Float>] = [], centers: [SIMD3<Float>] = [], looks: [SIMD3<Float>] = [], look = SIMD3<Float>(0, 0, 0)
         for c in list {
             let (rotation, center) = PreparationReporter.pose(c.viewmat)
             centers.append(center)
             seen.append(center + rotation.columns.2 * min(c.sceneDepth ?? 1.5, 8))
+            looks.append(rotation.columns.2)
             look += rotation.columns.2
         }
         let all = centers + seen
@@ -290,8 +294,27 @@ public final class PreparationScene: @unchecked Sendable {
         look /= Float(list.count)
         let side = SIMD2<Float>(look.x, look.z)
         azimuth = simd_length(side) > 0.05 ? atan2(-side.x, -side.y) : 0
-        sweep = simd_length(side) > 0.45 ? 0.9 : .infinity
+        // No further to the sides than the photos were taken from: what is there was not seen, and may hide the subject.
+        let turns = looks.map { (l: SIMD3<Float>) -> Float in
+            let turn = atan2(-l.x, -l.z) - azimuth
+            return abs(atan2(sin(turn), cos(turn)))
+        }.sorted()
+        sweep = simd_length(side) > 0.45 ? min(0.9, max(0.3, turns[turns.count * 9 / 10])) : .infinity
         phase = 0
+        // What is around a thing seen from all sides would hide it. From one side, the whole of what the photos show is the
+        // subject: a wall goes on beyond the places that the cameras look at.
+        range = 1
+        if sweep.isFinite {
+            var corners: [Float] = []
+            for c in list {
+                let (rotation, eye) = PreparationReporter.pose(c.viewmat), depth = min(c.sceneDepth ?? 1.5, 8)
+                for s in [SIMD2<Float>(-1, -1), SIMD2<Float>(1, -1), SIMD2<Float>(-1, 1), SIMD2<Float>(1, 1)] {
+                    corners.append(simd_distance(eye + rotation * (SIMD3<Float>(s * c.halfSize, 1) * depth), centerGoal))
+                }
+            }
+            corners.sort()
+            range = min(Self.widest, max(1, corners[corners.count * 9 / 10] / (MeshScene.near * radiusGoal)))
+        }
     }
 
     private func addFeatures(_ frame: Int, _ points: [PreparationPoint], _ ids: [UInt64]) {
