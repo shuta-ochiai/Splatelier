@@ -310,6 +310,8 @@ export class SplatViewer {
     this.pitch = 0.3;
     this.dist = 2;
     this.fovY = (50 * Math.PI) / 180;
+    this.limits = null;
+    this.held = false;
     this.autoSway = true;
     this.swayBase = 0;
     this.swayAmp = 0.25;
@@ -444,6 +446,9 @@ export class SplatViewer {
       const s0 = len[Math.round(u0 * (m - 1))] / len[m - 1];
       this.pathOffset = s0 * this.pathSeconds;   // start there, moving forward
     }
+    // Where the scene was captured from: {yaw: [from, to] or null for all around, pitch: [], dist: [], pan}, with
+    // `pan` the radius around the path's target. Dragging past it gets harder, and letting go eases back.
+    this.limits = path && path.limits ? { ...path.limits, center: path.target } : null;
     this.restartAuto();
   }
 
@@ -456,6 +461,38 @@ export class SplatViewer {
     const th = p.theta0 + (p.theta1 - p.theta0) * u;
     const t = p.target;
     return [t[0] + r * Math.sin(th), t[1] + h, t[2] + r * Math.cos(th)];
+  }
+
+  // Yaw as the turn nearest to the middle of the allowed range.
+  nearYaw() {
+    const r = this.limits.yaw, mid = (r[0] + r[1]) / 2, turn = 2 * Math.PI;
+    return this.yaw - turn * Math.round((this.yaw - mid) / turn);
+  }
+
+  // Moves an angle by `d`, the less the further it is outside of [lo, hi] and still leaving.
+  stretched(v, d, range) {
+    const over = range ? (d > 0 ? v - range[1] : range[0] - v) : 0;
+    return v + d / (1 + Math.max(0, over) / STRETCH) ** 2;
+  }
+
+  // Eases back what is outside of the limits; called for every frame in which nobody holds the view.
+  settle(dt) {
+    const L = this.limits;
+    if (!L || this.held || this.autoSway) return;
+    const a = 1 - Math.exp(-dt / 0.16), back = (v, r) => {
+      const goal = clamp(v, r[0], r[1]), left = goal - v;
+      if (left === 0) return v;
+      this.dirty = true;
+      return Math.abs(left) < 1e-4 ? goal : v + left * a;
+    };
+    if (L.yaw) this.yaw = back(this.nearYaw(), L.yaw);
+    this.pitch = back(this.pitch, L.pitch);
+    if (this.distGoal == null) this.dist = back(this.dist, L.dist);
+    const d = sub(this.target, L.center), r = Math.hypot(d[0], d[1], d[2]);
+    if (r > L.pan) {
+      const to = back(r, [0, L.pan]) / r;
+      for (let i = 0; i < 3; i++) this.target[i] = L.center[i] + d[i] * to;
+    }
   }
 
   restartAuto() {
@@ -548,6 +585,7 @@ export class SplatViewer {
       if (Math.abs(Math.log(this.dist / this.distGoal)) < 1e-3) { this.dist = this.distGoal; this.distGoal = null; }
       this.dirty = true;
     }
+    this.settle(dt);
     const hasContent = this.count > 0 || (this.mode !== 'splats' && this.meshCount > 0);
     if (this.autoSway && hasContent) {
       const t = Math.max(0, ts - this.t0) / 1000;
@@ -616,6 +654,7 @@ export class SplatViewer {
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       last = gesture(pointers);
       stop();
+      this.held = true;
     });
     c.addEventListener('pointermove', (e) => {
       if (!pointers.has(e.pointerId)) return;
@@ -626,17 +665,19 @@ export class SplatViewer {
       const pan = g.n >= 2 || e.shiftKey || (e.buttons & 2) !== 0;
       if (pan) this.pan(dx, dy);
       else {
-        this.yaw -= dx * 0.006;
-        this.pitch = clamp(this.pitch + dy * 0.006, -1.45, 1.45);
+        const L = this.limits;
+        if (L && L.yaw) this.yaw = this.nearYaw();
+        this.yaw = this.stretched(this.yaw, -dx * 0.006, L && L.yaw);
+        this.pitch = clamp(this.stretched(this.pitch, dy * 0.006, L && L.pitch), -1.45, 1.45);
       }
       if (g.n >= 2 && last.span > 0) {
         this.distGoal = null;
-        this.dist = clamp(this.dist * (last.span / g.span), MIN_DIST, 100);
+        this.dist = clamp(this.dist * (last.span / g.span), this.limits ? 0.7 * this.limits.dist[0] : MIN_DIST, 100);
       }
       last = g;
       this.dirty = true;
     });
-    const up = (e) => { pointers.delete(e.pointerId); last = gesture(pointers); };
+    const up = (e) => { pointers.delete(e.pointerId); last = gesture(pointers); this.held = pointers.size > 0; this.dirty = true; };
     c.addEventListener('pointerup', up);
     c.addEventListener('pointercancel', up);
     c.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -646,7 +687,8 @@ export class SplatViewer {
       e.preventDefault();
       stop();
       const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
-      this.distGoal = clamp((this.distGoal ?? this.dist) * Math.exp(dy * 0.0015), MIN_DIST, 100);
+      const [near, far] = this.limits ? this.limits.dist : [MIN_DIST, 100];
+      this.distGoal = clamp((this.distGoal ?? this.dist) * Math.exp(dy * 0.0015), near, far);
       this.dirty = true;
     }, { passive: false });
     c.addEventListener('dblclick', () => this.resetView());
@@ -682,3 +724,5 @@ const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // Closest the orbit camera gets to its target (m): nearer, it ends up inside the subject.
 const MIN_DIST = 0.2;
+// How far past the limits (radians) a drag has slowed down to a quarter.
+const STRETCH = 0.9;
