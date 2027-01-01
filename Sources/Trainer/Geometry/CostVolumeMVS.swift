@@ -248,6 +248,8 @@ public enum CostVolumeMVS {
         inputs: Inputs,
         parameters: Parameters = Parameters(),
         depthMaps: ((DepthView) -> Void)? = nil,
+        // Receives each frame's depth map as it is estimated, before the consistency check.
+        estimatedDepths: ((DepthView) -> Void)? = nil,
         log: (String) -> Void = { print($0) }
     ) throws -> Output {
         let frameCount = inputs.viewmats.count
@@ -306,11 +308,11 @@ public enum CostVolumeMVS {
         var fusionDepths: [Int: MLXArray] = [:]       // as `Image`, no Swift arrays
         var fusionConfidences: [Int: [Float]] = [:]   // of the point cloud's pixels
         var fusionDims: [Int: (w: Int, h: Int)] = [:]
-        func emitDepthView(_ i: Int, _ depth: [Float]) {
+        func depthView(_ i: Int, _ depth: [Float]) -> DepthView {
             let image = inputs.images[i]
-            depthMaps?(DepthView(
+            return DepthView(
                 width: image.width, height: image.height, depth: depth, rgb: image.rgb.hostValues(UInt8.self),
-                viewmat: inputs.viewmats[i], intrinsics: inputs.intrinsics[i]))
+                viewmat: inputs.viewmats[i], intrinsics: inputs.intrinsics[i])
         }
         // For diagnostic logging
         var droppedAtRef = 0
@@ -388,6 +390,7 @@ public enum CostVolumeMVS {
             }
             try GPUStage.check()
             depthFilterKept.append(depthHost.lazy.filter { $0 > 0 }.count)
+            if let estimatedDepths { estimatedDepths(depthView(targetIdx, depthHost)) }
 
             precondition(intrT.fx > 0 && intrT.fy > 0,
                          "intrinsics fx/fy must be positive (frame \(targetIdx))")
@@ -414,7 +417,7 @@ public enum CostVolumeMVS {
                 colors: { inputs.images[$0].cloudColors.asArray(Float.self) }, cameraCenters: cameraCenters,
                 selCenter: selCenter, selParams: selParams, covisibility: { covisibility[$0] },
                 fusion: fp,
-                filteredDepths: depthMaps != nil ? { emitDepthView($0, $1) } : nil,
+                filteredDepths: depthMaps.map { receive in { receive(depthView($0, $1)) } },
                 pixelConfidences: fusionConfidences,
                 pointConfidences: { confidences = MLXArray($0) },
                 pointStride: parameters.cloudStride

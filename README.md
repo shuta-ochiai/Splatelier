@@ -35,7 +35,8 @@ written in Swift on [MLX-Swift](https://github.com/ml-explore/mlx-swift) with ke
 
 - **Guided capture**: ARKit images and poses for about two minutes of walking, a live preview that shows
   which parts of the scene are covered, and motion-blurred frames left out of training. Before training,
-  the app shows the captured frames and how many of them pass the check.
+  the app shows how many frames pass the check, and the capture's cameras and points in 3D while it prepares
+  them.
 - **On-device training**: bundle adjustment refines the ARKit poses and the lens, multi-view stereo
   provides depth maps and dense seed points, and the Gaussians are trained on the iPhone's GPU while a
   preview shows the model. Differences in exposure and white balance between the photos are evened out,
@@ -123,6 +124,7 @@ train <colmap_scene_dir> <output.ply> [--<argument> ...]  train on a COLMAP scen
 eval | compare | render                                   evaluate on a COLMAP scene
 train-capture <dataset.valset> <output.ply>               retrain an app capture as the app does
                                                           (MESH_OBJ=<path> also writes a mesh)
+preparation-video <dataset.valset> <folder>               videos of what the app shows before training
 view | capture | stats | cull                             viewer and PLY tools
 view-cad <model.step> [splats.ply]                        place a STEP model over splats in a window
 convert <in.ply> <out.ext> [shDegree]                     convert a PLY to compressed PLY, SPZ, .splat,

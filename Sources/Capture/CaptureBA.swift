@@ -571,9 +571,11 @@ public enum CaptureBA {
         focalSigma: Float? = nil,
         sparseFeatures: SparseFeatureParameters? = nil,
         heldOutTimestamps: Set<TimeInterval> = [],
+        reporter: PreparationReporter? = nil,
         log: (String) -> Void = { print($0) }
     ) throws -> CapturedScene {
         guard scene.frames.count >= 2 else { return scene }
+        let report = reporter.map { PreparationPoseReport($0, scene: scene) }
         // Wide-angle loop closure with FlexGlue (CaptureBA+FlexGlueLoop), models from
         // `wideLoopModels`. It needs only the frames and ARKit's poses and points, so it runs on its
         // own thread (with its own MLX stream) beside the ORB work below; its pairs join BA and the
@@ -588,12 +590,16 @@ public enum CaptureBA {
         defer { wideLoop.running.wait() }   // also when a check below throws
         if let wideLoopModels {
             let parameters = FlexGlueLoopParameters(directory: wideLoopModels), attempt = GPUStage.current
+            let ids = reporter?.indices(scene.frames) ?? []
             wideLoop.running.enter()
             Thread {
+                let onPair: ((Int, Int, Bool) -> Void)? = reporter.map { r in
+                    { r.send(.compared(a: ids[$0], b: ids[$1], kind: .wideLoop, matched: $2)) }
+                }
                 let found = Stream.withNewDefaultStream(device: .gpu) {
                     GPUStage.join(attempt) {
                         defer { _ = GPUStage.failed }   // notes a failure for the check after the wait
-                        return flexGlueLoopPairs(scene: wideLoop.scene, parameters: parameters, log: { line in
+                        return flexGlueLoopPairs(scene: wideLoop.scene, parameters: parameters, onPair: onPair, log: { line in
                             wideLoop.lock.lock(); wideLoop.logs.append(line); wideLoop.lock.unlock()
                         })
                     }
@@ -606,11 +612,16 @@ public enum CaptureBA {
         var features: [ORBPipeline.FrameFeatures] = []
         features.reserveCapacity(n)
         let extractStart = Date()
-        for frame in scene.frames {
-            let luma = CensusTransform.rgbToLuma(frame.imageFloat)
+        for (i, frame) in scene.frames.enumerated() {
+            let image: MLXArray? = report == nil ? nil : frame.image   // the report reads colors from it
+            let luma = CensusTransform.rgbToLuma(image.map(CapturedFrame.float) ?? frame.imageFloat)
             features.append(ORBPipeline.extract(
                 luma: luma, fastThreshold: fastThreshold, maxKeypoints: maxKeypointsPerFrame
             ))
+            if let report, let image {
+                report.features(i, frame: frame, image: image,
+                                keypoints: features[i].coords.map { SIMD2<Float>(Float($0.x), Float($0.y)) })
+            }
             try GPUStage.check()
         }
         let keypointCounts = features.map(\.coords.count)
@@ -672,7 +683,8 @@ public enum CaptureBA {
         }
         let guided = ORBPipeline.matchBatch(
             (0..<(n - 1)).map { (a: features[$0], b: features[$0 + 1], epipolar: guide($0, $0 + 1)) },
-            loweRatio: loweRatio)
+            loweRatio: loweRatio,
+            onPair: report.map { r in { r.compared($0, $0 + 1, .neighbours, matched: $1.count >= minGuidedMatches) } })
         let unguidedPairs = (0..<(n - 1)).filter { diagPairs.contains($0) || guided[$0].count < minGuidedMatches }
         let unguided = Dictionary(uniqueKeysWithValues: zip(unguidedPairs, ORBPipeline.matchBatch(
             unguidedPairs.map { (a: features[$0], b: features[$0 + 1], epipolar: nil) }, loweRatio: loweRatio)))
@@ -749,7 +761,10 @@ public enum CaptureBA {
                 let fs = k >= firstAdded ? loopFeatures : features
                 return (a: fs[c.a], b: fs[c.b], epipolar: guide(c.a, c.b))
             },
-            loweRatio: loweRatio)
+            loweRatio: loweRatio,
+            onPair: report.map { r in
+                { r.compared(loopCandidates[$0].a, loopCandidates[$0].b, .loop, matched: $1.count >= minGuidedMatches) }
+            })
         try GPUStage.check()
         for (k, ((i, j), raw)) in zip(loopCandidates, loopRaw).enumerated() {
             let pairFeatures = k >= firstAdded ? loopFeatures : features
@@ -824,6 +839,7 @@ public enum CaptureBA {
                 intrinsics: scene.frames.map(\.intrinsics),
                 sizes: scene.frames.map { (width: $0.width, height: $0.height) },
                 luma: { f in
+                    report?.reading(f)
                     // BT.601 luma (0..255). Generated per frame and discarded
                     let rgb = (scene.frames[f].imageFloat * 255).hostValues(Float.self)
                     var out = [Float](repeating: 0, count: rgb.count / 3)
@@ -872,6 +888,7 @@ public enum CaptureBA {
             log(String(format: "pose graph: %d odometry + %d wide-angle loop edge(s), cost %.1f → %.1f, cameras moved up to %.3f m; %.2fs",
                        odometry.count, wideLoopEdges.count, pg.initialCost, pg.finalCost, moved, Date().timeIntervalSince(pgStart)))
             viewmats = pg.viewmats
+            report?.moved(viewmats: viewmats)
         }
 
         var observations: [BundleAdjustment.Observation] = []
@@ -916,9 +933,14 @@ public enum CaptureBA {
           + "(behind=\(behindCount))")
 
         let state0 = BundleAdjustment.State(viewmats: viewmats, points: triangulatedPoints)
+        report?.choose(observations: observations, pairCount: pairs.count, pointCount: nPoints)
+        report?.adjusted(state0, observations: observations, intrinsics: intr)
+        let onRound: ((BundleAdjustment.State, [BundleAdjustment.Observation]) -> Void)? = report.map { r in
+            { r.adjusted($0, observations: $1, intrinsics: intr) }
+        }
         let initialResult = IterativeGeometricRefinement.refine(
             state: state0, intrinsics: intr, observations: observations,
-            parameters: parameters, log: log
+            parameters: parameters, onRound: onRound, log: log
         )
         try GPUStage.check()
         // Lens distortion: if the estimate is accepted, redo BA from the ARKit poses with
@@ -937,7 +959,7 @@ public enum CaptureBA {
                     state: state0Centroid, intrinsics: intr, observations: obs)
                 let refined = IterativeGeometricRefinement.refine(
                     state: BundleAdjustment.State(viewmats: viewmats, points: points),
-                    intrinsics: intr, observations: obs, parameters: parameters, log: log)
+                    intrinsics: intr, observations: obs, parameters: parameters, onRound: onRound, log: log)
                 try GPUStage.check()
                 return refined
             },
@@ -946,7 +968,8 @@ public enum CaptureBA {
         if let guidedTracks {
             (result, observations) = addGuidedTracks(
                 to: result, frames: scene.frames, priorViewmats: viewmats, capturedObservations: observations,
-                intrinsics: intr, distortion: distortion, refinement: parameters, parameters: guidedTracks, log: log)
+                intrinsics: intr, distortion: distortion, refinement: parameters, parameters: guidedTracks,
+                report: report, log: log)
             try GPUStage.check()
         }
 
@@ -1012,7 +1035,7 @@ public enum CaptureBA {
                     maxKeypointsPerFrame: maxKeypointsPerFrame, coarseLoopKeypoints: coarseLoopKeypoints,
                     useARKitTracks: useARKitTracks, lensDistortion: lensDistortion,
                     wideLoopModels: wideLoopModels, guidedTracks: guidedTracks, principalPointSigma: principalPointSigma,
-                    focalSigma: focalSigma, heldOutTimestamps: heldOutTimestamps, log: log)
+                    focalSigma: focalSigma, heldOutTimestamps: heldOutTimestamps, reporter: reporter, log: log)
             }
             weak = sparse.weakFrames(observationCounts: counts, kept: Set(scene.frames.indices.filter {
                 heldOutTimestamps.contains(scene.frames[$0].timestamp) }))

@@ -28,6 +28,7 @@
 		62C135012E87F56761AC7BD3 /* TrainingViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBF730EC4E24862592C75822 /* TrainingViewModel.swift */; };
 		63C571BD3900936FEDB501D3 /* guide_subjects.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = CC9ECD3EFACEFC22C2C11415 /* guide_subjects.mp4 */; };
 		67579914402A5CA66D97092F /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B17198F83EB1972856C242D7 /* AboutView.swift */; };
+		69A858494893F8532924F532 /* PreparationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11C4BC4E0962C478BDD26E40 /* PreparationView.swift */; };
 		70A58B28F4582C0FE534FF9A /* metal-cpp.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0AA06C0E20ABD473CA332C58 /* metal-cpp.txt */; };
 		72EF59274E2E8904B7B3255C /* guide_light.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 77FA9D3F3D85A13D7BE47554 /* guide_light.mp4 */; };
 		7BD46D5123D1A47550317CE5 /* Trainer in Frameworks */ = {isa = PBXBuildFile; productRef = 8323D4A8202232BC19D30C73 /* Trainer */; };
@@ -73,6 +74,7 @@
 		0DD9A0F71E18E5C7007913C6 /* guide_subjects_ja.mp4 */ = {isa = PBXFileReference; path = guide_subjects_ja.mp4; sourceTree = "<group>"; };
 		0F3068CFC477ECA713F841EA /* FrameReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameReviewView.swift; sourceTree = "<group>"; };
 		117ADD30B81D1B38F22AAA67 /* launch.mp4 */ = {isa = PBXFileReference; path = launch.mp4; sourceTree = "<group>"; };
+		11C4BC4E0962C478BDD26E40 /* PreparationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreparationView.swift; sourceTree = "<group>"; };
 		1C69033F657662496456997A /* cadmpeg.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = cadmpeg.txt; sourceTree = "<group>"; };
 		1CBE22F39754A8722352E099 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		1DFDB32D079E7B9B7340FBB5 /* guide_turn.mp4 */ = {isa = PBXFileReference; path = guide_turn.mp4; sourceTree = "<group>"; };
@@ -217,6 +219,7 @@
 				117ADD30B81D1B38F22AAA67 /* launch.mp4 */,
 				DCE0FA924591D2503221DD4C /* LaunchVideoView.swift */,
 				95ABF566E7D740A27D596144 /* Localizable.xcstrings */,
+				11C4BC4E0962C478BDD26E40 /* PreparationView.swift */,
 				8F5825658976B5EAFF5F0609 /* PrivacyInfo.xcprivacy */,
 				32632ECDB986EBB1F4C83F97 /* RootView.swift */,
 				304812711AF3443F715DF7F9 /* ShareOptionsSheet.swift */,
@@ -426,6 +429,7 @@
 				806640FD40AE058896A9399D /* FrameReviewView.swift in Sources */,
 				49666DB4953BB06BA86C2086 /* GuideClipView.swift in Sources */,
 				1E5CF178161A77EED99F8687 /* LaunchVideoView.swift in Sources */,
+				69A858494893F8532924F532 /* PreparationView.swift in Sources */,
 				01DE23788286703E4855E8C1 /* RootView.swift in Sources */,
 				A6ED43F1088832DEFEFA29A9 /* ShareOptionsSheet.swift in Sources */,
 				BC9FD032C66D0912993CB11E /* SplatExportShare.swift in Sources */,

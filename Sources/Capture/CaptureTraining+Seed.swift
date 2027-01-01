@@ -68,7 +68,7 @@ extension CaptureTraining {
     static func mvsSeedCloud(
         scene: CapturedScene, parameters: CostVolumeMVS.Parameters, downscale: Int?,
         farClip: SeedFarClip, depthMaps: ((CostVolumeMVS.DepthView) -> Void)? = nil,
-        log: (String) -> Void
+        reporter: PreparationReporter? = nil, log: (String) -> Void
     ) throws -> SeedCloud? {
         log(memorySnapshot("pre-mvs"))
         MLX.Memory.clearCache()
@@ -105,10 +105,12 @@ extension CaptureTraining {
             intr = intr.map { (fx: $0.fx / sf, fy: $0.fy / sf, cx: $0.cx / sf, cy: $0.cy / sf) }
             log("MVS downscale 1/\(s): \(scene.frames.first.map { "\($0.width / s)x\($0.height / s)" } ?? "-")")
         }
+        let report = reporter.map { PreparationDepthReport($0, frames: scene.frames) }
         let mvs = try TrainingDriver.runGeometryPrior(
             viewmats: viewmats, intrinsics: intr, image: image,
             sparsePoints: constraint, parameters: parameters,
-            depthMaps: depthMaps,
+            depthMaps: report.map { r in { depthMaps?($0); r.checked($0) } } ?? depthMaps,
+            estimatedDepths: report.map { r in { r.estimated($0) } },
             log: log
         )
         MLX.Memory.clearCache()

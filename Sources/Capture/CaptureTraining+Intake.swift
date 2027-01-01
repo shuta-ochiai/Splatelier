@@ -59,6 +59,7 @@ extension CaptureTraining {
     static func filterFrames(
         scene: CapturedScene,
         frameQualityFilter: CaptureFrameQualityFilter.Parameters,
+        reporter: PreparationReporter? = nil,
         log: (String) -> Void
     ) throws -> IntakeResult {
         // If frames with abnormal translation (1e6+ m) from e.g. ARKit loop closure misfires slip
@@ -71,6 +72,7 @@ extension CaptureTraining {
         let qualityScene = CaptureFrameQualityFilter.filter(
             scene: cleanScene,
             parameters: frameQualityFilter,
+            onFrame: reporter.map { r in { r.send(.reading(frame: r.index($0))) } },
             log: log
         )
         try GPUStage.check()
@@ -81,6 +83,7 @@ extension CaptureTraining {
         let preBaScale = sceneScale(qualityScene.frames)
         log(String(format: "pre-BA scene scale: %.3f m (%d frames)",
                    preBaScale, qualityScene.frames.count))
+        reporter?.send(.kept(frames: reporter?.indices(qualityScene.frames) ?? []))
         return IntakeResult(scene: qualityScene, preBaScale: preBaScale)
     }
 
@@ -96,6 +99,7 @@ extension CaptureTraining {
         principalPointSigma: Float? = nil,
         focalSigma: Float? = nil,
         sparseFeatures: CaptureBA.SparseFeatureParameters? = nil,
+        reporter: PreparationReporter? = nil,
         log: (String) -> Void
     ) throws -> CapturedScene {
         let refined = try CaptureBA.refine(
@@ -110,6 +114,7 @@ extension CaptureTraining {
             focalSigma: focalSigma,
             sparseFeatures: sparseFeatures,
             heldOutTimestamps: fixedEvaluationSplit?.heldOut ?? [],
+            reporter: reporter,
             log: log
         )
         let postBaScale = sceneScale(refined.frames)

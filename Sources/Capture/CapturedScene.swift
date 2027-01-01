@@ -266,8 +266,10 @@ public struct CapturedFrame {
     /// float [0,1] version. Generated only at the moment of use, not cached. Float input is
     /// returned as is.
     public var imageFloat: MLXArray {
-        let image = self.image
-        return image.dtype == .uint8 ? image.asType(.float32) / 255.0 : image
+        Self.float(image)
+    }
+    static func float(_ image: MLXArray) -> MLXArray {
+        image.dtype == .uint8 ? image.asType(.float32) / 255.0 : image
     }
     public let viewmat: [Float]                                   // row-major 4×4 world→camera
     public let intrinsics: Intrinsics

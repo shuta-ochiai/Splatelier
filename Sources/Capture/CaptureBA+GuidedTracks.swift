@@ -175,7 +175,8 @@ extension CaptureBA {
     static func addGuidedTracks(
         to first: IterativeGeometricRefinement.Result, frames: [CapturedFrame], priorViewmats: [[Float]],
         capturedObservations: [BundleAdjustment.Observation], intrinsics: [Intrinsics], distortion: RadialDistortion,
-        refinement: IterativeGeometricRefinement.Parameters, parameters: GuidedTrackParameters, log: (String) -> Void
+        refinement: IterativeGeometricRefinement.Parameters, parameters: GuidedTrackParameters,
+        report: PreparationPoseReport? = nil, log: (String) -> Void
     ) -> (result: IterativeGeometricRefinement.Result, capturedObservations: [BundleAdjustment.Observation]) {
         let start = Date()
         MLX.Memory.clearCache()   // the buffers kept from the feature matching would add to the lumas at the peak
@@ -201,7 +202,8 @@ extension CaptureBA {
             state: BundleAdjustment.State(viewmats: first.state.viewmats, points: zero), intrinsics: intrinsics, observations: undistorted)
         let result = IterativeGeometricRefinement.refine(
             state: BundleAdjustment.State(viewmats: priorViewmats, points: points), intrinsics: intrinsics,
-            observations: undistorted, parameters: refinement, log: log)
+            observations: undistorted, parameters: refinement,
+            onRound: report.map { r in { r.adjusted($0, observations: $1, intrinsics: intrinsics) } }, log: log)
         let kept = result.observations.reduce(0) { $0 + ($1.pointIndex >= nPoints ? 1 : 0) }
         log(String(format: "guided tracks: BA kept %d of their %d observations; %.2fs measuring, %.2fs solving",
                    kept, observations.count - capturedObservations.count,

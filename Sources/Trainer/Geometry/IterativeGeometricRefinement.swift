@@ -87,6 +87,8 @@ public enum IterativeGeometricRefinement {
         intrinsics: [Intrinsics],
         observations initialObservations: [BundleAdjustment.Observation],
         parameters: Parameters = Parameters(),
+        // Receives the state and the observations left after each round.
+        onRound: ((BundleAdjustment.State, [BundleAdjustment.Observation]) -> Void)? = nil,
         log: (String) -> Void = { print($0) }
     ) -> Result {
         precondition(parameters.baParameters.principalPointSigmaPx == nil,
@@ -161,6 +163,7 @@ public enum IterativeGeometricRefinement {
                 observationCount: observations.count,
                 baResidualPx: baResidual
             ))
+            onRound?(state, observations)
 
             if round >= wideRounds, droppedBehind == 0 && droppedRepro == 0 && droppedAngle == 0 {
                 log("iter-refine: converged at round \(round)")

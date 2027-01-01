@@ -216,6 +216,9 @@ switch args[1] {
 case "train-capture":
     runTrainCaptureCommand(args: args)
 
+case "preparation-video":   // what the app shows while it prepares a capture for training (PreparationVideo.swift)
+    runPreparationVideoCommand(args: args)
+
 case "instantgs-parity":
     // Component checks of the InstantGS Metal port against CUDA reference dumps (InstantGSParity.swift).
     guard args.count >= 3 else {

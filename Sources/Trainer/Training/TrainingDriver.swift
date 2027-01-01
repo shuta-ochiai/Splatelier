@@ -71,6 +71,7 @@ public enum TrainingDriver {
         sparsePoints: [SIMD3<Float>],
         parameters: CostVolumeMVS.Parameters,
         depthMaps: ((CostVolumeMVS.DepthView) -> Void)? = nil,
+        estimatedDepths: ((CostVolumeMVS.DepthView) -> Void)? = nil,
         log: (String) -> Void = { print($0) }
     ) throws -> (positions: MLXArray, colors: MLXArray, confidences: MLXArray)? {
         precondition(viewmats.count == intrinsics.count, "viewmats / intrinsics counts must match")
@@ -103,6 +104,7 @@ public enum TrainingDriver {
             ),
             parameters: parameters,
             depthMaps: depthMaps,
+            estimatedDepths: estimatedDepths,
             log: mvsLog
         )
         let denseCount = mvs.positions.shape[0]
