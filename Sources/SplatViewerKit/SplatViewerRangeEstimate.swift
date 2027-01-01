@@ -36,6 +36,9 @@ enum SplatViewerRangeEstimate {
     static let besideCamera: Float = 0.25
     /// Something is close when it is nearer than this part of the distance to the look-at point.
     static let close: Float = 0.45
+    /// The view may go this many times as far away as the photos were taken from: a small thing photographed
+    /// from close by can be seen with what is around it.
+    static let back: Float = 3
     /// Fewer cameras than this don't tell a range.
     static let fewestCameras = 8
 
@@ -134,7 +137,7 @@ enum SplatViewerRangeEstimate {
         let farthestCamera = percentile(away, 0.95)
         return SplatViewerRange(
             azimuth: azimuth, elevation: elevation,
-            distance: min(0.25 * usual, 0.6 * opening.distance)...(1.15 * max(farthestCamera, opening.distance)),
+            distance: min(0.25 * usual, 0.6 * opening.distance)...(back * max(farthestCamera, opening.distance)),
             center: target, pan: max(0.75 * usual, percentile(looked, 0.8))
         ).including(opening)
     }

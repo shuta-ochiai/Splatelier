@@ -58,6 +58,8 @@ func aOneSidedCaptureHoldsItsPhotos(upright: simd_quatf) throws {
     #expect(range.including(view(0)) == range)
     #expect(range.elevation.contains(0) && range.elevation.contains(20 * degree))
     #expect(sideways.lowerBound > -100 * degree && sideways.upperBound < 80 * degree)
+    // The photos were taken from 2 m.
+    #expect(range.distance.contains(5.9) && !range.distance.contains(6.1))
 }
 
 /// An opening view from a height where no other photo was taken doesn't narrow the sides.
