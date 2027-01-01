@@ -172,7 +172,8 @@ private final class PreparationDrawing: NSObject, MTKViewDelegate {
         guard isPlaying, UIApplication.shared.applicationState == .active, let scene, let renderer, let queue,
               framesOnTheirWay < 2 else { return }
         let hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
-        let rate = hot ? 15 : renderer.stage == .preparation ? 30 : 20
+        // The training keeps the GPU busy: each picture takes time from it.
+        let rate = hot || renderer.stage == .training ? 15 : renderer.stage == .preparation ? 30 : 20
         if view.preferredFramesPerSecond != rate { view.preferredFramesPerSecond = rate }
 
         let now = CACurrentMediaTime(), dt = lastTime > 0 ? min(0.1, now - lastTime) : 0

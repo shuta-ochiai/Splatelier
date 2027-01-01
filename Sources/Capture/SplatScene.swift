@@ -60,6 +60,10 @@ public final class SplatScene {
     private var orders: [MTLBuffer?] = [nil, nil, nil], nextOrder = 0, current: MTLBuffer?, age = 0
     private var keys: [UInt32] = [], sorted: [UInt32] = [], other: [UInt32] = []
 
+    /// The splats' picture against the display's, in pixels a side, and the most splats drawn (those that cover most):
+    /// the training needs the GPU, and in a small moving picture neither shows.
+    public var detail: Float = 0.5, budget = 80_000
+
     /// 1: as trained.
     public var opacity: Float = 1
     public var iteration: Int { step?.snapshot.iteration ?? 0 }
@@ -132,6 +136,16 @@ public final class SplatScene {
             for j in children.indices where children[j] == 0 { add(was[j], UInt32(j) | Self.goneBit) }
             ancestors = from
         }
+        if shown.count > budget {
+            func cover(_ i: UInt32) -> Float {
+                let s = i & Self.goneBit == 0 ? now[Int(i)] : old!.snapshot.splats.contents().assumingMemoryBound(to: Splat.self)[Int(i & ~Self.goneBit)]
+                let (x, y, z) = (Float(s.logScale.0), Float(s.logScale.1), Float(s.logScale.2))
+                return log(s.opacity) + x + y + z - min(x, y, z)
+            }
+            let covers = shown.map(cover), least = covers.sorted(by: >)[budget]
+            let kept = covers.indices.filter { covers[$0] > least }
+            (shown, positions) = (kept.map { shown[$0] }, kept.map { positions[$0] })
+        }
         step = Step(snapshot: snapshot, before: old?.snapshot.splats, ancestors: ancestors, shown: shown, positions: positions,
                     start: time, seconds: max(seconds, 1e-3))
         current = nil
@@ -181,7 +195,7 @@ public final class SplatScene {
         guard opacity > 0.01, let s = step, !s.shown.isEmpty else { return }
         if current == nil || age >= Self.sortEvery { (current, age) = (order(s, viewProjection), 0) }
         age += 1
-        let width = max(1, Int(viewport.x)), height = max(1, Int(viewport.y))
+        let viewport = (viewport * detail).rounded(.up), width = max(1, Int(viewport.x)), height = max(1, Int(viewport.y))
         if target?.width != width || target?.height != height {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: PreparationRenderer.colorFormat, width: width, height: height, mipmapped: false)
             (d.usage, d.storageMode) = ([.renderTarget, .shaderRead], .private)
