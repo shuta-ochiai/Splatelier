@@ -6,8 +6,8 @@
 //       keeps what the display gets
 //   splatelier processing-film draw <folder> <video.mp4>          film of what was kept, and the splats and the mesh from a
 //       photo's camera (check_splats.png, check_mesh.png). SIZE=<width>x<height>, TITLES=0 (only printed, with their times),
-//       PREPARE_SECONDS (of it, READ_SECONDS for reading the photos and MATCH_SECONDS for matching them), TRAIN_SECONDS,
-//       MEASURE_SECONDS, BUILD_SECONDS and HOLD_SECONDS change it, MESH=0 ends it on the splats
+//       PREPARE_SECONDS (or its parts: READ_, MATCH_, CORRECT_, DEPTH_ and SEED_SECONDS), TRAIN_SECONDS, MEASURE_SECONDS,
+//       BUILD_SECONDS and HOLD_SECONDS change it, MESH=0 ends it on the splats
 
 import AVFoundation
 import Capture
@@ -156,10 +156,9 @@ private func drawFilm(_ folder: URL, _ url: URL) throws {
     let record = try PropertyListDecoder().decode(FilmRecord.self, from: Data(contentsOf: folder.appendingPathComponent("record.plist")))
     let env = ProcessInfo.processInfo.environment
     func seconds(_ name: String, _ usual: Double) -> Double { env[name].flatMap { Double($0) } ?? usual }
-    // The reading of the photos, over almost at once when everything is sped up alike, and the matching can be given their own time.
-    let preparing = seconds("PREPARE_SECONDS", 13), reading = seconds("READ_SECONDS", preparing * 1.2 / 13)
-    let matching = seconds("MATCH_SECONDS", (preparing - reading) * 3 / 11.8), pace = (preparing - reading - matching) / 8.8
-    let times = PreparationTimes(idle: min(0.4, reading / 3), reading: reading - min(0.4, reading / 3), comparing: matching, adjusting: 4.8 * pace, depth: 2 * pace, seed: 2 * pace)
+    let pace = seconds("PREPARE_SECONDS", 13) / 13, reading = seconds("READ_SECONDS", 1.2 * pace), idle = min(0.4, reading / 3)
+    let times = PreparationTimes(idle: idle, reading: reading - idle, comparing: seconds("MATCH_SECONDS", 3 * pace), adjusting: seconds("CORRECT_SECONDS", 4.8 * pace),
+                                 depth: seconds("DEPTH_SECONDS", 2 * pace), seed: seconds("SEED_SECONDS", 2 * pace))
     let prepared = times.total, trained = prepared + seconds("TRAIN_SECONDS", 12)
     let measuring = seconds("MEASURE_SECONDS", 3), building = seconds("BUILD_SECONDS", 4.5), hold = seconds("HOLD_SECONDS", 6)
     // FROM=<s>: the first second of the film that is drawn, to look at a part
