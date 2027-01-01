@@ -5,7 +5,7 @@ import Testing
 import Trainer
 @testable import Capture
 
-/// What the app trains with: InstantGS with upstream's options, in the app variant with the picker's cap.
+/// What the app trains with: InstantGS with upstream's options, in the app variant with the app's cap.
 @Test
 func appPresetTrainsWithTheInstantGSAppVariant() {
     let (options, variant) = CaptureTraining.AppPreset.instantGS(gaussianCap: 150_000)

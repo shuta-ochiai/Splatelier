@@ -94,7 +94,7 @@ public struct InstantGSVariant: Sendable {
     public static let appPhotometricGains: PhotometricGainConfig? = PhotometricGainConfig()
 
     /// The app variant's soft Gaussian cap: the app's default cap (`CaptureTraining.AppPreset.defaultGaussianCap`,
-    /// whose 5/6 the seed starts from; the app passes its picker's value). Where it engages, training is faster and the
+    /// whose 5/6 the seed starts from; the app passes that cap). Where it engages, training is faster and the
     /// meshes are flatter at the same held-out PSNR. Soft: an event that starts below the cap adds all it selected, so
     /// a long-axis event after an optimizer prune can end well above it.
     public static let appGaussianCap = 300_000
