@@ -89,17 +89,6 @@ and it matches wide angles with [FlexGlue](https://github.com/cvg/FlexGlue). All
 
 ## License
 
-From v0.8.0 on, Splatelier is licensed under the [GNU Affero General Public License v3.0](LICENSE)
-(AGPL-3.0-only): you may use, change and share it, also commercially, but whoever you give the app or a
-modified version to, or let use a modified version over a network, must be able to get its complete source
-under the same license.
+[AGPL-3.0](LICENSE). For a commercial license, write to [splatelierdgs@gmail.com](mailto:splatelierdgs@gmail.com).
 
-**Commercial license**: if you want to use the code in a product without these terms, for example in a
-closed-source app, please write to [splatelierdgs@gmail.com](mailto:splatelierdgs@gmail.com).
-
-Models, meshes and videos you make with Splatelier are yours; the license does not cover them.
-
-v0.7.0 and earlier, and the code published up to pull request #100, stay available under the Apache License
-2.0. Third-party components keep their own licenses, and files that contain ported code name both licenses
-in their first line. Files without such a line are under the AGPL-3.0, except in `Vendor/`; generated kernels
-follow their Slang source. See [CONTRIBUTING.md](CONTRIBUTING.md) before you send a pull request.
+v0.7.0 and earlier stay under the Apache License 2.0. Third-party code keeps its own license.
