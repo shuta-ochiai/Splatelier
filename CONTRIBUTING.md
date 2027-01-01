@@ -15,3 +15,8 @@ opening a pull request you agree that:
 
 Please state "I agree to CONTRIBUTING.md" in your first pull request. Open an issue before starting on a
 larger change.
+
+## License of each file
+
+Files that contain ported code name both licenses in their first line. Files without a license line are under
+the AGPL-3.0, except in `Vendor/`; generated kernels follow their Slang source.
