@@ -1,134 +1,142 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
 import Foundation
 import MLX
+import MLXRandom
 import Testing
 @testable import Trainer
 
-@Test
-func tileBinningEmptyResultWhenAllBehindCamera() {
-    // Both have depth < 0, so nothing is output.
-    let means2d = MLXArray([10.0, 10.0, 20.0, 20.0] as [Float], [2, 2])
-    let radii = MLXArray([Int32(5), Int32(5), Int32(5), Int32(5)], [2, 2])
-    let depths = MLXArray([Float(-1.0), Float(-2.0)], [2])
+/// Random projected Gaussians as project_to_screen makes them: cov2d + 0.3 dilation, float inverse,
+/// radii = opacity-dependent extent × sqrt(cov diagonal). A quarter are needles, some lie past the
+/// image's edges, and every tenth is behind the camera.
+private struct ScreenSplats {
+    let width, height: Int
+    var means: [SIMD2<Float>] = []
+    var conics: [SIMD3<Float>] = []
+    var opacities: [Float] = []
+    var radii: [SIMD2<Int32>] = []
+    var depths: [Float] = []
+    var count: Int { opacities.count }
 
-    let result = TileBinning.bin(
-        means2d: means2d, radii: radii, depths: depths,
-        imageWidth: 64, imageHeight: 64, tileSize: 16
-    )
+    init(count: Int, width: Int, height: Int, maxSigma: Float, seed: UInt64) {
+        (self.width, self.height) = (width, height)
+        var rng = TestLCG64(seed: seed)
+        for g in 0..<count {
+            let needle = g % 4 == 0
+            let s1 = needle ? rng.uniform(maxSigma, maxSigma * 2) : rng.uniform(0.3, maxSigma)
+            let s2 = needle ? rng.uniform(0, 0.2) : rng.uniform(0.3, s1)
+            let angle = rng.uniform(0, .pi)
+            let (cs, sn) = (cos(angle), sin(angle))
+            let a = cs * cs * s1 * s1 + sn * sn * s2 * s2 + 0.3
+            let b = cs * sn * (s1 * s1 - s2 * s2)
+            let c = sn * sn * s1 * s1 + cs * cs * s2 * s2 + 0.3
+            let det = a * c - b * b
+            let opacity = rng.uniform(0.016, 0.99)
+            let extent = min(3.33, (2 * log(opacity / (4.0 / 255.0))).squareRoot())
+            means.append(SIMD2(rng.uniform(-30, Float(width) + 30), rng.uniform(-30, Float(height) + 30)))
+            conics.append(SIMD3(c, -b, a) / det)
+            opacities.append(opacity)
+            radii.append(SIMD2(Int32((extent * a.squareRoot()).rounded(.up)), Int32((extent * c.squareRoot()).rounded(.up))))
+            depths.append((g % 10 == 9 ? -1 : 1) * 0.05 * pow(4000, rng.next()))   // log-uniform over 0.05-200
+        }
+    }
 
-    #expect(result.numTilesX == 4)
-    #expect(result.numTilesY == 4)
-    #expect(result.nIsects == 0)
-    #expect(result.tileOffsets.shape[0] == 17)
-    let offs = result.tileOffsets.asArray(Int32.self)
-    #expect(offs.allSatisfy { $0 == 0 })
-}
+    /// The splats of each 16-px tile, or 8-px tile in fours. With `ellipses`, only of the tiles the
+    /// ellipse covers within its box.
+    func lists(tileSize: Int = 16, ellipses: Bool) -> [[Int]] {
+        let r = TileBinning.bin(
+            means2d: MLXArray(means.flatMap { [$0.x, $0.y] }, [count, 2]),
+            radii: MLXArray(radii.flatMap { [$0.x, $0.y] }, [count, 2]), depths: MLXArray(depths, [count]),
+            conics: ellipses ? MLXArray(conics.flatMap { [$0.x, $0.y, $0.z] }, [count, 3]) : nil,
+            opacities: ellipses ? MLXArray(opacities, [count]) : nil,
+            imageWidth: width, imageHeight: height, tileSize: tileSize)
+        #expect(r.numTilesX == (width + 15) / 16 * (16 / tileSize) && r.numTilesY == (height + 15) / 16 * (16 / tileSize))
+        let ids = r.flattenIds.asArray(Int32.self).map(Int.init), offsets = r.tileOffsets.asArray(Int32.self).map(Int.init)
+        #expect(offsets.count == r.numTiles + 1 && offsets.first == 0 && offsets.last! <= ids.count)
+        return zip(offsets, offsets.dropFirst()).map { Array(ids[$0..<$1]) }
+    }
 
-@Test
-func tileBinningSingleGaussianCovers9Tiles() {
-    // (40, 40) radius 20 → bbox x, y ∈ [20, 60] → tiles (floor(/16)) ∈ [1, 3]², 9 tiles (4x4 grid).
-    let means2d = MLXArray([40.0, 40.0] as [Float], [1, 2])
-    let radii = MLXArray([Int32(20), Int32(20)], [1, 2])
-    let depths = MLXArray([Float(5.0)], [1])
-
-    let result = TileBinning.bin(
-        means2d: means2d, radii: radii, depths: depths,
-        imageWidth: 64, imageHeight: 64, tileSize: 16
-    )
-    #expect(result.nIsects == 9, "expected 9 tile intersections, got \(result.nIsects)")
-
-    let offs = result.tileOffsets.asArray(Int32.self)
-    // Exactly 1 entry in each of those 9 tiles, 0 elsewhere.
-    let expectedTouched: Set<Int32> = [
-        1 * 4 + 1, 1 * 4 + 2, 1 * 4 + 3,
-        2 * 4 + 1, 2 * 4 + 2, 2 * 4 + 3,
-        3 * 4 + 1, 3 * 4 + 2, 3 * 4 + 3,
-    ]
-    for t in 0..<result.numTiles {
-        let count = offs[t + 1] - offs[t]
-        if expectedTouched.contains(Int32(t)) {
-            #expect(count == 1, "tile \(t) should have 1 entry, got \(count)")
-        } else {
-            #expect(count == 0, "tile \(t) should have 0 entries, got \(count)")
+    /// Lists are front to back; only depths within the sort key's precision may swap.
+    func expectFrontToBack(_ lists: [[Int]], keyTiles: Int) {
+        let quantum = 1 << TileBinning.sortKeyLayout(numTiles: keyTiles).depthShift
+        for (tile, ids) in lists.enumerated() {
+            for (a, b) in zip(ids, ids.dropFirst()) where depths[a] > depths[b] {
+                #expect(Int(depths[a].bitPattern) - Int(depths[b].bitPattern) < quantum,
+                        "tile \(tile): depth \(depths[a]) is placed before \(depths[b])")
+            }
         }
     }
 }
 
 @Test
-func tileBinningClipsAtImageBounds() {
-    // The off-image part of the corner Gaussian is clipped, leaving only the 1 corner tile.
-    let means2d = MLXArray([2.0, 2.0] as [Float], [1, 2])
-    let radii = MLXArray([Int32(8), Int32(8)], [1, 2])
-    let depths = MLXArray([Float(5.0)], [1])
-
+func tileBinningEmptyResultWhenAllBehindCamera() {
     let result = TileBinning.bin(
-        means2d: means2d, radii: radii, depths: depths,
-        imageWidth: 64, imageHeight: 64, tileSize: 16
-    )
-    // bbox x ∈ [-6, 10] → clipped to [0, 10] → only tile x = 0.
-    #expect(result.nIsects == 1)
+        means2d: MLXArray([Float(10), 10, 20, 20], [2, 2]), radii: MLXArray([Int32](repeating: 5, count: 4), [2, 2]),
+        depths: MLXArray([Float(-1), -2], [2]), imageWidth: 64, imageHeight: 64, tileSize: 16)
+    #expect(result.numTilesX == 4 && result.numTilesY == 4 && result.nIsects == 0)
+    #expect(result.tileOffsets.asArray(Int32.self) == [Int32](repeating: 0, count: 17))
 }
 
+/// Without the ellipses, a tile lists the splats in front of the camera whose box (mean ± radii)
+/// reaches it, once each, front to back.
 @Test
-func tileBinningDropsBehindCamera() {
-    let means2d = MLXArray([40.0, 40.0, 30.0, 30.0] as [Float], [2, 2])
-    let radii = MLXArray([Int32(5), Int32(5), Int32(5), Int32(5)], [2, 2])
-    let depths = MLXArray([Float(-1.0), Float(2.0)], [2])  // the first is behind the camera
-
-    let result = TileBinning.bin(
-        means2d: means2d, radii: radii, depths: depths,
-        imageWidth: 64, imageHeight: 64, tileSize: 16
-    )
-    let flatten = result.flattenIds.asArray(Int32.self)
-    #expect(flatten.allSatisfy { $0 == 1 })
-}
-
-@Test
-func tileBinningSortsByDepthWithinTile() {
-    // The 3 in the same tile are in ascending depth order (front first).
-    let means2d = MLXArray([8.0, 8.0, 8.0, 8.0, 8.0, 8.0] as [Float], [3, 2])
-    let radii = MLXArray(
-        [Int32(3), Int32(3), Int32(3), Int32(3), Int32(3), Int32(3)], [3, 2]
-    )
-    let depths = MLXArray([Float(5.0), Float(1.0), Float(3.0)], [3])
-
-    let result = TileBinning.bin(
-        means2d: means2d, radii: radii, depths: depths,
-        imageWidth: 16, imageHeight: 16, tileSize: 16
-    )
-    #expect(result.numTiles == 1)
-    #expect(result.nIsects == 3)
-
-    let flatten = result.flattenIds.asArray(Int32.self)
-    #expect(flatten == [1, 2, 0])  // depth 1, 3, 5 -> gaussian 1, 2, 0
-}
-
-@Test
-func tileBinningOffsetsAreCSR() {
-    // tileOffsets is a CSR row pointer (starts at 0, ends at nIsects, monotonically increasing).
-    let means2d = MLXArray(
-        [20.0, 20.0,
-         40.0, 40.0,
-         50.0, 10.0] as [Float],
-        [3, 2]
-    )
-    let radii = MLXArray(
-        [Int32(8), Int32(8), Int32(10), Int32(10), Int32(6), Int32(6)], [3, 2]
-    )
-    let depths = MLXArray([Float(2.0), Float(5.0), Float(1.5)], [3])
-
-    let result = TileBinning.bin(
-        means2d: means2d, radii: radii, depths: depths,
-        imageWidth: 64, imageHeight: 64, tileSize: 16
-    )
-    let offs = result.tileOffsets.asArray(Int32.self)
-    #expect(offs.first == 0)
-    #expect(Int(offs.last ?? -1) == result.nIsects)
-    for t in 0..<result.numTiles {
-        #expect(offs[t] <= offs[t + 1], "tile \(t) offsets not monotonic")
+func tileBinningListsEveryBoxFrontToBack() {
+    let splats = ScreenSplats(count: 3000, width: 1024, height: 768, maxSigma: 15, seed: 2026)
+    let (tilesX, tilesY) = (64, 48)
+    var expected = Array(repeating: [Int](), count: tilesX * tilesY)
+    for i in 0..<splats.count where splats.depths[i] > 0 {
+        let r = SIMD2<Float>(splats.radii[i])
+        let lo = ((splats.means[i] - r) / 16).rounded(.down), hi = ((splats.means[i] + r) / 16).rounded(.down)
+        for ty in 0..<tilesY where Float(ty) >= lo.y && Float(ty) <= hi.y {
+            for tx in 0..<tilesX where Float(tx) >= lo.x && Float(tx) <= hi.x { expected[ty * tilesX + tx].append(i) }
+        }
     }
+    let lists = splats.lists(ellipses: false)
+    #expect(lists.map { $0.sorted() } == expected)
+    splats.expectFrontToBack(lists, keyTiles: tilesX * tilesY)
+}
+
+/// With the ellipses, every tile holding a pixel the splat contributes to (alpha >= 4/255, as
+/// rasterize) still lists it once, and few other tiles do (the boxes reach twice as many). 8-px
+/// tiles split the sorted lists of 16-px ones.
+@Test(arguments: [16, 8])
+func tileBinningByEllipseKeepsEveryContributingPixel(tileSize: Int) {
+    let (w, h) = (200, 152)
+    let splats = ScreenSplats(count: 800, width: w, height: h, maxSigma: 50, seed: 7)
+    let lists = splats.lists(tileSize: tileSize, ellipses: true)
+    splats.expectFrontToBack(lists, keyTiles: 13 * 10)
+    var needed = lists.map { _ in Set<Int>() }
+    for g in 0..<splats.count where splats.depths[g] > 0 {
+        let (mean, conic) = (splats.means[g], splats.conics[g])
+        for y in 0..<h {
+            for x in 0..<w {
+                let d = SIMD2(Float(x), Float(y)) + 0.5 - mean
+                let sigma = 0.5 * (conic.x * d.x * d.x + conic.z * d.y * d.y) + conic.y * d.x * d.y
+                if sigma >= 0, min(0.99, splats.opacities[g] * exp(-sigma)) >= 0.01568627 {
+                    needed[y / tileSize * ((w + 15) / 16 * (16 / tileSize)) + x / tileSize].insert(g)
+                }
+            }
+        }
+    }
+    for (tile, (list, needed)) in zip(lists, needed).enumerated() {
+        #expect(Set(list).count == list.count, "tile \(tile) lists a splat twice")
+        #expect(needed.isSubset(of: list), "tile \(tile) lacks \(needed.subtracting(list).count) contributing splats")
+    }
+    let listed = lists.joined().count, contributing = needed.joined().count
+    #expect(Double(listed) < 1.15 * Double(contributing), "\(listed) pairs, \(contributing) contribute")
+}
+
+@Test
+func tileBinningKeepsOrderOfCloseDepths() {
+    // Depths with a relative difference of 1e-3 (8x the ~1.2e-4 quantization step) still sort front
+    // to back (tight condition at the 1024x768 tile count).
+    let result = TileBinning.bin(
+        means2d: MLXArray([Float](repeating: 8, count: 6), [3, 2]),
+        radii: MLXArray([Int32](repeating: 3, count: 6), [3, 2]),
+        depths: MLXArray([Float(5.0 * 1.002), 5.0, 5.0 * 1.001], [3]),
+        imageWidth: 1024, imageHeight: 768, tileSize: 16)
+    #expect(result.flattenIds.asArray(Int32.self) == [1, 2, 0])
 }
 
 @Test
@@ -150,76 +158,6 @@ func tileBinningSortKeyLayoutFitsInNonNegativeInt32() {
 }
 
 @Test
-func tileBinningOrdersByDepthAcrossManyTiles() {
-    // Scatter random Gaussians over 1024x768 (3072 tiles) and check that each tile's list
-    // (1) equals the set of overlapping Gaussians under the same rule as tile_aabb, and
-    // (2) is ordered front to back (only pairs that fall into the same quantization step may swap).
-    let width = 1024, height = 768, tileSize = 16
-    let n = 3000
-    var lcg = TestLCG(seed: 2026)
-    var means: [Float] = []
-    var radiiList: [Int32] = []
-    var depthList: [Float] = []
-    for _ in 0..<n {
-        means.append(lcg.next() * Float(width))
-        means.append(lcg.next() * Float(height))
-        radiiList.append(Int32(1 + lcg.next() * 40))
-        radiiList.append(Int32(1 + lcg.next() * 40))
-        depthList.append(0.05 * powf(4000, lcg.next()))  // log-uniform over 0.05-200
-    }
-
-    let result = TileBinning.bin(
-        means2d: MLXArray(means, [n, 2]), radii: MLXArray(radiiList, [n, 2]),
-        depths: MLXArray(depthList, [n]),
-        imageWidth: width, imageHeight: height, tileSize: tileSize
-    )
-
-    let numTilesX = result.numTilesX
-    let numTilesY = result.numTilesY
-    let ts = Float(tileSize)
-    var expected = Array(repeating: [Int](), count: result.numTiles)
-    for i in 0..<n {
-        let px = means[2 * i], py = means[2 * i + 1]
-        let rx = Float(radiiList[2 * i]), ry = Float(radiiList[2 * i + 1])
-        let x0 = max(0, Int(floor((px - rx) / ts)))
-        let x1 = min(numTilesX - 1, Int(floor((px + rx) / ts)))
-        let y0 = max(0, Int(floor((py - ry) / ts)))
-        let y1 = min(numTilesY - 1, Int(floor((py + ry) / ts)))
-        if x1 < x0 || y1 < y0 { continue }
-        for ty in y0...y1 { for tx in x0...x1 { expected[ty * numTilesX + tx].append(i) } }
-    }
-
-    #expect(result.nIsects == expected.reduce(0) { $0 + $1.count })
-    let offs = result.tileOffsets.asArray(Int32.self).map(Int.init)
-    let flatten = result.flattenIds.asArray(Int32.self).map(Int.init)
-    let quantum = 1 << TileBinning.sortKeyLayout(numTiles: result.numTiles).depthShift
-    for t in 0..<result.numTiles {
-        let ids = Array(flatten[offs[t]..<offs[t + 1]])
-        #expect(ids.count == expected[t].count && Set(ids) == Set(expected[t]),
-                "tile \(t): membership differs from the AABB rule")
-        for (a, b) in zip(ids, ids.dropFirst()) where depthList[a] > depthList[b] {
-            let gap = Int(depthList[a].bitPattern) - Int(depthList[b].bitPattern)
-            #expect(gap < quantum, "tile \(t): depth \(depthList[a]) is placed before \(depthList[b])")
-        }
-    }
-}
-
-@Test
-func tileBinningKeepsOrderOfCloseDepths() {
-    // Depths with a relative difference of 1e-3 (8x the ~1.2e-4 quantization step) still sort front
-    // to back (tight condition at the 1024x768 tile count).
-    let means2d = MLXArray([8.0, 8.0, 8.0, 8.0, 8.0, 8.0] as [Float], [3, 2])
-    let radii = MLXArray([Int32](repeating: 3, count: 6), [3, 2])
-    let depths = MLXArray([Float(5.0 * 1.002), Float(5.0), Float(5.0 * 1.001)], [3])
-
-    let result = TileBinning.bin(
-        means2d: means2d, radii: radii, depths: depths,
-        imageWidth: 1024, imageHeight: 768, tileSize: 16
-    )
-    #expect(result.flattenIds.asArray(Int32.self) == [1, 2, 0])
-}
-
-@Test
 func tileBinningFallbackArgSortsOrderKeys() {
     // The fallbacks used where MLX's argSort is wrong (as on an A14): MPSGraph's (with its padding to
     // a multiple of `sizeQuantum`) and the CPU's give a permutation that sorts the keys, ties and
@@ -236,5 +174,49 @@ func tileBinningFallbackArgSortsOrderKeys() {
         if TileBinning.gpuArgSortWorks {
             #expect(ArgSortCheck.sorts(keys, by: TileBinning.argSortKeys(arr).asArray(Int32.self)))
         }
+    }
+}
+
+/// The lists only leave out tiles a splat does not contribute to, so the render is bit-identical with
+/// culling by box or by ellipse and with 8-px tiles, and the gradients match up to the order of
+/// atomic adds.
+@Test(arguments: [(16, false), (8, true)])
+func tileListsDoNotChangeTheRender(tileSize: Int, scanlineCulling: Bool) throws {
+    let n = 3000
+    let model = seeded(11) {
+        // Mix in shapes long along only one axis (needles / slabs).
+        let stretch = MLXRandom.uniform(low: 0, high: 2.5, [n, 1]) * MLXArray([Float(1), 0, 0], [1, 3])
+        return GaussianModel(
+            means: MLX.concatenated([MLXRandom.uniform(low: -1.2, high: 1.2, [n, 2]),
+                                     MLXRandom.uniform(low: 2.5, high: 6.0, [n, 1])], axis: 1),
+            quats: MLXRandom.normal([n, 4]),
+            logScales: MLXRandom.uniform(low: -4.5, high: -2.5, [n, 3]) + stretch,
+            logitOpacities: MLXRandom.uniform(low: -4, high: 4, [n]),
+            sh0: MLXRandom.uniform(low: -1, high: 1, [n, 3]),
+            shN: MLXRandom.normal([n, GaussianModel.shRestBands, 3]) * 0.1)
+    }
+    let (w, h) = (200, 150)
+    let features = seeded(5) { MLXRandom.uniform(low: -1, high: 1, [n, 3]) }
+    let (vColor, vAlpha) = seeded(3) { (MLXRandom.normal([w * h * 3]) * 0.01, MLXRandom.normal([w * h]) * 0.01) }
+    func render(tileSize: Int, scanlineCulling: Bool) throws
+        -> (color: [Float], alpha: [Float], gradients: [MLXArray]) {
+        let renderer = try GaussianRenderer()
+        renderer.scanlineTileCulling = scanlineCulling
+        let camera = Camera(
+            viewmat: MLXArray(viewmat(center: .zero), [16]), intrinsics: MLXArray([Float(150), 150, 100, 75], [4]),
+            width: w, height: h, tileSize: tileSize, background: MLXArray([Float(0.1), 0.2, 0.3], [3]))
+        let out = renderer.forward(model: model, camera: camera, shDegree: 1)
+        let g = renderer.backwardFeatures(
+            model: model, camera: camera, cache: out.cache, features: features, rendered: out.renderColor,
+            vRendered: vColor, vRenderAlpha: vAlpha)
+        return (out.renderColor.asArray(Float.self), out.renderAlpha.asArray(Float.self),
+                [g.dMeans, g.dQuats, g.dLogScales, g.dLogitOpacities, g.vFeatures])
+    }
+    let reference = try render(tileSize: 16, scanlineCulling: true)
+    let other = try render(tileSize: tileSize, scanlineCulling: scanlineCulling)
+    #expect(other.color == reference.color)
+    #expect(other.alpha == reference.alpha)
+    for (i, (a, b)) in zip(other.gradients, reference.gradients).enumerated() {
+        #expect(maxRelDiff(a, b) <= 3e-4, "gradient \(i)")
     }
 }

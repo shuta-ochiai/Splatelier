@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Viewer floater tool: the brush that selects by hand, the detector (clusters of touching voxels and
@@ -128,12 +128,8 @@ func frontDepthStopsAtTheFirstFaintSplats() {
 /// faint splat opaque enough to see.
 @Test
 func highlightKeepsTheShapeOfTheSplat() {
-    let point = SplatPoint(
-        position: SIMD3(1, 2, 3),
-        color: .sphericalHarmonicFloat(Array(repeating: SIMD3(0.1, 0.2, 0.3), count: 4)),
-        opacity: .linearFloat(0.05),
-        scale: .linearFloat(SIMD3(repeating: 0.01)),
-        rotation: simd_quatf(ix: 0, iy: 0, iz: 0, r: 1))
+    let point = splat(
+        SIMD3(1, 2, 3), color: .sphericalHarmonicFloat(Array(repeating: SIMD3(0.1, 0.2, 0.3), count: 4)), opacity: 0.05)
     let h = SplatViewerFloaterHighlight.apply(to: point)
     let sh = h.color.asSphericalHarmonicFloat
     #expect(sh.count == 4)
@@ -159,12 +155,8 @@ func brushCircleMatchesTheViewAtItsDepth() {
 /// The tint pulls the colour toward the orange but keeps the splat's opacity and its other bands.
 @Test
 func tintKeepsOpacityAndBands() {
-    let point = SplatPoint(
-        position: SIMD3(1, 2, 3),
-        color: .sphericalHarmonicFloat([SIMD3(0.5, 0.5, 0.5), SIMD3(0.1, 0.2, 0.3)]),
-        opacity: .linearFloat(0.9),
-        scale: .linearFloat(SIMD3(repeating: 0.01)),
-        rotation: simd_quatf(ix: 0, iy: 0, iz: 0, r: 1))
+    let point = splat(
+        SIMD3(1, 2, 3), color: .sphericalHarmonicFloat([SIMD3(0.5, 0.5, 0.5), SIMD3(0.1, 0.2, 0.3)]), opacity: 0.9)
     let t = SplatViewerFloaterHighlight.tint(point)
     #expect(t.opacity.asLinearFloat == point.opacity.asLinearFloat)
     #expect(t.color.asSphericalHarmonicFloat.dropFirst() == point.color.asSphericalHarmonicFloat.dropFirst())

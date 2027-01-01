@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
 import Foundation
@@ -37,6 +37,15 @@ public struct Camera {
         self.height = height
         self.tileSize = tileSize
         self.background = background
+    }
+
+    /// A camera from host values: the row-major 4×4 world→camera matrix and the pinhole at `width` × `height`.
+    public init(
+        viewmat: [Float], intrinsics k: Intrinsics, width: Int, height: Int, tileSize: Int = 16,
+        background: MLXArray = MLXArray.zeros([3])
+    ) {
+        self.init(viewmat: MLXArray(viewmat, [16]), intrinsics: MLXArray([k.fx, k.fy, k.cx, k.cy], [4]),
+                  width: width, height: height, tileSize: tileSize, background: background)
     }
 
     public var numTilesX: Int { (width + tileSize - 1) / tileSize }

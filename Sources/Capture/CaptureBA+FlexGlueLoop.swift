@@ -1,7 +1,7 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
-// Wide-angle loop closure with FlexGlue (experimental). The regular loop candidates need view
+// Wide-angle loop closure with FlexGlue. The regular loop candidates need view
 // directions within 45° and ORB matches, so passes that see a place from very different sides (the
 // two faces of a double-sided sign, met at its ends) are never tied together, and ARKit's drift
 // between them stays in the poses as a doubled structure. Here:
@@ -9,7 +9,7 @@
 //   whose frustums contain a Jaccard share >= `minShare` of the same ARKit points (occlusion is
 //   ignored, which also tolerates ARKit's drift between the passes; the overlap of the points each
 //   frame observed does not), largest share first, each frame in at most `perFrame` pairs, no two
-//   pairs within `spacing` frames of each other on both sides, at most `maxPairs`;
+//   pairs within `spacing` frames of each other on both sides, at most `maxPairs`, matched until `budget`;
 // - keypoints: the strongest FAST corner of each cell of a grid (about `cells` per image): the
 //   queries have to cover the whole image, the strongest corners overall bunch up on texture;
 // - matching: FlexGlueMatcher; kept when the covisibility score is >= `minCovisibility` and a
@@ -31,7 +31,11 @@ extension CaptureBA {
         var minGap = 30
         var perFrame = 2
         var spacing = 8
-        var maxPairs = 150
+        var maxPairs = 100
+        /// What the transformer may take, in full pairs (0.42 s each on an iPhone 16 Pro); a pair it stops early
+        /// counts as `stoppedPairCost`.
+        var budget: Float = 80
+        static let stoppedPairCost: Float = 0.6
         var maxDepth: Float = 4
         var cells = 2048
         var fastThreshold: Float = 0.02
@@ -61,7 +65,7 @@ extension CaptureBA {
         let blocks = score.reshaped([hc, c, wc, c]).transposed(0, 2, 1, 3).reshaped([hc * wc, c * c])
         let best = argMax(blocks, axis: -1).asType(.int32), top = max(blocks, axis: -1)
         eval(best, top)
-        let bi = best.asArray(Int32.self), tv = top.asArray(Int32.self)
+        let bi = best.hostValues(Int32.self), tv = top.hostValues(Int32.self)
         var out: [SIMD2<Float>] = []
         for k in 0..<(hc * wc) where tv[k] > 0 {
             let x = (k % wc) * c + Int(bi[k]) % c, y = (k / wc) * c + Int(bi[k]) / c
@@ -116,6 +120,7 @@ extension CaptureBA {
     /// own thread (Neural Engine) while this one prepares the next frames (MLX); the transformer
     /// runs on another (Neural Engine) while this one reads out the matches (MLX) and fits the poses.
     static func flexGlueLoopPairs(scene: CapturedScene, parameters p: FlexGlueLoopParameters,
+                                  reporter: PreparationReporter? = nil,
                                   log: (String) -> Void) -> [FlexGlueLoopPair] {
         let start = Date()
         let candidates = flexGlueLoopCandidates(
@@ -123,10 +128,13 @@ extension CaptureBA {
             sizes: scene.frames.map { (width: $0.width, height: $0.height) }, points: scene.sparsePoints, parameters: p)
         guard !candidates.isEmpty else { log("wide-angle loop closure: no candidate pairs"); return [] }
         let matcher: FlexGlueMatcher
+        reporter?.send(.preparingModels(true))
+        defer { reporter?.send(.preparingModels(false)) }   // also when they can't be loaded
         do { matcher = try FlexGlueMatcher(directory: p.directory) } catch {
             log("wide-angle loop closure: FlexGlue models not loaded (\(error))"); return []
         }
         let loaded = Date()
+        reporter?.send(.preparingModels(false))
         // MLX keeps freed buffers for reuse; cap that cache for this stage, which Core ML works beside
         let cacheLimit = MLX.Memory.cacheLimit
         MLX.Memory.cacheLimit = 256 * 1024 * 1024
@@ -136,6 +144,7 @@ extension CaptureBA {
             let lock = NSLock()
             var features: [Int: Data] = [:]
             var tokens: [FlexGlueMatcher.Tokens?]
+            var spent: Float = 0
             init(_ n: Int) { tokens = .init(repeating: nil, count: n) }
         }
         let shared = Shared(candidates.count)
@@ -164,7 +173,9 @@ extension CaptureBA {
                 }
                 done.signal()
             }.start()
+            if let reporter { reporter.send(.wideAngle(frames: frames.map { reporter.index(scene.frames[$0]) })) }
             for f in frames {
+                if let reporter { reporter.send(.reading(frame: reporter.index(scene.frames[f]))) }
                 autoreleasepool {
                     let image = scene.frames[f].imageFloat
                     keypoints[f] = fastGridKeypoints(luma: CensusTransform.rgbToLuma(image), cells: p.cells, threshold: p.fastThreshold)
@@ -182,29 +193,40 @@ extension CaptureBA {
         MLX.Memory.clearCache()
         let described = Date()
 
-        // Transformer: two pairs ahead on a thread
+        // Transformer: two pairs ahead on a thread, until the budget is spent
         let slots = DispatchSemaphore(value: 2)
         let ready = candidates.map { _ in DispatchSemaphore(value: 0) }
+        let budget = p.budget
         Thread {
+            var spent: Float = 0
             for (k, (a, b)) in candidates.enumerated() {
                 slots.wait()
-                autoreleasepool {
+                if spent < budget { autoreleasepool {
                     shared.lock.lock(); let da = shared.features[a], db = shared.features[b]; shared.lock.unlock()
                     guard let da, let db, let fa = try? matcher.features(da), let fb = try? matcher.features(db) else { return }
                     let t = try? matcher.transform(fa, fb)
-                    shared.lock.lock(); shared.tokens[k] = t; shared.lock.unlock()
-                }
+                    spent += t?.stoppedEarly == true ? FlexGlueLoopParameters.stoppedPairCost : 1
+                    shared.lock.lock(); shared.tokens[k] = t; shared.spent = spent; shared.lock.unlock()
+                } }
                 ready[k].signal()
             }
         }.start()
 
         var out: [FlexGlueLoopPair] = []
-        var stopped = 0, lowCovisibility = 0, noFit = 0
+        var tried = 0, stopped = 0, lowCovisibility = 0, noFit = 0
         for (k, (a, b)) in candidates.enumerated() {
             ready[k].wait()
             shared.lock.lock(); let tokens = shared.tokens[k]; shared.tokens[k] = nil; shared.lock.unlock()
             slots.signal()
             guard let tokens else { continue }
+            tried += 1
+            let kept = out.count
+            defer {
+                if let reporter {
+                    reporter.send(.compared(a: reporter.index(scene.frames[a]), b: reporter.index(scene.frames[b]),
+                                            kind: .wideLoop, matched: out.count > kept))
+                }
+            }
             if tokens.stoppedEarly { stopped += 1; continue }
             guard tokens.covisibility >= p.minCovisibility else { lowCovisibility += 1; continue }
             let fA = scene.frames[a], fB = scene.frames[b]
@@ -213,6 +235,7 @@ extension CaptureBA {
                                 keypointsB: keypoints[b]!, sizeB: SIMD2(Float(fB.width), Float(fB.height)))
             }
             if k % 25 == 0 { MLX.Memory.clearCache() }
+            if GPUStage.failed { continue }
             let prior = relativePose(fA.viewmat, fB.viewmat)
             guard let fit = fitRelativePoseNearPrior(
                 uvA: r.pointsA, uvB: r.pointsB, intrA: fA.intrinsics, intrB: fB.intrinsics,
@@ -225,9 +248,9 @@ extension CaptureBA {
             out.append(FlexGlueLoopPair(a: a, b: b, uvA: keep.map { r.pointsA[$0] }, uvB: keep.map { r.pointsB[$0] },
                                         fit: fit, priorT: prior.t))
         }
-        log(String(format: "wide-angle loop closure: %d candidate pair(s) over %d frame(s) → %d kept (stopped early %d, "
-                  + "covisibility < %.2f %d, no pose near ARKit's %d); models %.1fs, features %.1fs, matching %.1fs",
-                   candidates.count, frames.count, out.count, stopped, p.minCovisibility, lowCovisibility, noFit,
+        log(String(format: "wide-angle loop closure: %d of %d candidate pair(s) tried over %d frame(s) → %d kept (stopped early %d, "
+                  + "covisibility < %.2f %d, no pose near ARKit's %d), at the cost of %.0f full pairs; models %.1fs, features %.1fs, matching %.1fs",
+                   tried, candidates.count, frames.count, out.count, stopped, p.minCovisibility, lowCovisibility, noFit, shared.spent,
                    loaded.timeIntervalSince(start), described.timeIntervalSince(loaded), Date().timeIntervalSince(described)))
         return out
     }

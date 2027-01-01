@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
 import Foundation
@@ -73,6 +73,22 @@ public struct SplatTable: Sendable {
             for k in 0..<rc { t.shRest[dst * rc + k] = shRest[src * rc + k] }
         }
         return t
+    }
+
+    /// The rows with `keep` true, in their order.
+    public func keeping(_ keep: [Bool]) -> SplatTable {
+        precondition(keep.count == count, "one flag per row")
+        let rows = keep.indices.filter { keep[$0] }
+        func pick(_ a: [Float], _ width: Int) -> [Float] {
+            var out = [Float]()
+            out.reserveCapacity(rows.count * width)
+            for i in rows { out.append(contentsOf: a[(i * width) ..< ((i + 1) * width)]) }
+            return out
+        }
+        return SplatTable(
+            positions: pick(positions, 3), logScales: pick(logScales, 3), quats: pick(quats, 4),
+            logitOpacities: pick(logitOpacities, 1), sh0: pick(sh0, 3), shRest: pick(shRest, restCoeffs * 3), shDegree: shDegree,
+            backgroundCount: rows.reduce(0) { $0 + ($1 >= count - backgroundCount ? 1 : 0) })
     }
 
     /// Applies `sort` separately to the foreground rows and the background rows, so the
@@ -323,11 +339,7 @@ extension SplatTable {
 
     /// `backgroundSplatCount` from the `<base>.background.json` next to `url`, or nil.
     static func readBackgroundSidecar(siblingOf url: URL) -> Int? {
-        let metaURL = url.deletingPathExtension().appendingPathExtension("background.json")
-        guard let data = try? Data(contentsOf: metaURL),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let count = obj["backgroundSplatCount"] as? Int, count > 0
-        else { return nil }
+        guard let count = try? PLYWriter.readBackgroundSidecar(siblingOf: url), count > 0 else { return nil }
         return count
     }
 }

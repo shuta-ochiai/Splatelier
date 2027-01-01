@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Post-capture frame review. Shows all frames in a thumbnail grid; dropped frames are dimmed and
@@ -304,13 +304,13 @@ struct FrameThumbnail: View {
         .onTapGesture { onTap() }
     }
 
-    /// A frame's image (lens-corrected, or as captured with `original`) as a thumbnail, turned
+    /// A frame's image (lens-corrected) as a thumbnail, turned
     /// upright by the frame's pose: the image is in sensor orientation, so a portrait capture lies
     /// on its side and a landscape one does not. Without a clear up (looking straight down), the
     /// portrait default.
-    static func makeThumbnail(_ frame: CapturedFrame, maxDim: Int = 200, original: Bool = false) -> UIImage? {
+    static func makeThumbnail(_ frame: CapturedFrame, maxDim: Int = 200) -> UIImage? {
         makeThumbnail(
-            original ? frame.originalImage : frame.image, maxDim: maxDim,
+            frame.image, maxDim: maxDim,
             clockwiseQuarterTurns: SplatViewerThumbnailOrientation.clockwiseQuarterTurns(viewmat: frame.viewmat) ?? 1)
     }
 

@@ -1,4 +1,6 @@
 #!/bin/zsh
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Splatelier contributors
 # Compiles the vendored MetalSplatter shaders into default.metallib and places it in the SwiftPM resource bundle.
 #
 # Problem: `swift build` does not compile .metal files; it only copies the sources into

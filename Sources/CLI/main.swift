@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
 import Foundation
@@ -10,78 +10,77 @@ func usage() {
     print("splatelier v\(Splatelier.version)")
     print("")
     print("usage:")
-    print("  splatelier train <colmap_scene_dir> <output.ply> [iterations] [maxDim] [maxPoints] [capMax] [opacityReg] [scaleReg] [init] [replayCache] [geometryPrior] [densification]")
+    print("  splatelier train <colmap_scene_dir> <output.ply> [--<argument> value ...]")
+    print("    Trains a COLMAP scene with InstantGS and writes its PLY. The arguments are upstream's (--iterations 1000,")
+    print("    --images <folder>, --eval, --resolution <n>, --preset quality, ...); --renders <dir> also writes the")
+    print("    views of <scene>/heldout as PNGs. instantgs-train is the same command.")
     print("")
-    print("  Trains with MCMC densification (relocate dead gaussians, grow toward")
-    print("  capMax, perturb). maxPoints is the initial sub-sample; capMax (default")
-    print("  1,000,000) is the population ceiling.")
-    print("")
-    print("  [init] is the point-cloud initialiser (default `iso`):")
-    print("    iso  — gsplat-style isotropic 3-NN RMS scale + random quat")
-    print("    disc — PocketGS Operator I: K_n=16 PCA normal + K_s=3 tangential")
-    print("           scale + disc-like anisotropic seed (ref/pocketGS.pdf Sec. III-B)")
-    print("  [replayCache] enables PocketGS Operator T (default `false`):")
-    print("    false / off / no  — existing T-reconstruction backward")
-    print("    true  / on  / yes — forward replay cache S = {id, C_in, α} + paper")
-    print("                        eq. 8 backward (ref/pocketGS.pdf Sec. III-C)")
-    print("  [geometryPrior] selects the input point cloud (default `colmap`):")
-    print("    colmap   — COLMAP sparse cloud (only option)")
-    print("  [densification] picks the growth strategy (default `mcmc`):")
-    print("    mcmc     — existing gsplat-style MCMC: relocate + sampleAdd + noise")
-    print("               (aggressive growth toward capMax)")
-    print("    mcmc-fixed — no relocate/growth; prune dead Gaussians in-place")
-    print("                 (useful with PocketGS-style dense init)")
-    print("    igsplus  — ImprovedGS+ style Long-Axis-Split (LAS) growth")
-    print("               (deterministic split of large visible Gaussians)")
-    print("    none     — no MCMC strategy at all (raw gradient descent)")
-    print("")
-    print("  splatelier train-capture <dataset.valset> <output.ply> [iterations] [densification] [lambdaSSIM]")
+    print("  splatelier train-capture <dataset.valset> <output.ply>")
     print("    Loads an iOS app \"Validation datasets\" entry (.valset directory = captured frames + poses + points)")
-    print("    and retrains it on the Mac with the app's configuration. Pass the directory extracted from an")
-    print("    AirDropped .valset.zip. iterations defaults to the app's recommendation for the frame count;")
-    print("    densification defaults to the app's Hybrid (or one of train's: mcmc | mcmc-fixed | igsplus |")
-    print("    hybrid | none).")
+    print("    and retrains it on the Mac. Pass the directory extracted from an AirDropped .valset.zip.")
+    print("    It trains as the app does (TRAINER=instantgs-app, the default): the InstantGS app variant, with")
+    print("    Splatelier's geometric regularization on the MVS depth and Splatelier's near plane 0.01; MESH_OBJ meshes its")
+    print("    Gaussian surface depth.")
     print("    env: UNDISTORT_MIN_TRACK=<n> (min observations for points used in distortion estimation, default 3)")
-    print("         EVAL_RAW=1 (with EVAL_HOLDOUT: also evaluates held-out views on the raw captured images)")
+    print("         EVAL_HOLDOUT=<n> holds 1 view in n out of the training and scores them after it")
     print("         EVAL_HOLDOUT_ALL=1 (with EVAL_HOLDOUT: holds out from all frames before VIEW_CAP thinning)")
     print("         VIEW_CAP=<n> (training view cap; default 0.4 view/frame, at least 120, as in the app;")
     print("           0 = all frames)")
     print("         THERMAL_SIM=nominal|fair|serious fixes the thermal guard's thermalState (reproduces the serious slow-down)")
-    print("         GEO_REG=0 turns off the geometric regularization (on as in the app); GEO_WMVS=<w> the MVS depth")
-    print("           loss weight (app 0.5), GEO_MVS_TRUNC=<r> leaves samples more than r off the MVS depth out")
-    print("           (app 0.08, 0 = keep all)")
-    print("         MVS_BAND=<factor>:<hypotheses>:<halfWidth> coarse-to-fine MVS (app 4:8:0.06); MVS_BAND=0 with")
-    print("           MVS_DOWNSCALE=4 is the former one-pass MVS")
+    print("         MVS_BAND=<factor>:<hypotheses>:<halfWidth> coarse-to-fine MVS (app 4:8:0.06); MVS_BAND=0 one")
+    print("           pass at 1/MVS_DOWNSCALE of the frame; MVS_POINT_STRIDE=<n> the seed takes every n-th MVS")
+    print("           pixel (default the band's factor, 1 in one pass)")
     print("         EVAL_SPLIT=<run.split.json> with EVAL_HOLDOUT trains and holds out the views of that run")
     print("         POSE_SOURCE=arkit trains on the ARKit poses instead of the BA poses (BA still runs);")
     print("           POSE_SOURCE=capture starts BA from ARKit's streamed capture-time poses instead of the anchors'")
     print("           final ones (datasets saved since they were recorded)")
-    print("         WIDE_LOOP_MODELS=<folder> turns on the experimental wide-angle loop closure (FlexGlue models")
-    print("           made by scripts/flexglue/export_models.py), as the app's switch does")
-    print("         SEED_ALLOC=confidence keeps MVS or LiDAR per cell by confidence and caps per cell")
-    print("           (cells SEED_CELL_PX=<pixels across at the seen depth>, default 16; SEED_LIDAR_WEIGHT=<w>, default 1)")
-    print("         LIDAR_COLOR=0 leaves the LiDAR seed points mid-grey instead of colored from the images")
-    print("         LIDAR_SURFACE=0 lets pixels where LiDAR measured a surface count as background again")
+    print("         WIDE_LOOP_MODELS=<folder> turns on the wide-angle loop closure (FlexGlue models")
+    print("           made by scripts/flexglue/export_models.py), as the app does when it bundles them")
+    print("         BA_GUIDED_TRACKS=1 or 0 measures tracks across wide view angles from a first BA and solves again with")
+    print("           them, or leaves them out (default: only with WIDE_LOOP_MODELS); the commands that redo the BA for a")
+    print("           trained model read both")
+    print("         BA_SPARSE=0 solves the poses of captures with few corners like those of all others; by default, as in the")
+    print("           app, more carefully (all: every capture that way); read by the same commands")
+    print("         BA_PRINCIPAL_POINT=0 keeps ARKit's principal points; by default, as in the app, a last BA solves each")
+    print("           frame's, held near ARKit's (<sigma> of that prior as a fraction of the longer side, default 0.002).")
+    print("           With EVAL_SPLIT the held-out frames follow the others' mean; with EVAL_HOLDOUT alone they are")
+    print("           solved like the others. The commands that redo the BA for a trained model (mesh-eval, gs-mesh,")
+    print("           floater-eval, ...) read it too: give them the value it was trained with")
+    print("         BA_FOCAL=0 keeps ARKit's focal lengths; by default, as in the app, that BA also solves one scale of them")
+    print("           (<sigma> of its prior, default 0.01) and the lens distortion, together with the poses; read by the")
+    print("           same commands")
+    print("         SPLATELIER_SH_DEGREE=<n> the SH degree of the model and its evaluation (default 3)")
+    print("         IGS_ARGS='--<upstream_argument> value ...' changes InstantGS's options")
+    print("         TRAINER=instantgs trains with InstantGS as upstream has it, without the app variant; with EVAL_HOLDOUT")
+    print("           both score the held-out views with Splatelier's renderer and with InstantGS's")
+    print("         The app variant's switches: IGS_VARIANT_GEO=0 leaves the regularization out,")
+    print("           IGS_VARIANT_NEAR=<m> sets the near plane, e.g. upstream's 0.2, IGS_VARIANT_EVERY=<n> the interval")
+    print("           of the regularized iterations, IGS_VARIANT_VIEWS=<k> the views per regularized iteration,")
+    print("           IGS_VARIANT_START / _END=<fraction> its window, IGS_VARIANT_NORMAL / _MVS=<w> the normal /")
+    print("           MVS depth weights, IGS_VARIANT_TRUNC=<t> the MVS truncation, IGS_VARIANT_SAMPLES=<n> the")
+    print("           samples across, IGS_VARIANT_NATIVE=0 Splatelier's MLX path instead of the native kernels,")
+    print("           IGS_VARIANT_CHECK=1-4 compares the two paths on the same parameters, IGS_VARIANT_GAINS=1 / 0")
+    print("           Splatelier's per-view photometric gains on / off (default on),")
+    print("           IGS_VARIANT_CAP=<n> the soft cap on the Gaussian count (no growth once an event starts at n;")
+    print("           default 300000, 0 none), IGS_VARIANT_FS=<w> the free-space term on the views with MVS depth")
+    print("           (default 4, 0 off; IGS_VARIANT_FS_START=<fraction>, _EVERY=<n>, _VIEWS=<k>, _MARGIN=<m>,<fraction>),")
+    print("           IGS_VARIANT_TERM_VIEWS=first|least|leastfs the draw's view the geometry and free-space terms take")
+    print("           (first; leastfs: the least visited for the free-space term alone),")
+    print("           IGS_VARIANT_ITERS=<per view>[,<min>[,<max>]]|n<count> iterations from the training views or fixed,")
+    print("           upstream's schedule scaled to them)")
+    print("         MESH_CAMERAS_OUT=<cameras.json> writes the app's mesh cameras from this run's poses (as gs-mesh")
+    print("           does from its own run's), for mesh-app")
+    print("         THUMBNAIL_PNG=<path> writes the thumbnail and its .preview.json as the app does")
+    print("         PREVIEW_DIR=<folder> writes the pictures the app shows during training, one every 3 s")
     print("         MESH_OBJ=<path.obj> after training, builds the mesh as the app does after training: from the trained")
-    print("           Gaussians' surface depth (from training's MVS depth with GEO_REG=0); MESH_VOXEL=<m> (default")
-    print("           0.005) / MESH_TRUNC=<voxels> (default 4) / MESH_MIN_WEIGHT (default 3) /")
-    print("           MESH_MIN_COMPONENT=<tris> (default 200) / MESH_MAX_VOXELS (default 12M)")
-    print("         MESH_HYBRID=<path.obj> after training, the MVS mesh with holes filled from the trained Gaussians;")
-    print("         MESH_GOF=<path.obj> after training, the level set of the trained Gaussians' opacity field;")
-    print("           MESH_GS_TSDF=<path.obj> TSDF of the same Gaussian depth maps (GOF_* knobs in MeshCapture.swift)")
+    print("           Gaussians' surface depth (from training's MVS depth with IGS_VARIANT_GEO=0), with the app's")
+    print("           finest preset (MESH_PRESET=finest, fine or fixed); MESH_VOXEL=<m>, MESH_TRUNC=<voxels>, MESH_MIN_WEIGHT,")
+    print("           MESH_MIN_COMPONENT=<tris> and MESH_MAX_VOXELS change single values of the preset")
     print("         TILE_SIZE=<px> rasterizer tiles (the app's 8 by default; 8-px lists are split from sorted 16-px ones)")
-    print("         FINAL_RES=<num>/<den>|full|off FINAL_FRAC=<fraction> the last fraction of the iterations at that")
-    print("           resolution (off in the app; FINAL_FRAC defaults to 0.25)")
-    print("         LAMBDA_SSIM=<λ> the D-SSIM weight, keeping the app's densification")
-    print("         BENCH_STAGES=1 after training, the time and GPU energy of the parts of a step at 2/3 and full")
-    print("           resolution, the rasterizer and the whole step with 16-px and 8-px tiles")
-    print("         STAGE_TIMING=1 waits for the GPU after each stage and logs the stage times")
-    print("         gpu energy= in the training log is the IOReport GPU energy (system-wide value)")
     print("")
     print("  splatelier gs-mesh <dataset.valset> <trained.ply>")
-    print("    The MESH_OBJ (MVS depth) / MESH_HYBRID / MESH_GOF / MESH_GS_TSDF / MESH_APP (the app's mesh) meshes from a PLY that")
-    print("    train-capture wrote, without training (BA/MVS are redone from the valset).")
-    print("    GS_DEPTH_PROFILE=gof,solid compares profiles.")
+    print("    The MESH_OBJ (MVS depth) / MESH_APP (the app's mesh) meshes from a PLY that train-capture wrote, without")
+    print("    training (BA/MVS are redone from the valset).")
     print("")
     print("  splatelier mesh-eval <dataset.valset> <mesh.obj>...")
     print("    Compares meshes on the views train-capture held out (EVAL_HOLDOUT, default 8): coverage, PSNR of")
@@ -92,15 +91,42 @@ func usage() {
     print("  splatelier holdout-views <dataset.valset> <outDir> <a.ply> <b.ply>")
     print("    Per held-out view PSNR of two trained PLYs, and the views where b loses most (EVAL_SPLIT).")
     print("")
+    print("  splatelier floater-eval <dataset.valset> <outDir> [label=]<model.ply>...")
+    print("    How much of each model floats in front of the held-out views' MVS depth (EVAL_SPLIT / EVAL_HOLDOUT),")
+    print("    with Splatelier's, InstantGS's and the viewer's compositing; free-space Gaussians; image sheets")
+    print("    (FloaterEvaluation.swift: FLOATER_MARGIN, FLOATER_BAND, FLOATER_SCALE, FLOATER_SHEETS, FLOATER_SHEET_SCALE).")
+    print("")
     print("  splatelier compare-views <dataset.valset> <outDir> <before.ply> <after.ply> <before.obj> <after.obj>")
     print("    Photo, splat renders and shaded meshes at 3 held-out views, with turns.json to stand them up.")
     print("")
     print("  splatelier dump-sparse <dataset.valset> <output.ply>")
     print("    Writes the .valset sparse points (ORB+BA refined) as a gaussian PLY for inspection in a viewer.")
     print("")
+    print("  splatelier export-colmap <dataset.valset> <outDir>")
+    print("    Writes the views train-capture trains on as a COLMAP scene (PINHOLE, principal point centred by")
+    print("    cropping, usual 3DGS axes) with its seed points, for training with another 3DGS trainer; the views")
+    print("    it holds out go to <outDir>/heldout and the split to <outDir>/split.json (EVAL_HOLDOUT, default 8,")
+    print("    EVAL_SPLIT, VIEW_CAP, EVAL_HOLDOUT_ALL as in train-capture).")
+    print("")
+    print("  splatelier instantgs-capture-scene <dataset.valset> [scratchDir] [exportDir]")
+    print("    Checks the app's in-memory InstantGS scene against export-colmap + InstantGSScene.load of the same")
+    print("    run (views, cameras, image bytes, seed points, radius; EVAL_HOLDOUT / EVAL_SPLIT as in")
+    print("    export-colmap); with exportDir, also how far an earlier export of the capture is (BA differs per run).")
+    print("")
+    print("  splatelier eval-holdout <exportDir> <model.ply | renders dir>...")
+    print("    Scores models trained on an export-colmap scene on its held-out views (the export's photos,")
+    print("    poses and intrinsics) with train-capture's held-out metrics. A renders dir holds PNGs of")
+    print("    <exportDir>/heldout/images (00000.png... in name order). EVAL_SET=training scores the training")
+    print("    views; EVAL_PNG=<dir> writes the first views.")
+    print("")
     print("  splatelier render-poses <trained.ply> <pose_dump.json> <outDir> <frame>...")
     print("    Renders a trained PLY from the poses of a train-capture POSE_DUMP at the given frames (0-based,")
     print("    time order) to <outDir>/<frame>_render.png, to compare with the frames' photos.")
+    print("")
+    print("  splatelier render-path <cameras.json> <outDir> [splats=<trained.ply>] [mesh=<mesh.obj>] [shaded=<mesh.obj>]")
+    print("    Draws the splats, the mesh in its colors and the mesh in gray as the app's viewer does, from every camera")
+    print("    of a <model>.cams.json, to <outDir>/<layer>/<camera>.png.")
+    print("    env: PATH_SUPERSAMPLE=<n> (antialiasing of the mesh, default 2), PATH_BACKGROUND=<rrggbb>")
     print("")
     print("  splatelier view <ply>")
     print("    Open a window and render a .ply (or .splat/.spz) with MetalSplatter.")
@@ -117,12 +143,6 @@ func usage() {
     print("    no viewer support here; the <base>.background.json sidecar is read and, for")
     print("    PLY/SPZ/.splat, written. env: SOG_ITERATIONS=<n> (SH k-means, default 10)")
     print("")
-    print("  splatelier train-view <colmap_scene_dir> [iterations] [maxDim] [maxPoints] [output.ply] [capMax] [init] [replayCache]")
-    print("    Train with MCMC densification in a live window that updates as it")
-    print("    optimizes. Same training as `train`; pass output.ply to also save the")
-    print("    final model when training finishes. Accepts the same [init] and")
-    print("    [replayCache] values as `train`.")
-    print("")
     print("note: training uses the GPU via MLX, which needs the Metal library that")
     print("only an Xcode build produces. `swift run` will fail to find it; build the")
     print("executable with xcodebuild (or run the env-gated training test).")
@@ -131,29 +151,26 @@ func usage() {
 let args = CommandLine.arguments
 guard args.count >= 2 else { usage(); exit(0) }
 
-// Positional-argument parser. Unknown tokens print an error and exit(2) so a typo doesn't silently
-// fall through to the default path. Don't change the positional order (compatibility).
-func parseInitKind(_ token: String) -> TrainingDriver.InitKind {
-    switch token.lowercased() {
-    case "iso", "isotropic", "gsplat": return .gsplatIsotropic
-    case "disc", "pocketgs", "pocketgs-disc": return .pocketGSDisc()
-    default:
-        FileHandle.standardError.write(Data(
-            "error: unknown [init] value '\(token)' (expected: iso | disc)\n".utf8))
-        exit(2)
-    }
+/// The prior σ of the frames' principal points in BA that `BA_PRINCIPAL_POINT` asks for: the app's when
+/// unset, nil (ARKit's principal points) for 0.
+func principalPointSigmaSetting() -> Float? {
+    CaptureBA.principalPointSigma(setting: ProcessInfo.processInfo.environment["BA_PRINCIPAL_POINT"])
 }
 
-func parseReplayCache(_ token: String) -> Bool {
-    switch token.lowercased() {
-    case "true", "on", "yes", "1", "replay", "pocketgs-t": return true
-    case "false", "off", "no", "0": return false
-    default:
-        FileHandle.standardError.write(Data(
-            "error: unknown [replayCache] value '\(token)' (expected: true | false)\n".utf8))
-        exit(2)
-    }
+/// What `BA_SPARSE` asks for at captures with few corners: the app's pose stage for them when unset, nil (the usual one) for 0.
+func sparseFeaturesSetting() -> CaptureBA.SparseFeatureParameters? {
+    CaptureBA.sparseFeatures(setting: ProcessInfo.processInfo.environment["BA_SPARSE"])
 }
+
+/// The prior σ of the focal lengths' scale in BA that `BA_FOCAL` asks for: the app's when unset, nil
+/// (ARKit's focal lengths) for 0.
+func focalSigmaSetting() -> Float? {
+    CaptureBA.focalSigma(setting: ProcessInfo.processInfo.environment["BA_FOCAL"])
+}
+
+/// Whether BA measures guided tracks and solves again with them (`BA_GUIDED_TRACKS`: 1 on, 0 off); nil when unset, which
+/// means with the wide-angle loop closure only.
+func guidedTracksSetting() -> Bool? { ProcessInfo.processInfo.environment["BA_GUIDED_TRACKS"].map { $0 != "0" } }
 
 /// Value of `MVS_COVIS`: "off" etc. gives nil (pick references by camera position only); a number
 /// is the lower bound on covisibility (0...1).
@@ -167,56 +184,14 @@ func mvsCovisibility(_ token: String) -> Float? {
     return v
 }
 
-/// `[geometryPrior]`. The input point cloud is COLMAP only, but the argument stays to keep the
-/// order of later positional arguments.
-func validateGeometryPrior(_ token: String) {
-    guard token.lowercased() == "colmap" else {
-        FileHandle.standardError.write(Data(
-            "error: unknown [geometryPrior] value '\(token)' (expected: colmap)\n".utf8))
-        exit(2)
-    }
-}
-
-/// Resolves `[densification]` to a strategy. `capMax` is used only by the paths that densify.
-func parseDensificationKind(
-    _ token: String,
-    capMax: Int,
-    iterations: Int
-) -> (any DensificationStrategy)? {
-    switch token.lowercased() {
-    case "mcmc": return MCMCStrategy.scaled(iterations: iterations, capMax: capMax)
-    case "mcmc-fixed", "fixed", "fixed-count", "nogrowth", "no-growth", "pocketgs":
-        return MCMCStrategy.fixedCount()
-    case "igsplus", "igs+", "improvedgs+":
-        return IGSPlusStrategy.scaled(iterations: iterations, capMax: capMax)
-    case "hybrid":
-        // Same as the app's Hybrid (IGS+ LAS growth + MCMC dead prune + cleanup of bloated blobs).
-        var s = IGSPlusStrategy.scaled(iterations: iterations, capMax: capMax)
-        s.pruneDeadGaussians = true
-        s.bloatScaleMultiple = 100
-        return s
-    case "none", "off", "no", "0": return nil
-    default:
-        FileHandle.standardError.write(Data(
-            "error: unknown [densification] value '\(token)' (expected: mcmc | mcmc-fixed | igsplus | none)\n".utf8))
-        exit(2)
-    }
-}
-
-// GPU energy meter (IOReport). The training profiler reports GPU energy per iter for each window.
+// GPU energy meter (IOReport): train-capture checks for other GPU work before it trains, convert reports its energy.
 #if os(macOS)
 let gpuEnergyMeter = GPUEnergyMeter()
-if let meter = gpuEnergyMeter {
-    TrainingDriver.gpuEnergyReader = { meter.joules() }
-}
 #endif
 
-// STAGE_TIMING=1: wait for the GPU after each render stage so the profile reports per-stage times
-// (adds idle time between stages).
-GaussianRenderer.stageTiming = ProcessInfo.processInfo.environment["STAGE_TIMING"] == "1"
-
-// SPLATELIER_SH_DEGREE=1|2|3: foreground SH degree the models carry (experiment; default 2). Set
-// before any model is made, since it fixes the shape of shN.
+// SPLATELIER_SH_DEGREE=1|2|3: SH degree of the models made or read here (`GaussianModel.configuredShDegree`;
+// default 2, 3 where a command evaluates what it trained). Set before any model is made, since it fixes the shape
+// of shN.
 if let degree = ProcessInfo.processInfo.environment["SPLATELIER_SH_DEGREE"].flatMap({ Int($0) }) {
     GaussianModel.configuredShDegree = degree
     print("foreground SH degree: \(GaussianModel.maxShDegree) (\(GaussianModel.shRestBands) rest bands)")
@@ -238,377 +213,62 @@ if let token = ProcessInfo.processInfo.environment["THERMAL_SIM"]?.lowercased() 
 }
 
 switch args[1] {
-case "train":
-    guard args.count >= 4 else { usage(); exit(1) }
-    let dir = URL(fileURLWithPath: args[2])
-    let outputPLY = URL(fileURLWithPath: args[3])
-    let iterations = args.count > 4 ? (Int(args[4]) ?? 500) : 500
-    let maxDim = args.count > 5 ? (Int(args[5]) ?? 512) : 512
-    let maxPoints = args.count > 6 ? (Int(args[6]) ?? 30_000) : 30_000
-    let capMax = args.count > 7 ? (Int(args[7]) ?? 1_000_000) : 1_000_000
-    let opacityRegArg: Float = args.count > 8 ? (Float(args[8]) ?? 0.01) : 0.01
-    let scaleRegArg: Float = args.count > 9 ? (Float(args[9]) ?? 0.01) : 0.01
-    let initKind = args.count > 10 ? parseInitKind(args[10]) : .gsplatIsotropic
-    let useReplayCache = args.count > 11 ? parseReplayCache(args[11]) : false
-    if args.count > 12 { validateGeometryPrior(args[12]) }
-    // MCMCStrategy's raw defaults (start 500 / stop 25000) never fire within 500 iters, so
-    // scale them so refinement runs over 10–80% of the horizon.
-    let densificationStrategy: (any DensificationStrategy)? = args.count > 13
-        ? parseDensificationKind(args[13], capMax: capMax, iterations: iterations)
-        : MCMCStrategy.scaled(iterations: iterations, capMax: capMax)
-    let initLabel: String = {
-        switch initKind {
-        case .gsplatIsotropic: return "iso"
-        case .pocketGSDisc: return "disc"
-        }
-    }()
-    let densLabel: String = {
-        if densificationStrategy == nil { return "none" }
-        if densificationStrategy is IGSPlusStrategy { return "igsplus" }
-        // fixedCount is identified by growthFactor=1.0.
-        if let m = densificationStrategy as? MCMCStrategy, m.growthFactor == 1.0 {
-            return "mcmc-fixed"
-        }
-        return "mcmc"
-    }()
-    FileHandle.standardError.write(Data(
-        ("config: init=\(initLabel) replayCache=\(useReplayCache) "
-         + "densification=\(densLabel)\n").utf8))
-    MLX.Memory.peakMemory = 0
-    let memStart = MLX.Memory.snapshot()
+case "train-capture":
+    runTrainCaptureCommand(args: args)
+
+case "processing-film":   // the same for the training and the mesh after it (ProcessingFilm.swift)
+    runProcessingFilmCommand(args: args)
+case "preparation-video":   // what the app shows while it prepares a capture for training (PreparationVideo.swift)
+    runPreparationVideoCommand(args: args)
+
+case "instantgs-parity":
+    // Component checks of the InstantGS Metal port against CUDA reference dumps (InstantGSParity.swift).
+    guard args.count >= 3 else {
+        print("usage: splatelier instantgs-parity <dump folder> [step|init|structure|stats|densify|train] [options...]")
+        exit(1)
+    }
     do {
-        let result = try TrainingDriver.trainColmap(
-            sceneDirectory: dir,
-            iterations: iterations,
-            maxImageDimension: maxDim,
-            maxPoints: maxPoints,
-            strategy: densificationStrategy,
-            opacityReg: opacityRegArg,
-            scaleReg: scaleRegArg,
-            initKind: initKind,
-            useReplayCache: useReplayCache,
-            outputPLY: outputPLY
-        )
-        let finalLoss = result.lossHistory.last ?? -1
-        let memEnd = MLX.Memory.snapshot()
-        let mb = { (b: Int) in String(format: "%.1f", Double(b) / (1024 * 1024)) }
-        print("done: \(result.gaussianCount) gaussians, \(result.viewCount) views, "
-            + "final loss \(finalLoss)")
-        print("GPU mem: peak=\(mb(memEnd.peakMemory))M  active=\(mb(memEnd.activeMemory))M  "
-            + "cache=\(mb(memEnd.cacheMemory))M  (start active=\(mb(memStart.activeMemory))M)")
+        try InstantGSParity.run(dump: URL(fileURLWithPath: args[2]), component: args.count > 3 ? args[3] : nil,
+                                options: Array(args.dropFirst(4)),
+                                log: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
     } catch {
-        print("training failed: \(error)")
+        print("instantgs-parity failed: \(error)")
         exit(1)
     }
 
-case "train-capture":
-    // Re-train an iOS validation dataset (.valset) on the Mac with the app's configuration
-    // (CaptureTraining.AppPreset, train's defaults). The env variables are knobs for A/B.
+case "train", "instantgs-train":
+    // Trains a COLMAP scene with InstantGS and writes its float PLY (InstantGSTrain.swift).
     guard args.count >= 4 else {
-        print("usage: splatelier train-capture <dataset.valset> <output.ply> "
-              + "[iterations=app recommendation] [densification=hybrid] [lambdaSSIM=0.5]")
+        print("usage: splatelier \(args[1]) <colmap_scene_dir> <output.ply> [--<upstream_argument> value ...] "
+              + "[--preset quality] [--renders <dir>]")
         exit(1)
     }
-    let valsetURL = URL(fileURLWithPath: args[2])
-    let outputPLY = URL(fileURLWithPath: args[3])
-    // EVAL_SPLIT=<split.json> with EVAL_HOLDOUT: train on that run's views and hold out the same ones.
-    if let path = ProcessInfo.processInfo.environment["EVAL_SPLIT"],
-       let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
-       let split = try? JSONDecoder().decode(EvaluationSplit.self, from: data) {
-        CaptureTraining.fixedEvaluationSplit = (Set(split.training), Set(split.heldOut))
+    if args.count > 4, !args[4].hasPrefix("-") {
+        print("\(args[1]): '\(args[4])' is an argument of the trainer that InstantGS replaced; give InstantGS's by name, "
+              + "e.g. --iterations \(args[4])")
+        exit(2)
     }
-    let env = ProcessInfo.processInfo.environment
-    let capMax = env["CAP_MAX"].flatMap { Int($0) } ?? CaptureTraining.AppPreset.defaultGaussianCap
-    // <start>[,<end>] for MCMC_SCALE_LR (a single value means constant).
-    func scaleLRPair(_ key: String) -> (start: Float, end: Float)? {
-        guard let lr = env[key]?.split(separator: ",").compactMap({ Float($0) }),
-              let start = lr.first else { return nil }
-        return (start, lr.count > 1 ? lr[1] : start)
-    }
-    // [lambdaSSIM] or LAMBDA_SSIM=<λ> (the env keeps the app's densification).
-    let lambdaSSIM: Float = args.count > 6
-        ? (Float(args[6]) ?? CaptureTraining.AppPreset.lambdaSSIM)
-        : (env["LAMBDA_SSIM"].flatMap { Float($0) } ?? CaptureTraining.AppPreset.lambdaSSIM)
-    MLX.Memory.peakMemory = 0
-    #if os(macOS)
-    // GPU energy is system-wide. If other processes are using the GPU the A/B gets mixed, so check
-    // first.
-    if let idle = gpuEnergyMeter?.idleWatts() {
-        FileHandle.standardError.write(Data(String(format: "[energy] GPU power before training %.2fW%@\n", idle,
-            (idle > 1.0 ? " ⚠️ another process is using the GPU; it will be mixed into the energy values" : "") as NSString).utf8))
-    }
-    #endif
     do {
-        FileHandle.standardError.write(Data("loading \(valsetURL.lastPathComponent)…\n".utf8))
-        var scene = try CaptureDatasetStore.load(from: valsetURL)
-        FileHandle.standardError.write(Data(
-            "loaded \(scene.frames.count) frames, \(scene.sparsePoints.count) sparse points\n".utf8))
-        // POSE_SOURCE=capture: start from ARKit's streamed poses at capture time instead of the
-        // anchors' final poses (frames saved without them keep the anchor pose).
-        if env["POSE_SOURCE"] == "capture" {
-            let withCapture = scene.frames.filter { $0.captureViewmat != nil }.count
-            scene = scene.withFrames(scene.frames.map { f in f.captureViewmat.map(f.withViewmat) ?? f })
-            FileHandle.standardError.write(Data(
-                "POSE_SOURCE=capture: \(withCapture)/\(scene.frames.count) frames use the streamed capture-time pose\n".utf8))
-        }
-        // Default: the app's recommendation for the capture's frame count.
-        let iterations = (args.count > 4 ? Int(args[4]) : nil)
-            ?? CaptureTraining.recommendedIterations(frameCount: scene.frames.count, mvs: true)
-        // [densification] (args[5]) picks one of the `train` strategies. Otherwise
-        // DENSIFY=hybrid (the app's, default) | igsplus (the app's schedule without the dead prune) |
-        // growth | relocate | prune (MCMC, for comparison).
-        let densificationStrategy: (any DensificationStrategy)? = {
-            if args.count > 5 {
-                return parseDensificationKind(args[5], capMax: capMax, iterations: iterations)
-            }
-            let horizon = max(1, iterations)
-            let mode = env["DENSIFY"]?.lowercased() ?? "hybrid"
-            switch mode {
-            case "igsplus", "igs+", "hybrid":
-                var s = CaptureTraining.AppPreset.strategy(iterations: iterations, cap: capMax)
-                if mode != "hybrid" {
-                    s.pruneDeadGaussians = false
-                    s.bloatScaleMultiple = 0
-                }
-                return s
-            case "relocate", "prune":
-                // Fixed count: no growth, dead Gaussians relocated or pruned.
-                let start = max(50, horizon / 60)
-                var s = MCMCStrategy.fixedCount(
-                    refineStartIter: start,
-                    refineStopIter: max(start + 1, (horizon * 4) / 5),
-                    refineEvery: max(50, horizon / 60),
-                    minOpacity: 0.005,
-                    relocateDeadGaussians: mode == "relocate",
-                    pruneDeadGaussians: mode == "prune",
-                    seed: 0)
-                // MCMC_SCALE_LR=<start>[,<end>]: give MCMC a decaying scale LR (for experiments).
-                s.scaleLRSchedule = scaleLRPair("MCMC_SCALE_LR")
-                return s
-            default:
-                // MCMC growth toward capMax.
-                var s = MCMCStrategy(
-                    capMax: capMax,
-                    refineStartIter: max(50, horizon / 20),
-                    refineStopIter: max(100, (horizon * 9) / 10),
-                    refineEvery: max(10, horizon / 60),
-                    minOpacity: 0.005)
-                s.scaleLRSchedule = scaleLRPair("MCMC_SCALE_LR")
-                return s
-            }
-        }()
-        let logErr: (String) -> Void = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
-        let geometry = CaptureTraining.prepareGeometry(
-            scene: scene,
-            // UNDISTORT_MIN_TRACK=2 also uses points seen in only 2 views for distortion estimation
-            // (default 3; for checking when it is rejected for lack of edge observations).
-            lensDistortion: .init(minTrackLength: env["UNDISTORT_MIN_TRACK"].flatMap { Int($0) } ?? 3),
-            // WIDE_LOOP_MODELS=<folder> turns on the experimental wide-angle loop closure
-            wideLoopModels: env["WIDE_LOOP_MODELS"].map { URL(fileURLWithPath: $0) },
-            // MOTION_BLUR_MAX=<px> overrides the motion blur gate (0 = image-based gates only);
-            // FQ_LOG_ALL=1 lists every dropped frame.
-            frameQualityFilter: {
-                var p = CaptureFrameQualityFilter.Parameters()
-                if let v = env["MOTION_BLUR_MAX"].flatMap({ Float($0) }) { p.maxMotionBlurPixels = v }
-                if env["FQ_LOG_ALL"] == "1" { p.logDropLimit = Int.max }
-                return p
-            }(),
-            mvsParameters: {
-                var p = CaptureTraining.MVSMode.mvsParameters
-                // MVS_FVMIN / MVS_M override the number of agreeing views / views in the multi-view
-                // cost, MVS_DEDUP the voxel, MVS_CONF the confidence threshold and MVS_COVIS the lower
-                // bound on reference covisibility (off disables).
-                if env["MVS_FVMIN"] != nil || env["MVS_M"] != nil {
-                    p = CostVolumeMVS.Parameters.mobile3DRecon(
-                        m: env["MVS_M"].flatMap { Int($0) } ?? 5,
-                        voxelDedupSize: p.voxelDedupSize,
-                        fusionConsistency: CostVolumeMVS.FusionConsistency(
-                            vMin: env["MVS_FVMIN"].flatMap { Int($0) } ?? 3),
-                        refSelection: p.refSelection)
-                }
-                if let d = env["MVS_DEDUP"].flatMap({ Float($0) }) { p.voxelDedupSize = d }
-                if let c = env["MVS_CONF"].flatMap({ Float($0) }) { p.confidenceThreshold = c }
-                if let c = env["MVS_COVIS"] { p.refSelection.minCovisibility = mvsCovisibility(c) }
-                // MVS_BAND=<factor>:<hypotheses>:<halfWidth> (the app: 4:8:0.06): coarse-to-fine MVS,
-                // the whole range at 1/factor of MVS_DOWNSCALE's resolution, then a narrow band;
-                // MVS_BAND=0 one pass (use MVS_DOWNSCALE=4 for the former default).
-                if let v = env["MVS_BAND"], ["0", "off", "no", "false"].contains(v.lowercased()) {
-                    p.bandRefinement = nil
-                } else if let v = env["MVS_BAND"] {
-                    let f = v.split(separator: ":").map(String.init)
-                    p.bandRefinement = CostVolumeMVS.BandRefinement(
-                        factor: f.count > 0 ? Int(f[0]) ?? 2 : 2,
-                        hypotheses: f.count > 1 ? Int(f[1]) ?? 16 : 16,
-                        halfWidth: f.count > 2 ? Float(f[2]) ?? 0.04 : 0.04)
-                }
-                return p
-            }(),
-            // MVS_DOWNSCALE=<s>: downscale MVS input to 1/s. Unset = auto (long side ~640px), 1 =
-            // full size.
-            mvsDownscale: env["MVS_DOWNSCALE"].flatMap { Int($0) },
-            // POSE_DUMP=<path.json> writes poses before and after BA (for evaluating pose
-            // accuracy).
-            poseDumpURL: env["POSE_DUMP"].map { URL(fileURLWithPath: $0) },
-            // POSE_SOURCE=arkit: MVS and training use the ARKit poses instead of the BA poses
-            // (BA still runs, for the frame set and lens undistortion).
-            revertToARKitPoses: env["POSE_SOURCE"]?.lowercased() == "arkit",
-            log: logErr)
-        let result = try CaptureTraining.train(
-            geometry: geometry,
-            iterations: iterations,
-            // TILE_SIZE=<px>: rasterizer tile size (the app's by default).
-            tileSize: env["TILE_SIZE"].flatMap { Int($0) } ?? CaptureTraining.AppPreset.tileSize,
-            strategy: densificationStrategy,
-            // REG=<w>: overrides the opacity / scale regularization weight.
-            opacityReg: env["REG"].flatMap { Float($0) } ?? CaptureTraining.AppPreset.regularization,
-            scaleReg: env["REG"].flatMap { Float($0) } ?? CaptureTraining.AppPreset.regularization,
-            lambdaSSIM: lambdaSSIM,
-            // SH_LR=<lr>: overrides the view-dependent SH learning rate.
-            shNLR: env["SH_LR"].flatMap { Float($0) } ?? CaptureTraining.AppPreset.shNLearningRate,
-            // EVAL_HOLDOUT=N: holds out 1 in N images from training and logs held-out PSNR.
-            evalHoldoutEvery: env["EVAL_HOLDOUT"].flatMap { Int($0) } ?? 0,
-            // EVAL_HOLDOUT_ALL=1: take the held-out views from all frames before thinning to
-            // VIEW_CAP, so the held-out set is the same for every VIEW_CAP.
-            evalHoldoutBeforeViewSelection: ["1", "on", "yes", "true"].contains(
-                env["EVAL_HOLDOUT_ALL"]?.lowercased() ?? ""),
-            // EVAL_RAW=1: also evaluates held-out on the images as captured (compares with/without
-            // undistortion against the same ground truth).
-            evalAgainstCapturedImages: ["1", "on", "yes", "true"].contains(env["EVAL_RAW"]?.lowercased() ?? ""),
-            replayKMax: CaptureTraining.AppPreset.replayKMax,
-            // INIT_CAP=<n>: initial Gaussian count cap (default 5/6 of CAP_MAX, as in the app).
-            // VIEW_CAP=<n>: cap on training views (0 = all frames). Default: the app's 0.4 view/frame,
-            // at least 120.
-            trainingViewCap: env["VIEW_CAP"].flatMap { Int($0) },
-            maxInitGaussians: env["INIT_CAP"].flatMap { Int($0) }
-                ?? CaptureTraining.AppPreset.initialGaussianCap(cap: capMax),
-            // SEED_ALLOC=confidence: per cell keep MVS or LiDAR by mean confidence and cap per cell
-            // (SEED_CELL_PX=<pixels across>, default 16; SEED_LIDAR_WEIGHT=<w>, default 1).
-            seedAllocation: env["SEED_ALLOC"]?.lowercased() == "confidence"
-                ? .confidence(cellPixels: env["SEED_CELL_PX"].flatMap { Float($0) } ?? 16,
-                              lidarWeight: env["SEED_LIDAR_WEIGHT"].flatMap { Float($0) } ?? 1)
-                : .even,
-            // LIDAR_COLOR=0: leave the LiDAR seed points mid-grey (colored from the images as in the
-            // app).
-            lidarColors: env["LIDAR_COLOR"] != "0",
-            // SURFACE_MASK=0: pixels where LiDAR or MVS measured a surface may be background again
-            // (as in the app they are kept out of the background mask and their alpha is pulled to
-            // 1). MVS_SURFACE=0 / LIDAR_SURFACE=0: LiDAR / MVS alone marks them. SURFACE_ALPHA=<w>:
-            // weight of the pull to 1 (0 disables it).
-            surfaceMask: env["SURFACE_MASK"] != "0",
-            mvsSurfaceMask: env["MVS_SURFACE"] != "0",
-            lidarSurfaceMask: env["LIDAR_SURFACE"] != "0",
-            // SPARSE_SURFACE=0: the sparse points do not mark measured surface.
-            sparseSurfaceMask: env["SPARSE_SURFACE"] != "0",
-            // SPARSE_SEED=0: no BA points fill the seed's MVS / LiDAR gaps.
-            sparseSeed: env["SPARSE_SEED"] != "0",
-            surfaceAlphaWeight: env["SURFACE_ALPHA"].flatMap { Float($0) } ?? 0.15,
-            // C2F=<fraction>: share of iterations at 1/C2F_FACTOR of the captured resolution.
-            // FINE_RES=<num>/<den> | full: resolution of the rest. The defaults are the app's (0.5,
-            // 1/3 and 2/3: the coarse phase is half the fine resolution); with FINE_RES the coarse
-            // factor is 2.
-            coarseToFineFactor: env["C2F_FACTOR"].flatMap { Int($0) }
-                ?? (env["FINE_RES"] == nil ? CaptureTraining.AppPreset.coarseToFineFactor : 2),
-            coarseToFineFraction: env["C2F"].flatMap { Float($0) } ?? CaptureTraining.AppPreset.coarseToFineFraction,
-            fineResample: {
-                if let v = env["FINE_RES"] {
-                    if v.lowercased() == "full" { return (1, 1) }
-                    let p = v.split(separator: "/").compactMap { Int($0) }
-                    if p.count == 2, p[0] > 0, p[1] >= p[0] { return (p[0], p[1]) }
-                }
-                return CaptureTraining.AppPreset.fineResample
-            }(),
-            // FINAL_RES=<num>/<den> | full | off with FINAL_FRAC=<fraction>: the last fraction of
-            // the iterations at that resolution (the app's by default).
-            finalResample: {
-                let preset = CaptureTraining.AppPreset.finalResample
-                guard let v = env["FINAL_RES"] else {
-                    guard let f = env["FINAL_FRAC"].flatMap({ Float($0) }) else { return preset }
-                    return preset.map { (f, $0.num, $0.den) }
-                }
-                if v.lowercased() == "off" { return nil }
-                let frac = env["FINAL_FRAC"].flatMap { Float($0) } ?? preset?.fraction ?? 0.25
-                if v.lowercased() == "full" { return (frac, 1, 1) }
-                let p = v.split(separator: "/").compactMap { Int($0) }
-                return p.count == 2 && p[0] > 0 && p[1] >= p[0] ? (frac, p[0], p[1]) : nil
-            }(),
-            outputPLY: outputPLY,
-            // SEED_PLY=<path>: writes the pre-training seed point cloud + cameras.
-            seedInspectionPLY: env["SEED_PLY"].map { URL(fileURLWithPath: $0) },
-            // Geometric regularization (G³S surface depth with normal consistency and the MVS
-            // depth), on as in the app; GEO_REG=0 turns it off. GEO_WN / GEO_WMVS weights,
-            // GEO_START fraction, GEO_EVERY, GEO_PROFILE gof|solid, GEO_DEPTH_ITERS,
-            // GEO_SAMPLE_WIDTH, GEO_PROFILE_STAGES=1.
-            geometryRegularization: {
-                if ["0", "off", "no", "false"].contains(env["GEO_REG"]?.lowercased() ?? "") { return nil }
-                guard var g = CaptureTraining.AppPreset.geometryRegularization else { return nil }
-                if let v = env["GEO_WN"].flatMap({ Float($0) }) { g.normalWeight = v }
-                if let v = env["GEO_WMVS"].flatMap({ Float($0) }) { g.mvsDepthWeight = v }
-                // GEO_MVS_TRUNC=<r>: leave samples more than r (relative) off the MVS depth out of its loss.
-                if let v = env["GEO_MVS_TRUNC"].flatMap({ Float($0) }) { g.mvsTruncation = v > 0 ? v : nil }
-                if let v = env["GEO_START"].flatMap({ Float($0) }) { g.startFraction = v }
-                if let v = env["GEO_EVERY"].flatMap({ Int($0) }) { g.every = max(1, v) }
-                if env["GEO_PROFILE"] == "gof" { g.depth.profile = .opacityField }
-                if let v = env["GEO_DEPTH_ITERS"].flatMap({ Int($0) }) { g.depth.bisectionIterations = v }
-                if let v = env["GEO_SAMPLE_WIDTH"].flatMap({ Int($0) }) { g.sampleWidth = v }
-                GeometryRegularization.profileStages = env["GEO_PROFILE_STAGES"] == "1"
-                return g
-            }(),
-            // Per-frame exposure / white balance gains (on as in the app; PHOTO_GAIN=0 turns them off).
-            // PHOTO_GAIN_START fraction of iterations before they are fitted, PHOTO_GAIN_RATE, and
-            // PHOTO_GAIN_MAX (stops) the bound.
-            photometricGains: {
-                if ["0", "off", "no", "false"].contains(env["PHOTO_GAIN"]?.lowercased() ?? "") { return nil }
-                var g = CaptureTraining.AppPreset.photometricGains ?? PhotometricGainConfig()
-                if let v = env["PHOTO_GAIN_START"].flatMap({ Float($0) }) { g.startFraction = v }
-                if let v = env["PHOTO_GAIN_RATE"].flatMap({ Float($0) }) { g.rate = v }
-                if let v = env["PHOTO_GAIN_MAX"].flatMap({ Float($0) }) { g.maxLogGain = v * Float(log(2.0)) }
-                return g
-            }(),
-            log: logErr
-        )
-        // With EVAL_HOLDOUT the meshes leave out the MVS depth of the held-out views too, so
-        // `mesh-eval` compares them on views none of them saw.
-        // The split is also written to <output>.split.json for mesh-eval / gs-mesh (EVAL_SPLIT).
-        let holdoutEvery = env["EVAL_HOLDOUT"].flatMap { Int($0) } ?? 0
-        var heldOutViews: Set<[Float]> = []
-        if holdoutEvery > 1 {
-            let split = CaptureTraining.evaluationSplit(
-                geometry: geometry, holdoutEvery: holdoutEvery,
-                trainingViewCap: env["VIEW_CAP"].flatMap { Int($0) },
-                holdoutBeforeSelection: ["1", "on", "yes", "true"].contains(env["EVAL_HOLDOUT_ALL"]?.lowercased() ?? ""))
-            heldOutViews = Set(split.heldOut.map(\.viewmat))
-            try EvaluationSplit.write(
-                training: split.training, heldOut: split.heldOut,
-                to: outputPLY.deletingPathExtension().appendingPathExtension("split.json"))
-        }
-        // MESH_OBJ=<path.obj>: after training, build the mesh as the app does
-        // (MESH_* knobs in MeshCapture.swift).
-        if let meshOBJ = env["MESH_OBJ"].map({ URL(fileURLWithPath: $0) }),
-           !(try writeCaptureMesh(geometry: geometry, session: result.session,
-                                  sourceName: valsetURL.lastPathComponent,
-                                  to: meshOBJ, excluding: heldOutViews, log: logErr)) {
-            logErr("mesh: no surface reconstructed")
-        }
-        // BENCH_STAGES=1: GPU energy of the parts of a step on the trained model (StepBenchmark.swift).
-        if env["BENCH_STAGES"] == "1", let session = result.session {
-            TrainingDriver.benchmarkStepStages(session: session, log: logErr)
-        }
-        // MESH_HYBRID / MESH_GOF / MESH_GS_TSDF: meshes using the trained Gaussians (MeshCapture.swift).
-        if let session = result.session {
-            _ = try writeGaussianMeshes(
-                model: session.trainer.model, cameras: session.views.map(\.camera),
-                shDegree: session.maxShDegree, geometry: geometry,
-                sourceName: valsetURL.lastPathComponent, excluding: heldOutViews, log: logErr)
-        }
-        let finalLoss = result.lossHistory.last ?? -1
-        let mem = MLX.Memory.snapshot()
-        let mb = { (b: Int) in String(format: "%.1f", Double(b) / (1024 * 1024)) }
-        print("done: \(result.gaussianCount) gaussians, \(result.viewCount) views, "
-            + "final loss \(finalLoss)")
-        print("wrote \(outputPLY.path)")
-        print("GPU mem: peak=\(mb(mem.peakMemory))M  active=\(mb(mem.activeMemory))M")
+        try runInstantGSTrain(Array(args.dropFirst(2)))
     } catch {
-        print("train-capture failed: \(error)")
+        print("\(args[1]) failed: \(error)")
+        exit(1)
+    }
+
+case "instantgs-capture-scene":
+    // The app's in-memory InstantGS scene against export-colmap + InstantGSScene.load (InstantGSCaptureScene.swift).
+    guard args.count >= 3 else {
+        print("usage: splatelier instantgs-capture-scene <dataset.valset> [scratchDir] [exportDir]")
+        exit(1)
+    }
+    do {
+        try runInstantGSCaptureSceneCheck(
+            valsetURL: URL(fileURLWithPath: args[2]),
+            scratchDir: args.count > 3 ? URL(fileURLWithPath: args[3]) : nil,
+            exportDir: args.count > 4 ? URL(fileURLWithPath: args[4]) : nil,
+            log: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
+    } catch {
+        print("instantgs-capture-scene failed: \(error)")
         exit(1)
     }
 
@@ -643,6 +303,21 @@ case "compare-views":
         exit(1)
     }
 
+case "floater-eval":
+    // Floating alpha in front of the held-out views' MVS depth (FloaterEvaluation.swift).
+    guard args.count >= 5 else {
+        print("usage: splatelier floater-eval <dataset.valset> <outDir> [label=]<model.ply>...  (EVAL_SPLIT / EVAL_HOLDOUT)")
+        exit(1)
+    }
+    do {
+        try runFloaterEvaluation(valsetURL: URL(fileURLWithPath: args[2]), outDir: URL(fileURLWithPath: args[3]),
+                                 modelSpecs: Array(args[4...]),
+                                 log: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
+    } catch {
+        print("floater-eval failed: \(error)")
+        exit(1)
+    }
+
 case "holdout-views":
     // Two trained PLYs compared view by view on the held-out views (SplatHoldoutViews.swift).
     guard args.count >= 6 else {
@@ -661,7 +336,7 @@ case "holdout-views":
 case "gs-mesh":
     // Meshes from an already trained PLY, without training (MeshCapture.swift).
     guard args.count >= 4 else {
-        print("usage: splatelier gs-mesh <dataset.valset> <trained.ply>  (MESH_OBJ / MESH_HYBRID / MESH_GOF / MESH_GS_TSDF)")
+        print("usage: splatelier gs-mesh <dataset.valset> <trained.ply>  (MESH_OBJ / MESH_APP / MESH_CAMERAS_OUT)")
         exit(1)
     }
     do {
@@ -670,6 +345,22 @@ case "gs-mesh":
             log: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
     } catch {
         print("gs-mesh failed: \(error)")
+        exit(1)
+    }
+
+case "mesh-app":
+    // The app's mesh from a trained PLY and gs-mesh's MESH_CAMERAS_OUT, without intake / BA / MVS (MeshApp.swift).
+    guard args.count >= 5 else {
+        print("usage: splatelier mesh-app <cameras.json> <trained.ply> <out.obj>  (MESH_* / GOF_* knobs)")
+        exit(1)
+    }
+    do {
+        try runMeshAppCommand(
+            camerasURL: URL(fileURLWithPath: args[2]), plyURL: URL(fileURLWithPath: args[3]),
+            outputOBJ: URL(fileURLWithPath: args[4]),
+            log: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
+    } catch {
+        print("mesh-app failed: \(error)")
         exit(1)
     }
 
@@ -685,8 +376,10 @@ case "dump-sparse":
         let logErr: (String) -> Void = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
         let scene = try CaptureDatasetStore.load(from: valsetURL)
         logErr("loaded \(scene.frames.count) frames, \(scene.sparsePoints.count) raw sparse points")
-        // Same BA as training.
-        let refined = CaptureBA.refine(scene: scene, log: logErr)
+        // Training's BA, without its lens distortion.
+        let refined = try CaptureBA.refine(
+            scene: scene, guidedTracks: guidedTracksSetting() == true ? .init() : nil,
+            principalPointSigma: principalPointSigmaSetting(), sparseFeatures: sparseFeaturesSetting(), log: logErr)
         let pts: [SIMD3<Float>] = (refined.baRefinedPoints?.isEmpty == false)
             ? refined.baRefinedPoints! : scene.sparsePoints
         guard !pts.isEmpty else { print("dump-sparse: no sparse points"); exit(1) }
@@ -702,6 +395,35 @@ case "dump-sparse":
             + "\(refined.baRefinedPoints?.count ?? 0), raw \(scene.sparsePoints.count)) to \(outputPLY.path)")
     } catch {
         print("dump-sparse failed: \(error)")
+        exit(1)
+    }
+
+case "export-colmap":
+    // The views train-capture trains on as a COLMAP scene for another trainer (ColmapExport.swift).
+    guard args.count >= 4 else {
+        print("usage: splatelier export-colmap <dataset.valset> <outDir>  (EVAL_HOLDOUT / EVAL_SPLIT / VIEW_CAP)")
+        exit(1)
+    }
+    do {
+        try runColmapExport(valsetURL: URL(fileURLWithPath: args[2]), outDir: URL(fileURLWithPath: args[3]),
+                            log: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
+    } catch {
+        print("export-colmap failed: \(error)")
+        exit(1)
+    }
+
+case "eval-holdout":
+    // Models trained on an export-colmap scene, scored on its held-out views (ColmapExport.swift).
+    guard args.count >= 4 else {
+        print("usage: splatelier eval-holdout <exportDir> <model.ply | renders dir>...  (EVAL_SET / EVAL_PNG)")
+        exit(1)
+    }
+    do {
+        try runHoldoutEvaluation(exportDir: URL(fileURLWithPath: args[2]),
+                                 modelURLs: args[3...].map { URL(fileURLWithPath: $0) },
+                                 log: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
+    } catch {
+        print("eval-holdout failed: \(error)")
         exit(1)
     }
 
@@ -814,51 +536,9 @@ case "view-cad":
     #endif
 
 case "train-view":
-    guard args.count >= 3 else { usage(); exit(1) }
-    let dir = URL(fileURLWithPath: args[2])
-    let iterations = args.count > 3 ? (Int(args[3]) ?? 500) : 500
-    let maxDim = args.count > 4 ? (Int(args[4]) ?? 512) : 512
-    let maxPoints = args.count > 5 ? (Int(args[5]) ?? 30_000) : 30_000
-    let outputPLY: URL? = args.count > 6 ? URL(fileURLWithPath: args[6]) : nil
-    let capMax = args.count > 7 ? (Int(args[7]) ?? 1_000_000) : 1_000_000
-    // args[8]=[init], args[9]=[replayCache]
-    let initKind = args.count > 8 ? parseInitKind(args[8]) : .gsplatIsotropic
-    let useReplayCache = args.count > 9 ? parseReplayCache(args[9]) : false
-    let snapshotEvery = max(1, iterations / 60)
-    #if os(macOS)
-    MainActor.assumeIsolated {
-        SplatViewerApp.runLive(title: "splatelier — \(dir.lastPathComponent)") { box in
-            // Scale to the horizon, as in train.
-            let strategy = MCMCStrategy.scaled(iterations: iterations, capMax: capMax)
-            do {
-                _ = try TrainingDriver.trainColmap(
-                    sceneDirectory: dir,
-                    iterations: iterations,
-                    maxImageDimension: maxDim,
-                    maxPoints: maxPoints,
-                    strategy: strategy,
-                    opacityReg: 0.01,
-                    scaleReg: 0.01,
-                    initKind: initKind,
-                    useReplayCache: useReplayCache,
-                    outputPLY: outputPLY,
-                    onSnapshot: { model, it in
-                        if it % snapshotEvery == 0 || it == iterations - 1 {
-                            box.publish(modelToSplatPoints(model))
-                        }
-                    },
-                    log: { msg in FileHandle.standardError.write(Data((msg + "\n").utf8)) }
-                )
-                print("train-view: training complete")
-            } catch {
-                print("train-view: training failed: \(error)")
-            }
-        }
-    }
-    #else
-    print("train-view is only supported on macOS")
-    exit(1)
-    #endif
+    print("train-view is gone with the trainer it showed: train with `splatelier train <colmap_scene_dir> <output.ply>`, "
+          + "then open the result with `splatelier view <output.ply>`")
+    exit(2)
 
 case "capture":
     guard args.count >= 4 else { usage(); exit(1) }
@@ -911,6 +591,9 @@ case "render":
         print("render failed: \(error)"); exit(1)
     }
 
+case "haze-splats":   // which splats of a trained PLY are haze (HazeSplats)
+    HazeCommand.run(Array(args.dropFirst(2)))
+
 case "render-poses":
     // Renders a trained PLY from the poses of a POSE_DUMP json (the BA poses training used) at the
     // given frames of the dump (0-based, time order), to compare with the frames' photos.
@@ -940,6 +623,31 @@ case "render-poses":
     } catch {
         print("render-poses failed: \(error)"); exit(1)
     }
+
+case "render-path":
+    // A trained model and its mesh along a camera path, as the app's viewer draws them (RenderPath.swift).
+    guard args.count >= 5 else {
+        print("usage: splatelier render-path <cameras.json> <outDir> [splats=<ply>] [mesh=<obj>] [shaded=<obj>]")
+        exit(1)
+    }
+    #if os(macOS)
+    Task { @MainActor in
+        do {
+            try await runRenderPath(
+                camerasURL: URL(fileURLWithPath: args[2]), outDir: URL(fileURLWithPath: args[3]),
+                layers: Array(args[4...]),
+                log: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
+            exit(0)
+        } catch {
+            print("render-path failed: \(error)")
+            exit(1)
+        }
+    }
+    RunLoop.main.run()
+    #else
+    print("render-path is only supported on macOS")
+    exit(1)
+    #endif
 
 case "stats":
     // Prints per-gaussian opacity / color / scale distributions of a PLY.

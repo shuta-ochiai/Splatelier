@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // ViewModel that runs `CaptureTraining.train` on a background queue and streams logs and progress
@@ -7,6 +7,7 @@
 // SWIFT_STRICT_CONCURRENCY=minimal).
 
 import Foundation
+import Metal
 import UIKit
 import MLX
 import SplatViewerKit
@@ -14,56 +15,68 @@ import SplatViewerKit
 @preconcurrency import Capture
 
 /// Snapshot of the settings at training start (`<base>.settings.json`). Shown in Library's settings
-/// sheet.
+/// sheet. The app trains with InstantGS; the fields that only the earlier trainer had (the
+/// strategy and the "Advanced" section) stay for the captures earlier versions trained with it, and
+/// are nil in new records.
 struct TrainingSettingsRecord: Codable {
     let version: Int
     let frameCount: Int
     let iterations: Int
     let gaussianCap: Int
     let lambdaSSIM: Float
-    let strategy: String
+    var strategy: String? = nil
     let background: String
-    let mcmcDensification: Bool
-    let fixedCountDeadMode: String
-    let coarseToFinePercent: Int
-    let fineResPercent: Int
+    var mcmcDensification: Bool? = nil
+    var fixedCountDeadMode: String? = nil
+    var coarseToFinePercent: Int? = nil
+    var fineResPercent: Int? = nil
     let excludeARKitRaw: Bool
     let includeSparse: Bool
     let frameQualityFilter: Bool
     /// Present only in records from before the automatic switch (replayCacheMode) was introduced.
-    let useReplayCache: Bool?
-    /// rawValue of `ReplayCacheMode`, e.g. "on". nil in records from before it was introduced.
-    let replayCacheMode: String?
-    let replayKMax: Int
-    let useMCMCReg: Bool
-    let useEarlySH: Bool
-    let useHighPrune: Bool
-    let enableAnchorReg: Bool
+    var useReplayCache: Bool? = nil
+    /// "on", "off" or "thermal". nil in records from before it was introduced.
+    var replayCacheMode: String? = nil
+    var replayKMax: Int? = nil
+    var useMCMCReg: Bool? = nil
+    var useEarlySH: Bool? = nil
+    var useHighPrune: Bool? = nil
+    var enableAnchorReg: Bool? = nil
     let enableMVS: Bool?
-    let opticalFlowWeighting: Bool?
-    /// Experimental wide-angle loop closure with FlexGlue. nil in records from before it was added.
+    /// Only the earlier trainer weighted its frames.
+    var opticalFlowWeighting: Bool? = nil
+    /// Wide-angle loop closure with FlexGlue. nil in records from before it was added.
     let wideLoopClosure: Bool?
     let maxShDegree: Int?
     /// App version that trained it, e.g. "0.1.0" ("0.1.0 (1)" in older records, with the build
     /// number). nil in records from before it was added.
     let appVersion: String?
+    /// The trainer: "InstantGS (app variant)"; in older records "Splatelier", "InstantGS (experimental)"
+    /// or "InstantGS app variant (experimental)", or nil from before there was a choice (Splatelier's
+    /// trainer).
+    let trainer: String?
 
-    private var replayCacheText: String {
+    private func replayCacheText(kMax: Int) -> String {
         // "thermal" (switching by thermal state) is no longer a mode, but older records may have it.
-        if replayCacheMode == "thermal" { return "Auto (thermal, K=\(replayKMax))" }
-        switch replayCacheMode.flatMap(ReplayCacheMode.init(rawValue:)) {
-        case .on: return "ON (K=\(replayKMax))"
-        case .off: return "OFF"
-        case nil: return useReplayCache == false ? "OFF" : "ON (K=\(replayKMax))"
+        if replayCacheMode == "thermal" { return "Auto (thermal, K=\(kMax))" }
+        switch replayCacheMode {
+        case "on": return "ON (K=\(kMax))"
+        case "off": return "OFF"
+        default: return useReplayCache == false ? "OFF" : "ON (K=\(kMax))"
         }
     }
 
-    /// List of (section heading, [(item, value)]) for display.
+    /// List of (section heading, [(item, value)]) for display. Settings the record does not have (see
+    /// the type) are left out, and with them an empty section.
     var displaySections: [(title: String, rows: [(label: String, value: String)])] {
         func onOff(_ b: Bool) -> String { b ? "ON" : "OFF" }
+        func rows(_ all: [(String, String?)]) -> [(label: String, value: String)] {
+            all.compactMap { label, value in value.map { (label, $0) } }
+        }
         return [
-            ("Basics", [
+            ("Basics", rows([
                 ("App version", appVersion ?? "-"),
+                ("Trainer", trainer ?? "Splatelier"),
                 ("Frames", "\(frameCount)"),
                 ("Iterations", "\(iterations)"),
                 ("Gaussian cap", gaussianCap >= 1000 ? "\(gaussianCap / 1000)k" : "\(gaussianCap)"),
@@ -71,57 +84,27 @@ struct TrainingSettingsRecord: Codable {
                 ("Strategy", strategy),
                 ("Background", background),
                 ("SH degree", maxShDegree.map { "\($0)" } ?? "-"),
-            ]),
-            ("Seed", [
+            ])),
+            ("Seed", rows([
                 ("MVS mode", onOff(enableMVS ?? false)),
                 ("Exclude ARKit raw", onOff(excludeARKitRaw)),
                 ("Exclude sparse", onOff(!includeSparse)),
                 ("Frame quality filter", onOff(frameQualityFilter)),
-                ("Optical flow weighting", opticalFlowWeighting.map(onOff) ?? "-"),
-                ("Wide-angle loop closure (experimental)", wideLoopClosure.map(onOff) ?? "-"),
-            ]),
-            ("Advanced", [
-                ("MCMC densification", onOff(mcmcDensification)),
+                ("Optical flow weighting", opticalFlowWeighting.map(onOff)),
+                ("Wide-angle loop closure", wideLoopClosure.map(onOff) ?? "-"),
+            ])),
+            ("Advanced", rows([
+                ("MCMC densification", mcmcDensification.map(onOff)),
                 ("MCMC dead handling", fixedCountDeadMode),
-                ("Coarse-to-fine", "\(coarseToFinePercent)%"),
-                ("Fine resolution", "\(fineResPercent)%"),
-                ("Replay cache", replayCacheText),
-                ("MCMC regularization", onOff(useMCMCReg)),
-                ("Early SH", onOff(useEarlySH)),
-                ("Higher prune threshold", onOff(useHighPrune)),
-                ("Anchor regularization", onOff(enableAnchorReg)),
-            ]),
-        ]
-    }
-}
-
-/// Training result metrics (`<base>.metrics.json`), for comparing runs. Not written where
-/// `AppFeatures.developerInfo` is off (the App Store build), which keeps only what it shows.
-struct CaptureMetricsRecord: Codable {
-    let version: Int
-    let finalSmoothLoss: Float   // Rolling mean over the trailing window (same as "smooth" in the log)
-    let iterations: Int
-    let gaussianCount: Int
-}
-
-enum CaptureMetricsStore {
-    static func sidecarURL(for fileURL: URL) -> URL {
-        fileURL.deletingPathExtension().appendingPathExtension("metrics.json")
-    }
-
-    static func save(_ record: CaptureMetricsRecord, for fileURL: URL) {
-        guard AppFeatures.developerInfo else { return }
-        if let data = try? JSONEncoder().encode(record) {
-            try? data.write(to: sidecarURL(for: fileURL), options: .atomic)
-        }
-    }
-
-    static func load(for fileURL: URL) -> CaptureMetricsRecord? {
-        guard let data = try? Data(contentsOf: sidecarURL(for: fileURL)),
-              let record = try? JSONDecoder().decode(CaptureMetricsRecord.self, from: data),
-              record.version == 1
-        else { return nil }
-        return record
+                ("Coarse-to-fine", coarseToFinePercent.map { "\($0)%" }),
+                ("Fine resolution", fineResPercent.map { "\($0)%" }),
+                ("Replay cache", replayKMax.map(replayCacheText)),
+                ("MCMC regularization", useMCMCReg.map(onOff)),
+                ("Early SH", useEarlySH.map(onOff)),
+                ("Higher prune threshold", useHighPrune.map(onOff)),
+                ("Anchor regularization", enableAnchorReg.map(onOff)),
+            ])),
+        ].filter { !$0.rows.isEmpty }
     }
 }
 
@@ -159,13 +142,13 @@ final class TrainingViewModel: ObservableObject {
 
     enum Phase {
         case idle
-        case running(iter: Int, latestLoss: Float?)
-        case completed(plyURL: URL, logURL: URL?, gaussianCount: Int, finalLoss: Float?)
+        case running(iter: Int)
+        case completed(plyURL: URL, logURL: URL?, gaussianCount: Int)
         case failed(String)
     }
 
     /// Mesh generation state (independent of the training phase; runs automatically after
-    /// training and after continued training).
+    /// training).
     enum MeshPhase {
         case idle
         case running
@@ -177,7 +160,6 @@ final class TrainingViewModel: ObservableObject {
     @Published private(set) var meshPhase: MeshPhase = .idle
     /// Log of the last mesh generation (shared with the training log).
     @Published private(set) var meshLogURL: URL?
-    @Published var iterations: Int = 3000
     @Published private(set) var elapsedSec: Double = 0
     @Published private(set) var peakMemoryBytes: Int = 0
     @Published private(set) var activeMemoryBytes: Int = 0
@@ -189,22 +171,39 @@ final class TrainingViewModel: ObservableObject {
     @Published private(set) var thermalPaused: Bool = false
     /// Whether it is running slowed down with a lower duty cycle at thermalState=.serious.
     @Published private(set) var thermalThrottled: Bool = false
-    /// Iteration count of the running training (denominator of the progress bar). +N for continue
-    /// training.
-    @Published private(set) var runningTotalIterations: Int = 0
-    /// Cumulative iteration count including continue training.
-    @Published private(set) var cumulativeIterations: Int = 0
+    /// What the app trains with: InstantGS's app variant (`AppPreset.instantGS`), with its own fixed
+    /// iteration count and `gaussianCap`. Unattended runs can set
+    /// `SPLATELIER_INSTANTGS_ITERS=<count>` (that many iterations, upstream's schedule scaled to it) and the
+    /// switches of `applyProfilingSwitches`.
+    private var instantGS: (options: InstantGSOptions, variant: InstantGSVariant) {
+        let (options, preset) = CaptureTraining.AppPreset.instantGS(gaussianCap: gaussianCap)
+        var variant = preset
+        Self.applyProfilingSwitches(AppFeatures.developerEnvironment)
+        variant.iterations = Self.developerIterations
+        return (options, variant)
+    }
+    /// What unattended runs log about the training's GPU time on a device:
+    /// `SPLATELIER_INSTANTGS_GEO_PROFILE=<1|2|3>` the geometric regularization's per draw size and stage (2: per
+    /// kernel; 3: also compared with the MLX path's kernels; `InstantGSGeometryRegularizer.profileLevel`),
+    /// `SPLATELIER_INSTANTGS_GPU_TIMES=1` the longest command buffers and encoders (`InstantGSProfiler.logsLongest`),
+    /// `SPLATELIER_INSTANTGS_PROFILE=1` the time per kernel and the GPU's idle time (`InstantGSProfiler.logsKernels`).
+    private static func applyProfilingSwitches(_ env: [String: String]) {
+        if let level = env["SPLATELIER_INSTANTGS_GEO_PROFILE"].flatMap({ Int($0) }) {
+            InstantGSGeometryRegularizer.profileLevel = level
+        }
+        if env["SPLATELIER_INSTANTGS_GPU_TIMES"] == "1" { InstantGSProfiler.logsLongest = true }
+        if env["SPLATELIER_INSTANTGS_PROFILE"] == "1" { InstantGSProfiler.logsKernels = true }
+    }
+    private static let developerIterations = AppFeatures.developerEnvironment["SPLATELIER_INSTANTGS_ITERS"]
+        .flatMap { Int($0) }.flatMap { $0 >= 100 ? $0 : nil }
+    /// Iteration count of a training (denominator of the progress bar).
+    static let trainingIterations = developerIterations ?? CaptureTraining.AppPreset.instantGS().options.iterations
 
-    /// Resumable session for continue training (holds the trainer and Adam state, in memory only).
-    /// Discarded by a new start(). The continue training button is shown only while non-nil.
-    private var resumableSession: TrainingDriver.ResumableTrainingSession?
-    /// Output destination that continue training overwrites (fixed at the first training).
+    /// The trained model for the Gaussian-surface mesh. Discarded by a new start().
+    private var meshSource: TrainingDriver.GaussianMeshSource?
+    /// The trained PLY and its log, for the viewer that opens when the mesh is done.
     private var lastOutputPLY: URL?
-    private var lastThumbnailPNG: URL?
     private var lastLogURL: URL?
-    /// Smooth window for metrics (= max(20, frameCount)).
-    private var lastSmoothWindow: Int = 20
-    static let continueIterationCount = 500
 
     private let scene: CapturedScene
     /// Intake, BA and MVS of the capture: training builds it and mesh generation (only after
@@ -218,37 +217,18 @@ final class TrainingViewModel: ObservableObject {
     private let preserveDataset: Bool
     private let trainQueue = DispatchQueue(label: "io.github.shuta-ochiai.splatelier.train",
                                             qos: .userInitiated)
-    /// Cap on the Gaussian count (peak), the only training setting on the screen; everything else
-    /// is the app's configuration (`CaptureTraining.AppPreset`). The densification ceiling; the
-    /// initialization uses 5/6 of it (`AppPreset.initialGaussianCap`).
-    @Published var gaussianCap = TrainingViewModel.loadGaussianCap() {
-        didSet {
-            if gaussianCap != oldValue { UserDefaults.standard.set(gaussianCap, forKey: Self.gaussianCapKey) }
-        }
-    }
-    /// Do not change the key: it carries over existing users' saved value.
-    private nonisolated static let gaussianCapKey = "train.gaussianCap"
-
-    private nonisolated static func loadGaussianCap() -> Int {
-        let defaults = UserDefaults.standard
-        let preset = CaptureTraining.AppPreset.defaultGaussianCap
-        // Without the setting on screen, a value saved by an earlier build must not linger.
-        guard AppFeatures.trainingSettings, defaults.object(forKey: gaussianCapKey) != nil else { return preset }
-        let saved = defaults.integer(forKey: gaussianCapKey)
-        // 200k was removed from the choices; reset it to the default (prevents the picker from
-        // showing no selection).
-        return saved == 200_000 ? preset : saved
-    }
+    /// Cap on the Gaussian count. Densification stops once it is reached (a soft cap: the step that reaches
+    /// it can end somewhat above); the initialization uses at most 5/6 of it (`AppPreset.initialGaussianCap`).
+    private let gaussianCap = CaptureTraining.AppPreset.defaultGaussianCap
     /// Display name (optional). From a validation dataset it inherits that name; finalized in the
     /// naming popup on completion (and with the viewer's rename button).
     @Published var captureName: String = ""
-    /// Naming popup, shown when the first training's mesh is done.
+    /// Naming popup, shown when the training's mesh is done.
     @Published var showNamePrompt = false
-    /// The first training finished and has not asked for a name yet ("Train more" never asks).
+    /// Training finished and has not asked for a name yet.
     private var needsNamePrompt = false
     /// Set when training and its automatic mesh have finished and the naming popup (if any) is
-    /// closed (first run or "Train more"); the screen pushes the viewer for it. Cleared when the
-    /// viewer is dismissed.
+    /// closed; the screen pushes the viewer for it. Cleared when the viewer is dismissed.
     @Published var viewerTarget: ViewerTarget?
     /// The viewer to open once the naming popup is closed.
     private var pendingViewer: ViewerTarget?
@@ -264,10 +244,6 @@ final class TrainingViewModel: ObservableObject {
         self.resumeDatasetURL = resumeDatasetURL
         self.preserveDataset = preserveDataset
         self.captureName = initialName
-        // The initial value is the MVS-mode recommendation tied to the frame count (4.8 iter/frame
-        // clamped to [500, 2900]).
-        self.iterations = CaptureTraining.recommendedIterations(
-            frameCount: scene.frames.count, mvs: true)
     }
 
     func saveCaptureName() {
@@ -275,8 +251,6 @@ final class TrainingViewModel: ObservableObject {
         CaptureMetadataName.save(captureName, for: url)
     }
 
-    /// UserDefaults key of the experimental wide-angle loop closure switch (CaptureView).
-    static let wideLoopClosureKey = "training.wideLoopClosure"
     /// The FlexGlue models bundled with the app (built in only when they were there at build time).
     static var bundledWideLoopModels: URL? {
         guard AppFeatures.wideLoopClosure,
@@ -284,53 +258,67 @@ final class TrainingViewModel: ObservableObject {
               FlexGlueMatcher.modelsPresent(in: dir) else { return nil }
         return dir
     }
-    /// The model folder when the experimental wide-angle loop closure is switched on.
+    /// The models for the wide-angle loop closure, nil when they are not in the build.
+    /// `SPLATELIER_WIDE_LOOP=0` leaves it out of an unattended run.
     static var wideLoopModels: URL? {
-        UserDefaults.standard.bool(forKey: wideLoopClosureKey) ? bundledWideLoopModels : nil
+        AppFeatures.developerEnvironment["SPLATELIER_WIDE_LOOP"] == "0" ? nil : bundledWideLoopModels
+    }
+
+    /// How the mesh is made: the app's (`AppPreset.meshPreset`, by the memory free now), or in an unattended A/B run
+    /// (developer builds) with `SPLATELIER_FINE_MESH=1|2` the `fine` or `finest` preset, whatever memory is free.
+    /// `displayed`: bytes the picture of the training holds, which it frees for the mesh.
+    private static func meshSettings(displayed: Int) -> (parameters: CaptureMeshing.Parameters, depth: GaussianOpacityField.DepthParameters,
+                                   note: String) {
+        let free = os_proc_available_memory() + displayed
+        let preset: CaptureTraining.AppPreset.MeshPreset = switch AppFeatures.developerEnvironment["SPLATELIER_FINE_MESH"] {
+        case "1": .fine
+        case "2": .finest
+        default: CaptureTraining.AppPreset.meshPreset(freeMemory: free)
+        }
+        var depth = GaussianOpacityField.DepthParameters(profile: .stochasticSolid)
+        depth.maxViews = preset.maxDepthViews
+        return (preset.parameters, depth, "\(preset.rawValue), \(free >> 20) MB free")
     }
 
     /// Launched for an unattended run (`SPLATELIER_AUTOTRAIN`): no naming popup; the capture is
-    /// named after its resolution plan instead.
+    /// named after its settings instead.
     private let unattended = AppFeatures.developerEnvironment["SPLATELIER_AUTOTRAIN"] != nil
 
+    /// Starts training: the first attempt, or another one after a failure (Retry).
     func start() {
-        guard case .idle = phase, !isGeneratingMesh else { return }
-        if unattended && captureName.isEmpty {
-            let env = AppFeatures.developerEnvironment
-            let tile = env["SPLATELIER_TILE"] ?? "\(CaptureTraining.AppPreset.tileSize)"
-            let final = env["SPLATELIER_FINAL_FRAC"] ?? "\(CaptureTraining.AppPreset.finalResample?.fraction ?? 0)"
-            captureName = "auto \(tile)px final \(final) sh\(GaussianModel.maxShDegree)"
+        guard !isGeneratingMesh else { return }
+        switch phase {
+        case .idle, .failed: break
+        case .running, .completed: return
         }
-        phase = .running(iter: 0, latestLoss: nil)
+        if unattended && captureName.isEmpty {
+            captureName = "auto InstantGS \(gaussianCap / 1000)k \(Self.trainingIterations) iter"
+        }
+        phase = .running(iter: 0)
         elapsedSec = 0
         peakMemoryBytes = 0
         activeMemoryBytes = 0
-        runningTotalIterations = iterations
-        cumulativeIterations = iterations
-        resumableSession = nil
-        beginProgress(includesPreprocessing: true)
+        let instantGS = self.instantGS
+        meshSource = nil
+        beginProgress()
         previewImage = nil
-        // Already on screen when the card was shown before training (prepareFrameSlides).
-        if frameSlides.isEmpty { loadFrameSlides() }
+        drawsTraining = false
+        // Already there when the card was shown before training; not after a failure during training.
+        if picture == nil { makePicture() }
+        // Weak: the closures must not keep the picture's data once it is taken away.
+        let progress = picture.map { p -> @Sendable (PreparationEvent) -> Void in { [weak p] in p?.preparation.receive($0) } }
 
         // GPU training stops if the app is suspended by screen lock, so disable auto-lock during
         // training. Always set it back to false on completion/failure.
         UIApplication.shared.isIdleTimerDisabled = true
 
-        // Reset to measure the training peak excluding the capture-time buffers.
-        MLX.Memory.peakMemory = 0
         let startTime = Date()
         startMetricsTimer(since: startTime)
 
         let captured = scene
         let wideLoopModels = Self.wideLoopModels
         let cap = gaussianCap
-        let totalIter = iterations
-        let effectiveIterations = totalIter
         let captureNameSnapshot = captureName
-        // For computing the smooth loss window (matches SceneTraining's max(20, views.count)).
-        let frameCountSnapshot = scene.frames.count
-        let densificationScheduleSnapshot = CaptureTraining.AppPreset.schedule(iterations: effectiveIterations)
 
         let (captureDir, timestamp) = ensureCaptureFolder(date: startTime)
         let plyURL = captureDir.appendingPathComponent("capture_\(timestamp).ply")
@@ -340,32 +328,18 @@ final class TrainingViewModel: ObservableObject {
             TrainingSettingsRecord(
                 version: 1,
                 frameCount: scene.frames.count,
-                iterations: effectiveIterations,
+                iterations: Self.trainingIterations,
                 gaussianCap: cap,
-                lambdaSSIM: CaptureTraining.AppPreset.lambdaSSIM,
-                strategy: "Hybrid",
-                background: "SH background",
-                // Hybrid uses no MCMC densification; the MCMC fields keep the record format.
-                mcmcDensification: false,
-                fixedCountDeadMode: "Relocate",
-                coarseToFinePercent: Int((CaptureTraining.AppPreset.coarseToFineFraction * 100).rounded()),
-                fineResPercent: Int((Float(CaptureTraining.AppPreset.fineResample.num)
-                    / Float(CaptureTraining.AppPreset.fineResample.den) * 100).rounded()),
+                lambdaSSIM: Float(instantGS.options.lambdaDSSIM),
+                background: "Black",
                 excludeARKitRaw: true,
                 includeSparse: false,
                 frameQualityFilter: true,
-                useReplayCache: nil,
-                replayCacheMode: CaptureTraining.AppPreset.replayCache.rawValue,
-                replayKMax: CaptureTraining.AppPreset.replayKMax,
-                useMCMCReg: true,
-                useEarlySH: true,
-                useHighPrune: false,
-                enableAnchorReg: false,
                 enableMVS: true,
-                opticalFlowWeighting: true,
                 wideLoopClosure: wideLoopModels != nil,
-                maxShDegree: GaussianModel.maxShDegree,
-                appVersion: Splatelier.versionDescription
+                maxShDegree: instantGS.options.shDegreeIterations.count,
+                appVersion: Splatelier.versionDescription,
+                trainer: "InstantGS (app variant)"
             ),
             for: plyURL
         )
@@ -383,10 +357,14 @@ final class TrainingViewModel: ObservableObject {
         let alreadyPersisted = (resumeDatasetURL != nil)
         // Local copy so the [weak self] closure can reference it without going through self.
         let preserveDataset = preserveDataset
-        if let logURL { FileManager.default.createFile(atPath: logURL.path, contents: nil) }
+        // A retry writes into the same capture folder: its log goes below the failed attempt's.
+        if let logURL, !FileManager.default.fileExists(atPath: logURL.path) {
+            FileManager.default.createFile(atPath: logURL.path, contents: nil)
+        }
         let logHandle = logURL.flatMap { try? FileHandle(forWritingTo: $0) }
         if let h = logHandle {
-            let header = "=== splatelier v\(Splatelier.versionDescription) log @\(timestamp), \(effectiveIterations) iter ===\n"
+            _ = try? h.seekToEnd()
+            let header = "=== splatelier v\(Splatelier.versionDescription) log @\(timestamp), \(Self.trainingIterations) iter ===\n"
             if let d = header.data(using: .utf8) { h.write(d) }
         }
 
@@ -400,9 +378,7 @@ final class TrainingViewModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.parseProgress(msg)
-                let snap = MLX.Memory.snapshot()
-                self.peakMemoryBytes = snap.peakMemory
-                self.activeMemoryBytes = snap.activeMemory
+                self.sampleGPUMemory()
                 self.elapsedSec = Date().timeIntervalSince(startTime)
             }
         }
@@ -411,7 +387,9 @@ final class TrainingViewModel: ObservableObject {
         let previewHandler = makePreviewHandler()
         let geometryCache = geometryCache
 
-        trainQueue.async { [weak self] in
+        trainQueue.async { [weak self, weak picture] in
+            // A failed attempt's geometry must not take memory next to the new one.
+            geometryCache.geometry = nil
             do {
                 // The frames reload their images from it once training releases them.
                 var savedDataset: CaptureDatasetFiles?
@@ -437,41 +415,45 @@ final class TrainingViewModel: ObservableObject {
                         logHandler("[dataset] warning: could not persist dataset for recovery: \(error)")
                     }
                 }
-                let strategy = CaptureTraining.AppPreset.strategy(iterations: effectiveIterations, cap: cap)
-                logHandler(Self.trainingStrategySettingsLine(cap: cap, schedule: densificationScheduleSnapshot))
                 let initCap = CaptureTraining.AppPreset.initialGaussianCap(cap: cap)
-                logHandler(Self.trainingPerformanceSettingsLine(initCap: initCap))
+                logHandler("[settings] InstantGS (app variant): \(Self.trainingIterations) iterations, "
+                    + "cap=\(cap) initCap=\(initCap) frameQuality=on; \(instantGS.variant.summary)")
                 logHandler("[MVS mode] MVS dense seed (cost mode m=5, 3-view consistency "
-                    + "+ depth averaging, voxel 3mm, window 1), "
-                    + "disc-init uncapped, coarse 1/\(CaptureTraining.AppPreset.coarseToFineFactor), strategy Hybrid")
-                if wideLoopModels != nil { logHandler("[wide-angle loop closure] FlexGlue (experimental): on") }
-                // SPLATELIER_MVS_LEGACY=1 (unattended A/B runs): the former MVS (one pass at 1/4)
-                // and MVS depth loss (weight 0.05, no truncation).
-                let legacyMVS = AppFeatures.developerEnvironment["SPLATELIER_MVS_LEGACY"] == "1"
-                if legacyMVS { logHandler("[MVS mode] legacy: one pass at 1/4, MVS depth weight 0.05") }
-                let geometry = legacyMVS
-                    ? CaptureTraining.prepareGeometry(
-                        scene: captured, wideLoopModels: wideLoopModels,
-                        mvsParameters: CaptureTraining.MVSMode.liveParameters, mvsDownscale: 4, log: logHandler)
-                    : CaptureTraining.prepareGeometry(scene: captured, wideLoopModels: wideLoopModels, log: logHandler)
+                    + "+ depth averaging, voxel 3mm, window 1)")
+                if wideLoopModels != nil { logHandler("[wide-angle loop closure] FlexGlue: on") }
+                logHandler("[thermal] at the start: \(ProcessInfo.processInfo.thermalState.rawValue) (0 nominal … 3 critical)")
+                let geometry = try CaptureTraining.prepareGeometry(
+                    scene: captured, progress: progress, wideLoopModels: wideLoopModels, log: logHandler)
                 geometryCache.geometry = geometry
-                // Unattended A/B runs launched with devicectl can override the resolution plan:
-                // SPLATELIER_FINAL_FRAC=<fraction> of the iterations at the captured resolution
-                // (0: none) and SPLATELIER_TILE=<px> for the rasterizer tiles.
-                let env = AppFeatures.developerEnvironment
-                let finalResample = env["SPLATELIER_FINAL_FRAC"].flatMap { Float($0) }
-                    .map { $0 > 0 ? ($0, 1, 1) : nil } ?? CaptureTraining.AppPreset.finalResample
-                let tileSize = env["SPLATELIER_TILE"].flatMap { Int($0) } ?? CaptureTraining.AppPreset.tileSize
+                // The training views' cameras beside the PLY (`<capture>.cams.json`, the format of the CLI's
+                // MESH_CAMERAS_OUT). The viewer finds what the capture looked at from them, to turn about it
+                // (`SplatViewerSubject`), and a model trained on a device can be evaluated on a Mac from the
+                // poses it was trained with.
+                let cameras = CaptureTraining.evaluationSplit(geometry: geometry, holdoutEvery: 0).training.map { f in
+                    ExportedCamera(
+                        viewmat: f.viewmat,
+                        intrinsics: [f.intrinsics.fx, f.intrinsics.fy, f.intrinsics.cx, f.intrinsics.cy],
+                        width: f.width, height: f.height, timestamp: f.timestamp)
+                }
+                try? JSONEncoder().encode(cameras).write(
+                    to: plyURL.deletingPathExtension().appendingPathExtension("cams.json"))
+                if let picture { logHandler(picture.summary(.preparation)) }
+                // The splats in the moving picture, or stills where it can't be drawn.
+                let splats = Self.movingTraining && picture?.canDraw == true
+                    ? InstantGSSplatStream { [weak picture] in picture?.receive($0) } : nil
+                if splats != nil { DispatchQueue.main.async { self?.drawsTraining = true } }
                 let result = try CaptureTraining.train(
                     geometry: geometry,
-                    iterations: effectiveIterations,
-                    tileSize: tileSize,
-                    strategy: strategy,
-                    // The rest is the default, the app's configuration (AppPreset / MVSMode).
-                    // Start from 5/6 of the cap (actual init = min(seed point count, that)); edge
-                    // splits grow it to the cap.
+                    options: instantGS.options,
+                    variant: instantGS.variant,
+                    // SPLATELIER_TONE=0 (unattended A/B runs): the model as trained, without the tone finish.
+                    toneFinish: ToneFinish.isOn(setting: AppFeatures.developerEnvironment["SPLATELIER_TONE"]),
+                    // SPLATELIER_HAZE=0: the model with its haze splats.
+                    removeHaze: HazeSplats.isOn(setting: AppFeatures.developerEnvironment["SPLATELIER_HAZE"]),
+                    tileSize: CaptureTraining.AppPreset.tileSize,
+                    // Start from 5/6 of the cap (actual init = min(seed point count, that));
+                    // densification grows it to the cap.
                     maxInitGaussians: initCap,
-                    finalResample: finalResample,
                     outputPLY: plyURL,
                     thumbnailPNG: thumbURL,
                     // Always save the pre-training seed point cloud + camera poses to a PLY for
@@ -479,16 +461,15 @@ final class TrainingViewModel: ObservableObject {
                     // The seed points and capture cameras (about 60 MB) are only for the
                     // viewer's development layers, which the App Store build leaves out.
                     seedInspectionPLY: AppFeatures.developerInfo ? seedURL : nil,
-                    geometryRegularization: legacyMVS ? GeometryRegularization() : CaptureTraining.AppPreset.geometryRegularization,
                     onThermalThrottle: thermalHandler,
-                    onPreview: previewHandler,
+                    onPreview: splats == nil ? previewHandler : nil,
+                    splats: splats,
                     log: logHandler
                 )
-                // SPLATELIER_BENCH=1 (unattended runs): time the parts of a step on the trained
-                // model into the log.
-                if env["SPLATELIER_BENCH"] == "1", let session = result.session {
-                    TrainingDriver.benchmarkStepStages(session: session, log: logHandler)
-                }
+                logHandler(splats == nil ? "[display] training: stills" : picture?.summary(.training) ?? "[display] training: gone")
+                logHandler("[thermal] after training: \(ProcessInfo.processInfo.thermalState.rawValue)")
+                logHandler(String(format: "[InstantGS] Metal library compiled at run time in %.2f s",
+                                  InstantGSDevice.shared.libraryCompileSeconds))
                 try? logHandle?.close()
                 // Completed successfully, so delete the preserved data (validation datasets are
                 // kept). The frames may still read their images from it (meshing, training
@@ -500,50 +481,31 @@ final class TrainingViewModel: ObservableObject {
                         try? FileManager.default.removeItem(at: datasetURL)
                     }
                 }
-                // Final smooth loss (rolling mean over the trailing window). The window
-                // approximates SceneTraining's max(20, views.count) with the frame count.
-                let lossHistory = result.lossHistory
-                let smoothWindow = Swift.max(20, frameCountSnapshot)
-                let recentLosses = lossHistory.suffix(smoothWindow)
-                if !recentLosses.isEmpty {
-                    let smooth = recentLosses.reduce(0, +) / Float(recentLosses.count)
-                    CaptureMetricsStore.save(
-                        CaptureMetricsRecord(
-                            version: 1,
-                            finalSmoothLoss: smooth,
-                            iterations: lossHistory.count,
-                            gaussianCount: result.gaussianCount
-                        ),
-                        for: plyURL
-                    )
-                }
-                let resultSession = result.session
+                let resultMeshSource = result.meshSource
                 DispatchQueue.main.async {
                     UIApplication.shared.isIdleTimerDisabled = false
                     guard let self else { return }
                     self.stopMetricsTimer()
                     self.thermalPaused = false
                     self.thermalThrottled = false
-                    let snap = MLX.Memory.snapshot()
-                    self.peakMemoryBytes = snap.peakMemory
-                    self.activeMemoryBytes = snap.activeMemory
+                    self.sampleGPUMemory()
                     self.elapsedSec = Date().timeIntervalSince(startTime)
-                    self.resumableSession = resultSession
+                    self.meshSource = resultMeshSource
                     self.lastOutputPLY = plyURL
-                    self.lastThumbnailPNG = thumbURL
                     self.lastLogURL = logURL
-                    self.lastSmoothWindow = Swift.max(20, frameCountSnapshot)
                     self.phase = .completed(
                         plyURL: plyURL,
                         logURL: logURL,
-                        gaussianCount: result.gaussianCount,
-                        finalLoss: result.lossHistory.last
+                        gaussianCount: result.gaussianCount
                     )
                     self.completedPlyURL = plyURL
                     self.needsNamePrompt = !self.unattended
                     self.finishTraining()
                 }
             } catch {
+                logHandler("[training failed] \(error)")
+                logHandler("[training failed] thermal \(ProcessInfo.processInfo.thermalState.rawValue), "
+                    + "\(os_proc_available_memory() >> 20) MB free")
                 try? logHandle?.close()
                 DispatchQueue.main.async {
                     UIApplication.shared.isIdleTimerDisabled = false
@@ -553,6 +515,8 @@ final class TrainingViewModel: ObservableObject {
                     self.thermalThrottled = false
                     self.phase = .failed("\(error)")
                     self.endProgress(finished: false)
+                    // Retry makes a new one; before the training the capture's own stays.
+                    if self.trainingStarted { self.picture = nil }
                 }
             }
         }
@@ -566,9 +530,7 @@ final class TrainingViewModel: ObservableObject {
             guard let self else { timer.invalidate(); return }
             MainActor.assumeIsolated {
                 self.elapsedSec = base + Date().timeIntervalSince(startTime)
-                let snap = MLX.Memory.snapshot()
-                self.peakMemoryBytes = snap.peakMemory
-                self.activeMemoryBytes = snap.activeMemory
+                self.sampleGPUMemory()
             }
         }
         // .common: keep running while the log is being scrolled.
@@ -581,12 +543,14 @@ final class TrainingViewModel: ObservableObject {
         metricsTimer = nil
     }
 
-    // MARK: - Continue training
-
-    var canContinueTraining: Bool {
-        if case .completed = phase, resumableSession != nil { return true }
-        return false
+    /// The app's GPU memory: every Metal buffer of the process, InstantGS's and MLX's (MLX's own
+    /// figures leave InstantGS's out). The peak is the highest of the samples, taken every second and
+    /// with every log line.
+    private func sampleGPUMemory() {
+        activeMemoryBytes = Self.metalDevice?.currentAllocatedSize ?? 0
+        peakMemoryBytes = Swift.max(peakMemoryBytes, activeMemoryBytes)
     }
+    private static let metalDevice = MTLCreateSystemDefaultDevice()
 
     /// Handler that reflects thermal state notifications from the training thread into the banner
     /// flags on main.
@@ -600,98 +564,6 @@ final class TrainingViewModel: ObservableObject {
         }
     }
 
-    /// Fine-tune the completed model for +`continueIterationCount` iters (no densification).
-    /// Continues with the carried-over Adam state and overwrites the same PLY.
-    func continueTraining() {
-        guard case .completed = phase, !isGeneratingMesh,
-              let session = resumableSession,
-              let plyURL = lastOutputPLY else { return }
-        let additional = Self.continueIterationCount
-        phase = .running(iter: 0, latestLoss: nil)
-        runningTotalIterations = additional
-        beginProgress(includesPreprocessing: false)
-        UIApplication.shared.isIdleTimerDisabled = true
-        MLX.Memory.peakMemory = 0
-        let startTime = Date()
-        // Elapsed is shown as the total since the first training.
-        let elapsedBase = elapsedSec
-        startMetricsTimer(since: startTime, base: elapsedBase)
-
-        let thumbURL = lastThumbnailPNG
-        let logURL = lastLogURL
-        let smoothWindow = lastSmoothWindow
-        let logHandle = logURL.flatMap { try? FileHandle(forWritingTo: $0) }
-        logHandle?.seekToEndOfFile()
-
-        let logHandler: (String) -> Void = { msg in
-            if let data = (msg + "\n").data(using: .utf8) { logHandle?.write(data) }
-        }
-        let progressHandler: (Int, Float) -> Void = { [weak self] localIter, loss in
-            DispatchQueue.main.async {
-                guard let self, case .running = self.phase else { return }
-                self.phase = .running(iter: localIter, latestLoss: loss)
-            }
-        }
-
-        let thermalHandler = makeThermalHandler()
-        let previewHandler = makePreviewHandler()
-        trainQueue.async { [weak self] in
-            do {
-                let result = try TrainingDriver.continueTraining(
-                    session: session,
-                    additionalIterations: additional,
-                    outputPLY: plyURL,
-                    thumbnailPNG: thumbURL,
-                    onProgress: progressHandler,
-                    onThermalThrottle: thermalHandler,
-                    onPreview: previewHandler,
-                    log: logHandler
-                )
-                try? logHandle?.close()
-                let recent = result.lossHistory.suffix(smoothWindow)
-                if !recent.isEmpty {
-                    let smooth = recent.reduce(0, +) / Float(recent.count)
-                    CaptureMetricsStore.save(
-                        CaptureMetricsRecord(
-                            version: 1,
-                            finalSmoothLoss: smooth,
-                            iterations: session.totalIterations,
-                            gaussianCount: result.gaussianCount
-                        ),
-                        for: plyURL
-                    )
-                }
-                DispatchQueue.main.async {
-                    UIApplication.shared.isIdleTimerDisabled = false
-                    guard let self else { return }
-                    self.stopMetricsTimer()
-                    let snap = MLX.Memory.snapshot()
-                    self.peakMemoryBytes = snap.peakMemory
-                    self.activeMemoryBytes = snap.activeMemory
-                    self.elapsedSec = elapsedBase + Date().timeIntervalSince(startTime)
-                    self.cumulativeIterations = session.totalIterations
-                    self.phase = .completed(
-                        plyURL: plyURL,
-                        logURL: logURL,
-                        gaussianCount: result.gaussianCount,
-                        finalLoss: result.lossHistory.last
-                    )
-                    // The Gaussians changed, so rebuild the mesh (overwrites the same OBJ).
-                    self.finishTraining()
-                }
-            } catch {
-                try? logHandle?.close()
-                DispatchQueue.main.async {
-                    UIApplication.shared.isIdleTimerDisabled = false
-                    guard let self else { return }
-                    self.stopMetricsTimer()
-                    self.phase = .failed("\(error)")
-                    self.endProgress(finished: false)
-                }
-            }
-        }
-    }
-
     // MARK: - Mesh generation
 
     var isGeneratingMesh: Bool {
@@ -699,7 +571,7 @@ final class TrainingViewModel: ObservableObject {
         return false
     }
 
-    /// Training, continued training or mesh generation is running. The work cannot be cancelled,
+    /// Training or mesh generation is running. The work cannot be cancelled,
     /// so the screen hides its back button meanwhile: leaving would free this view model while the
     /// work keeps running, and a second training could then be started next to it.
     var isBusy: Bool {
@@ -708,7 +580,7 @@ final class TrainingViewModel: ObservableObject {
     }
 
     /// Only after training: the mesh comes from the trained splats (their surface depth, flattened
-    /// by the geometric regularization), or from training's MVS depth maps when the run had none.
+    /// by the geometric regularization), or from training's MVS depth maps when that fails.
     private var canGenerateMesh: Bool {
         if isGeneratingMesh { return false }
         if case .completed = phase { return true }
@@ -716,10 +588,10 @@ final class TrainingViewModel: ObservableObject {
     }
 
     /// Build a vertex-colored mesh via depth → TSDF fusion → Marching Cubes and save it as
-    /// capture_<T>_mesh.obj in the capture folder. The depth is the trained splats' surface when
-    /// training used the geometric regularization (holes in MVS filled, walls flat), else training's
-    /// MVS depth. Runs on the same queue as training so they do not compete for the GPU. Called on
-    /// every training completion, so there is no button for it.
+    /// capture_<T>_mesh.obj in the capture folder. The depth is the trained splats' surface (holes in
+    /// MVS filled, walls flat), or training's MVS depth when that fails. Runs on the same queue as
+    /// training so they do not compete for the GPU. Called on every training completion, so there is
+    /// no button for it.
     private func generateMesh() {
         guard canGenerateMesh else { return }
         meshPhase = .running
@@ -746,21 +618,36 @@ final class TrainingViewModel: ObservableObject {
         }
         meshLogURL = logURL
         let geometryCache = geometryCache
-        let session = resumableSession?.geometryRegularization != nil ? resumableSession : nil
-        let sourceNote = session != nil
+        let source = meshSource
+        let sourceNote = source != nil
             ? "[mesh] source: the trained Gaussians' surface depth"
-            : resumableSession == nil
-                ? "[mesh] source: MVS depth (no trained Gaussians kept in memory)"
-                : "[mesh] source: MVS depth (training ran without the geometric regularization)"
-        let parameters = CaptureTraining.AppPreset.meshParameters
+            : "[mesh] source: MVS depth (no trained Gaussians kept in memory)"
+        // What came while the card was hidden counts for the subject.
+        let picture = drawsTraining ? self.picture : nil
+        picture?.preparation.advance(by: 0)
+        let subject = picture?.preparation.subject
+        let (parameters, depthParameters, presetNote) = Self.meshSettings(displayed: picture?.bytes ?? 0)
         trainQueue.async { [weak self] in
             logHandler(sourceNote)
+            logHandler("[thermal] before the mesh: \(ProcessInfo.processInfo.thermalState.rawValue)")
+            logHandler("[mesh] preset: \(presetNote)")
+            // The mesh step's peak physical footprint, for the mesh log.
+            let footprint = MemoryFootprintSampler(interval: 0.02, resetMLXPeak: false)
             var built: (mesh: TriangleMesh, source: String)?
-            if let session {
+            let progress = subject.map { subject in
+                MeshingReporter(subject: subject) { event in
+                    picture?.receive(event)
+                    if case .built(_, .greatestFiniteMagnitude, _) = event {
+                        DispatchQueue.main.async { self?.meshIsWhole = true }
+                    }
+                }
+            }
+            if let source {
                 do {
                     if let mesh = try CaptureMeshing.reconstruct(
-                        model: session.trainer.model, cameras: session.views.map(\.camera),
-                        shDegree: session.maxShDegree, parameters: parameters, log: logHandler) {
+                        model: source.model, cameras: source.cameras,
+                        shDegree: source.shDegree, finish: source.finish, parameters: parameters, depth: depthParameters,
+                        progress: progress, log: logHandler) {
                         built = (mesh, "Gaussian surface depth")
                     }
                 } catch {
@@ -769,16 +656,26 @@ final class TrainingViewModel: ObservableObject {
                 MLX.Memory.clearCache()
                 if built == nil { logHandler("[mesh] falling back to the MVS depth") }
             }
-            if built == nil, let geometry = geometryCache.geometry, let mesh = CaptureMeshing.reconstruct(
-                geometry: geometry, parameters: parameters, log: logHandler) {
-                built = (mesh, "MVS depth")
+            if built == nil, let geometry = geometryCache.geometry {
+                do {
+                    built = try CaptureMeshing.reconstruct(geometry: geometry, parameters: parameters, log: logHandler)
+                        .map { ($0, "MVS depth") }
+                    if let built, let picture {
+                        picture.receive(.started)
+                        picture.receive(.finished(built.mesh))
+                    }
+                } catch {
+                    logHandler("[mesh] MVS depth failed: \(error)")
+                }
             }
             let outcome: MeshPhase
             if let (mesh, source) = built {
                 do {
                     try MeshOBJWriter.write(
                         mesh, to: objURL,
-                        comment: "\(source) → TSDF (voxel \(parameters.tsdf.voxelSize) m) → marching cubes")
+                        comment: "\(source) → TSDF (voxel "
+                            + (parameters.adaptiveVoxel != nil ? "from the depth pixels" : "\(parameters.tsdf.voxelSize) m")
+                            + ") → marching cubes")
                     outcome = .completed(
                         objURL: objURL, vertexCount: mesh.vertexCount, triangleCount: mesh.triangleCount)
                 } catch {
@@ -787,7 +684,16 @@ final class TrainingViewModel: ObservableObject {
             } else {
                 outcome = .failed(String(localized: "Couldn't reconstruct a surface"))
             }
+            let memory = footprint.stop()
+            logHandler("[memory] mesh(app) peak footprint \(MemoryFootprintSampler.megabytes(memory.peak)) "
+                       + "(+\(MemoryFootprintSampler.megabytes(memory.delta)) over its start), thermal state "
+                       + "\(ProcessInfo.processInfo.thermalState.rawValue)")
             logHandler(String(format: "[timing] mesh(app) = %.2fs", Date().timeIntervalSince(startTime)))
+            let hold = picture?.secondsToFinish ?? 0
+            if let picture {
+                logHandler(picture.summary(.mesh))
+                logHandler(String(format: "[display] waits %.2f s more on the finished mesh", hold))
+            }
             try? logHandle?.close()
             MLX.Memory.clearCache()
             DispatchQueue.main.async {
@@ -795,22 +701,22 @@ final class TrainingViewModel: ObservableObject {
                     UIApplication.shared.isIdleTimerDisabled = false
                     return
                 }
-                if case .running = self.phase {} else {
-                    UIApplication.shared.isIdleTimerDisabled = false
-                }
                 self.stopMetricsTimer()
-                let snap = MLX.Memory.snapshot()
-                self.peakMemoryBytes = snap.peakMemory
-                self.activeMemoryBytes = snap.activeMemory
+                self.sampleGPUMemory()
                 self.elapsedSec = elapsedBase + Date().timeIntervalSince(startTime)
-                self.meshPhase = outcome
-                // A failed mesh still opens the viewer, without the mesh.
-                self.finishRun()
+                // The picture's change to the finished mesh is seen to its end.
+                DispatchQueue.main.asyncAfter(deadline: .now() + hold) { [weak self] in
+                    UIApplication.shared.isIdleTimerDisabled = false
+                    guard let self else { return }
+                    self.meshPhase = outcome
+                    // A failed mesh still opens the viewer, without the mesh.
+                    self.finishRun()
+                }
             }
         }
     }
 
-    /// After training or "Train more": the mesh where this build makes one (it finishes the run
+    /// After training: the mesh where this build makes one (it finishes the run
     /// when done), else the run is finished now.
     private func finishTraining() {
         if AppFeatures.meshGeneration {
@@ -820,7 +726,7 @@ final class TrainingViewModel: ObservableObject {
         }
     }
 
-    /// Training is only done once its mesh is (if any): ask for a name (first run only), then open
+    /// Training is only done once its mesh is (if any): ask for a name (not in unattended runs), then open
     /// the viewer with all layers.
     private func finishRun() {
         endProgress(finished: true)
@@ -838,7 +744,9 @@ final class TrainingViewModel: ObservableObject {
     func openViewerIfReady() {
         guard !showNamePrompt, let target = pendingViewer else { return }
         pendingViewer = nil
-        viewerTarget = target
+        // Everything the picture holds is freed before the viewer loads.
+        picture = nil
+        DispatchQueue.main.async { self.viewerTarget = target }
     }
 
     /// The seed point cloud + camera marker PLY written by training (if any). Overlaid with GS and
@@ -875,25 +783,40 @@ final class TrainingViewModel: ObservableObject {
     /// Counts the pictures (changes with each new one, so the screen can animate the swap).
     @Published private(set) var previewCount = 0
 
-    /// A few of the captured frames, evenly spread over the capture. The preview shows them one
-    /// after another while the frames are prepared, before the first picture of the model exists;
-    /// they are dropped when that arrives.
-    @Published private(set) var frameSlides: [UIImage] = []
+    /// The moving picture of the work in the preview card, from the capture's cameras and points to the finished
+    /// mesh; nil when the viewer opens, or when the training starts where that has stills (`drawsTraining`).
+    @Published private(set) var picture: ProcessingScene?
+    /// The card shows `picture`: until there is a still, also when `picture` is gone already (its last one stays).
+    @Published private(set) var showsPreparation = false
+    /// The training and the mesh are in `picture`; else the card has stills of the model.
+    @Published private(set) var drawsTraining = false
+    /// All triangles are there; they are cleaned and simplified.
+    private var meshIsWhole = false
 
-    private func loadFrameSlides(count: Int = 12) {
-        let frames = scene.frames
-        let n = Swift.min(count, frames.count)
-        guard n > 0 else { frameSlides = []; return }
-        frameSlides = (0..<n).compactMap { i in
-            FrameThumbnail.makeThumbnail(frames[i * frames.count / n], maxDim: 480, original: true)
-        }
+    /// `SPLATELIER_TRAINVIEW=0`: stills during the training and the mesh, to measure what the moving picture costs.
+    private static let movingTraining = AppFeatures.developerEnvironment["SPLATELIER_TRAINVIEW"] != "0"
+
+    /// `SPLATELIER_PREPVIEW=0` leaves the picture and its reports out of an unattended run, to measure
+    /// what they cost.
+    private func makePicture() {
+        guard AppFeatures.developerEnvironment["SPLATELIER_PREPVIEW"] != "0", let device = Self.metalDevice else { return }
+        picture = ProcessingScene(preparation: PreparationScene(capture: scene), device: device) { os_proc_available_memory() > 300 << 20 }
+        showsPreparation = true
     }
 
-    /// Before training: the captured frames in the preview card, where the model's picture will
-    /// appear (the screen without training settings shows the card from the start).
-    func prepareFrameSlides() {
-        guard case .idle = phase, frameSlides.isEmpty, previewImage == nil else { return }
-        loadFrameSlides()
+    /// The picture's last one, once it is taken away.
+    func keepLastPicture(_ image: UIImage) {
+        guard picture == nil, previewImage == nil else { return }
+        previewImage = image
+        previewCount += 1
+        showsPreparation = false
+    }
+
+    /// Before training: the capture's cameras and points in the preview card, where the model's
+    /// picture will appear.
+    func showCapture() {
+        guard case .idle = phase, picture == nil, previewImage == nil else { return }
+        makePicture()
     }
 
     // MARK: - Frame quality before training
@@ -954,26 +877,24 @@ final class TrainingViewModel: ObservableObject {
                 guard let self else { return }
                 self.previewImage = image
                 self.previewCount += 1
-                self.frameSlides = []
+                self.showsPreparation = false
             }
         }
     }
 
     // MARK: - Overall progress
 
-    /// One bar for everything after Start training: preparing the frames, training, and the mesh.
-    /// The first run is split 15% / 75% / 10% by what the logs of real device runs showed
-    /// (preprocessing 14-36 s, training about 0.1 s per iteration, mesh about 10 s); "Train more"
-    /// has no preprocessing, so it is 90% / 10%. A build without the mesh gives its 10% to training.
-    /// Training is exact (iteration / total); the other two follow the stages the log reports and
-    /// creep toward the next one in between.
+    /// One bar for everything after Start training: preparing the frames, training, and the mesh, each
+    /// with the share of the time it takes (`TrainingProgressPlan`). Training is exact (iteration /
+    /// total); the other two follow the stages the log reports and creep toward the next one in between.
     @Published private(set) var overallProgress: Double = 0
     /// What is being done now ("Training", "Generating mesh", ...).
     @Published private(set) var progressLabel = ""
-    /// Detail next to the bar ("iter 1200 / 3000" while training).
+    /// Detail next to the bar ("iter 400 / 1000" while training).
     @Published private(set) var progressDetail = ""
 
-    private var includesPreprocessing = false
+    private var progressPlan = TrainingProgressPlan(
+        frameCount: 600, iterations: 1000, wideLoopClosure: false, mesh: true)
     private var trainingStarted = false
     /// How many preprocessing markers (see `preStages`) the log has reported.
     private var preMarkersSeen = 0
@@ -982,22 +903,23 @@ final class TrainingViewModel: ObservableObject {
     private var progressTimer: Timer?
 
     /// Preprocessing stages, in the order the log reports them. `marker` is the start of the log line
-    /// that ends the stage, `fraction` how much of preprocessing is done then (from the device
-    /// timings: intake 18%, poses 47%, depth 33%), `label` the stage that follows, `seconds` its
-    /// usual length.
-    private static let preStages: [(marker: String, fraction: Double, label: String, seconds: Double)] = [
-        ("[timing] intake(", 0.18, String(localized: "Estimating camera poses"), 10),
-        ("[timing] BA+geomrefine", 0.65, String(localized: "Building depth maps"), 8),
-        ("[timing] MVS(total)", 0.97, String(localized: "Preparing to train"), 2),
-        ("[timing] === pre-training total", 1.0, String(localized: "Training"), 1),
+    /// that ends the stage, `label` the stage that follows.
+    private static let preStages: [(marker: String, label: String)] = [
+        ("[timing] intake(", String(localized: "Estimating camera poses")),
+        ("[timing] BA+geomrefine", String(localized: "Building depth maps")),
+        ("[timing] MVS(total)", String(localized: "Preparing to train")),
+        ("[timing] === pre-training total", String(localized: "Training")),
     ]
 
-    private func beginProgress(includesPreprocessing: Bool) {
-        self.includesPreprocessing = includesPreprocessing
-        trainingStarted = !includesPreprocessing
+    private func beginProgress() {
+        progressPlan = TrainingProgressPlan(
+            frameCount: scene.frames.count, iterations: Self.trainingIterations,
+            wideLoopClosure: Self.wideLoopModels != nil, mesh: AppFeatures.meshGeneration)
+        trainingStarted = false
         preMarkersSeen = 0
         preMarkerDate = Date()
         meshStartDate = nil
+        meshIsWhole = false
         refreshProgress()
         progressTimer?.invalidate()
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] timer in
@@ -1020,41 +942,32 @@ final class TrainingViewModel: ObservableObject {
 
     /// Notes the log lines that mark a preprocessing stage as done.
     private func noteStage(_ msg: String) {
-        guard includesPreprocessing, !trainingStarted else { return }
+        guard !trainingStarted else { return }
         for (i, stage) in Self.preStages.enumerated() where msg.hasPrefix(stage.marker) {
             preMarkersSeen = Swift.max(preMarkersSeen, i + 1)
             preMarkerDate = Date()
             if i == Self.preStages.count - 1 { trainingStarted = true }
         }
         if msg.hasPrefix("iter ") { trainingStarted = true }
+        if trainingStarted, !drawsTraining { picture = nil }
         refreshProgress()
     }
 
     private func refreshProgress() {
-        let preEnd = includesPreprocessing ? 0.15 : 0.0
-        // Without a mesh, training fills the bar to the end.
-        let trainEnd = AppFeatures.meshGeneration ? 0.90 : 1.0
         if let start = meshStartDate, case .running = meshPhase {
-            // Mesh: creeps toward the end over its usual ten seconds.
-            let dt = Date().timeIntervalSince(start)
-            overallProgress = trainEnd + (1 - trainEnd) * 0.95 * (1 - exp(-dt / 6))
-            progressLabel = String(localized: "Generating mesh")
+            overallProgress = progressPlan.meshing(elapsed: Date().timeIntervalSince(start))
+            progressLabel = meshIsWhole ? String(localized: "Cleaning up the mesh") : String(localized: "Generating mesh")
             progressDetail = ""
-        } else if case .running(let iter, _) = phase {
+        } else if case .running(let iter) = phase {
             if trainingStarted {
-                let total = Double(Swift.max(1, runningTotalIterations))
-                overallProgress = preEnd + (trainEnd - preEnd) * Swift.min(1, Double(iter) / total)
+                overallProgress = progressPlan.training(iteration: iter, of: Self.trainingIterations)
                 progressLabel = String(localized: "Training")
                 // The App Store build shows the percentage alone; the iteration count is for development.
-                progressDetail = AppFeatures.developerInfo ? "iter \(iter) / \(runningTotalIterations)" : ""
+                progressDetail = AppFeatures.developerInfo ? "iter \(iter) / \(Self.trainingIterations)" : ""
             } else {
                 // Preprocessing: from the last finished stage toward the next one.
-                let floor = preMarkersSeen == 0 ? 0 : Self.preStages[preMarkersSeen - 1].fraction
-                let ceil = preMarkersSeen < Self.preStages.count ? Self.preStages[preMarkersSeen].fraction : 1
-                let usual = preMarkersSeen == 0 ? 5 : Self.preStages[preMarkersSeen - 1].seconds
-                let dt = Date().timeIntervalSince(preMarkerDate)
-                let inStage = 0.9 * (1 - exp(-dt / Swift.max(1, usual)))
-                overallProgress = preEnd * (floor + (ceil - floor) * inStage)
+                overallProgress = progressPlan.preparing(
+                    finished: preMarkersSeen, elapsed: Date().timeIntervalSince(preMarkerDate))
                 progressLabel = preMarkersSeen == 0
                     ? String(localized: "Reading the frames") : Self.preStages[preMarkersSeen - 1].label
                 progressDetail = ""
@@ -1064,17 +977,15 @@ final class TrainingViewModel: ObservableObject {
 
     // MARK: - log handling (the log itself is the file; only the progress is read from it)
 
-    /// Pick up progress from the "iter <N>: loss <F> (<count> gaussians) (<name>)" lines emitted by
-    /// the training loop.
+    /// Pick up progress from the "iter <N>: <count> gaussians (InstantGS)" lines of the training loop.
     private func parseProgress(_ msg: String) {
         noteStage(msg)
-        guard msg.hasPrefix("iter "), case .running = phase else { return }
+        guard msg.hasPrefix("iter "), msg.hasSuffix("(InstantGS)"), case .running = phase else { return }
         let parts = msg.split(separator: " ")
         guard parts.count >= 4,
-              let iter = Int(parts[1].dropLast()),        // Drop the ":"
-              let loss = Float(parts[3])
+              let iter = Int(parts[1].dropLast())         // Drop the ":"
         else { return }
-        phase = .running(iter: iter, latestLoss: loss)
+        phase = .running(iter: iter)
     }
 
     private static func captureTimestampString(for date: Date) -> String {
@@ -1086,25 +997,18 @@ final class TrainingViewModel: ObservableObject {
         return formatter.string(from: date)
     }
 
-    private nonisolated static func trainingStrategySettingsLine(
-        cap: Int,
-        schedule: CaptureTraining.AppPreset.Schedule
-    ) -> String {
-        let scheduleText = "igsplus-las schedule=start \(schedule.refineStartIter), stop \(schedule.refineStopIter), every \(schedule.refineEvery), fires≈\(schedule.approximateFireCount)"
-        return "[settings] strategy: Hybrid (IGS+ LAS growth + MCMC prune cleanup) cap=\(cap) \(scheduleText)"
-    }
-
-    private nonisolated static func trainingPerformanceSettingsLine(initCap: Int) -> String {
-        String(format:
-            "[settings] training perf: initCap=%d frameQuality=on opticalFlow=on lambdaSSIM=%.2f replayCache=%@ K=%d shDegree=%d",
-            initCap, CaptureTraining.AppPreset.lambdaSSIM,
-            CaptureTraining.AppPreset.replayCache.rawValue as NSString, CaptureTraining.AppPreset.replayKMax,
-            GaussianModel.maxShDegree
-        )
-    }
 }
 
 /// Holder of a capture's `CaptureGeometry`, read and written only on the training queue.
 private final class GeometryCache: @unchecked Sendable {
     var geometry: CaptureGeometry?
+}
+
+/// One training view's camera as the CLI's `mesh-app` and `floater-eval` read it (MESH_CAMERAS_OUT's format).
+private struct ExportedCamera: Encodable {
+    let viewmat: [Float]
+    let intrinsics: [Float]
+    let width: Int
+    let height: Int
+    let timestamp: TimeInterval
 }

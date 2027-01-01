@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // FAST-9 corner detector (first stage of the ORB pipeline in PocketGS Appendix A.b). Score map on
@@ -39,7 +39,7 @@ public enum FASTCorner {
     ) -> (coords: [(x: Int, y: Int)], scores: [Int32]) {
         let h = scoreMap.shape[0]
         let w = scoreMap.shape[1]
-        let s = scoreMap.asArray(Int32.self)
+        let s = scoreMap.hostValues(Int32.self)
         // Keep if no 8-neighbor has a larger score (equal-valued neighbors both survive).
         var keep: [(x: Int, y: Int, score: Int32)] = []
         keep.reserveCapacity(min(maxKeypoints * 2, h * w / 4))

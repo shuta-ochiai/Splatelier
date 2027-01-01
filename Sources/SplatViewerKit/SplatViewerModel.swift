@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Shared state between the SwiftUI gesture layer and the MTKView draw loop. The orbit-camera fields
@@ -31,14 +31,24 @@ struct SplatViewerPreviewCamera {
         let intrinsics: [Float]
     }
 
-    /// `sceneFromWorld` brings the source view from the capture's world into the splats'
-    /// coordinates (they may be turned from it, see `SplatViewerFileAxes`); `center` is in the latter.
-    static func load(
+    /// The source view itself, before an orbit is fitted to it.
+    struct SourceView {
+        /// In the scene's coordinates.
+        let eye: SIMD3<Float>
+        /// Unit vector along the optical axis, in the scene's coordinates.
+        let forward: SIMD3<Float>
+        let fovyRadians: Float
+        /// Rows of the source image, for the angle one of its pixels covers.
+        let height: Int
+    }
+
+    /// The source view saved beside the splats (`<base>.preview.json`). `sceneFromWorld` brings it
+    /// from the capture's world into the splats' coordinates (they may be turned from it, see
+    /// `SplatViewerFileAxes`).
+    static func sourceView(
         siblingOf url: URL,
-        center: SIMD3<Float>,
-        defaultDistance: Float,
         sceneFromWorld: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
-    ) -> SplatViewerPreviewCamera? {
+    ) -> SourceView? {
         let metadataURL = url.deletingPathExtension().appendingPathExtension("preview.json")
         guard let data = try? Data(contentsOf: metadataURL),
               let metadata = try? JSONDecoder().decode(Metadata.self, from: data),
@@ -56,24 +66,46 @@ struct SplatViewerPreviewCamera {
         let forwardWorld = Self.cameraForwardWorld(fromTrainingViewmat: metadata.viewmat)
         let eyeWorld = Self.cameraCenterWorld(fromTrainingViewmat: metadata.viewmat)
         guard let forwardWorld, let eyeWorld else { return nil }
-        let forward = sceneFromWorld.act(forwardWorld), eye = sceneFromWorld.act(eyeWorld)
+        return SourceView(
+            eye: sceneFromWorld.act(eyeWorld), forward: sceneFromWorld.act(forwardWorld),
+            fovyRadians: fovy, height: metadata.height)
+    }
+
+    /// The orbit that starts on the source view. `center` (the middle of the scene) is in the
+    /// splats' coordinates. `pivotDistance` is how far along the optical axis the orbit turns
+    /// (`SplatViewerSubject.openingPivotDistance`); without it, as far as `center` is along the
+    /// axis, or `defaultDistance` when that is behind the view.
+    static func load(
+        siblingOf url: URL,
+        center: SIMD3<Float>,
+        defaultDistance: Float,
+        sceneFromWorld: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1),
+        pivotDistance: Float? = nil
+    ) -> SplatViewerPreviewCamera? {
+        guard let view = sourceView(siblingOf: url, sceneFromWorld: sceneFromWorld) else { return nil }
+        let forward = view.forward, eye = view.eye
 
         let projectedDistance = simd_dot(center - eye, forward)
-        let distance = projectedDistance.isFinite && projectedDistance > 0.05
-            ? projectedDistance
-            : defaultDistance
+        let distance: Float
+        if let pivotDistance, pivotDistance.isFinite, pivotDistance > SplatViewerCamera.near {
+            distance = pivotDistance
+        } else if projectedDistance.isFinite && projectedDistance > 0.05 {
+            distance = projectedDistance
+        } else {
+            distance = defaultDistance
+        }
         let angles = Self.orbitAngles(lookingToward: forward)
         return SplatViewerPreviewCamera(
             azimuth: angles.azimuth,
             elevation: angles.elevation,
             forward: forward,
             distance: distance,
-            fovyRadians: fovy,
+            fovyRadians: view.fovyRadians,
             center: eye + forward * distance
         )
     }
 
-    private static func cameraForwardWorld(fromTrainingViewmat m: [Float]) -> SIMD3<Float>? {
+    static func cameraForwardWorld(fromTrainingViewmat m: [Float]) -> SIMD3<Float>? {
         // Training cameras are row-major world→camera (OpenCV style, +Z forward). Row 3 is the
         // forward axis in world.
         let forward = SIMD3<Float>(m[8], m[9], m[10])
@@ -82,7 +114,7 @@ struct SplatViewerPreviewCamera {
         return forward / length
     }
 
-    private static func cameraCenterWorld(fromTrainingViewmat m: [Float]) -> SIMD3<Float>? {
+    static func cameraCenterWorld(fromTrainingViewmat m: [Float]) -> SIMD3<Float>? {
         // Camera center in world C = -Rᵀ t.
         let center = SIMD3<Float>(
             -(m[0] * m[3] + m[4] * m[7] + m[8] * m[11]),

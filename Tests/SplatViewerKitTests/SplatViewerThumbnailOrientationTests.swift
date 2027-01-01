@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // The library thumbnail is turned so world up is at the top, whichever way the phone was held.
@@ -39,17 +39,10 @@ func thumbnailLookingStraightDownHasNoTurn() {
 /// Read from the `.preview.json` written next to the thumbnail.
 @Test
 func thumbnailTurnsReadFromPreviewMetadata() throws {
-    let dir = FileManager.default.temporaryDirectory
-        .appendingPathComponent("thumbnail-orientation-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: dir) }
-    let png = dir.appendingPathComponent("scene.png")
-    #expect(SplatViewerThumbnailOrientation.clockwiseQuarterTurns(siblingOf: png) == nil)
-
-    let m = viewmat(right: SIMD3<Float>(0, -1, 0), down: SIMD3<Float>(1, 0, 0))
-    let json = """
-        {"version":1,"width":1080,"height":810,"viewmat":\(m),"intrinsics":[757.8,757.8,540,405]}
-        """
-    try json.write(to: dir.appendingPathComponent("scene.preview.json"), atomically: true, encoding: .utf8)
-    #expect(SplatViewerThumbnailOrientation.clockwiseQuarterTurns(siblingOf: png) == 1)
+    try withTemporaryDirectory { dir in
+        let png = dir.appendingPathComponent("scene.png")
+        #expect(SplatViewerThumbnailOrientation.clockwiseQuarterTurns(siblingOf: png) == nil)
+        try PreviewPhoto.writeMetadata(beside: png, viewmat: viewmat(right: SIMD3(0, -1, 0), down: SIMD3(1, 0, 0)))
+        #expect(SplatViewerThumbnailOrientation.clockwiseQuarterTurns(siblingOf: png) == 1)
+    }
 }

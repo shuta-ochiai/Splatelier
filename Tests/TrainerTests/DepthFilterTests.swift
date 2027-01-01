@@ -1,118 +1,55 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Depth filter (PocketGS Operator G). confidence = 1 - best/second, where second is searched
 // outside winner ± excludeRadius (default 2).
 
-import Foundation
 import MLX
 import Testing
 @testable import Trainer
 
-/// A clear winner is accepted. The winner's neighbor bins are set close (5 vs 4) to mimic an SGM
-/// valley; without neighbor exclusion it would be rejected at conf=0.2. With exclusion, the 8 three
-/// bins away is second, conf=0.5.
-@Test
-func depthFilterClearWinnerPasses() {
-    let h = 4, w = 4
-    let depths: [Float] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
-    let k = depths.count
-
-    // best=4 (idx1), excluding k=0..3 gives second=8 → conf = 1 - 4/8 = 0.5 ≥ 0.4.
-    // Neighbor costs are symmetric (5, 5), so sub-pixel δ=0 and depth is the bin value 2.0.
-    var costH: [Int32] = []
-    for _ in 0..<(h * w) {
-        costH += [5, 4, 5, 20, 8, 20, 20, 20]
-    }
-    let aggCost = MLXArray(costH, [h, w, k])
-
-    let result = DepthFilter.filter(aggregatedCost: aggCost, depths: depths, threshold: 0.4)
-    let depth = result.depthMap.asArray(Float.self)
-    let conf = result.confidence.asArray(Float.self)
-    for i in 0..<(h * w) {
-        #expect(abs(depth[i] - 2.0) < 1e-5, "pixel \(i) depth=\(depth[i]), expected 2.0")
-        #expect(abs(conf[i] - 0.5) < 1e-3, "pixel \(i) conf=\(conf[i]), expected ~0.5")
-    }
+/// The aggregated costs of one pixel per depth hypothesis, and what the filter makes of them.
+private struct Case {
+    var name: String
+    var costs: [Int32]
+    var depth: Float
+    var confidence: Float
 }
 
-/// A truly ambiguous case with a close rival outside excludeRadius is rejected, and depth is -1.
+/// The depth hypotheses are 1, 2, 3 …, so bin i has depth i + 1; -1 is a rejected pixel. The
+/// winner's neighbors cost the same, which leaves the sub-pixel step at 0.
 @Test
-func depthFilterLowConfidenceRejected() {
-    let h = 2, w = 2
-    let depths: [Float] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
-    let k = depths.count
-
-    // best=4 (idx1), excluding k=0..3 gives second=5 (idx4) → conf = 1 - 4/5 = 0.2 < 0.4.
-    var costH: [Int32] = []
-    for _ in 0..<(h * w) {
-        costH += [6, 4, 6, 6, 5, 20, 20, 20]
-    }
-    let aggCost = MLXArray(costH, [h, w, k])
-
-    let result = DepthFilter.filter(aggregatedCost: aggCost, depths: depths, threshold: 0.4)
-    let depth = result.depthMap.asArray(Float.self)
-    let conf = result.confidence.asArray(Float.self)
-    for i in 0..<(h * w) {
-        #expect(depth[i] == -1.0, "should be rejected; got depth=\(depth[i])")
-        #expect(abs(conf[i] - 0.2) < 1e-3, "conf=\(conf[i])")
-    }
-}
-
-/// With threshold 0, even confidence 0 is not rejected.
-@Test
-func depthFilterZeroThresholdAcceptsAll() {
-    let h = 2, w = 2
-    let depths: [Float] = [1.0, 2.0, 3.0]
-    var costH: [Int32] = []
-    for _ in 0..<(h * w) {
-        costH += [5, 4, 5]   // K=3: every bin is within the exclusion range, conf=0. Symmetric, so δ=0
-    }
-    let aggCost = MLXArray(costH, [h, w, depths.count])
-    let result = DepthFilter.filter(aggregatedCost: aggCost, depths: depths, threshold: 0.0)
-    let depth = result.depthMap.asArray(Float.self)
-    for v in depth {
-        #expect(abs(v - 2.0) < 1e-5, "depth=\(v), expected 2.0 (idx 1)")
-    }
-}
-
-/// K=1 has no second, so confidence is 0 and it is rejected.
-@Test
-func depthFilterSingleDepthRejected() {
-    let h = 2, w = 2
-    let depths: [Float] = [5.0]
-    var costH: [Int32] = []
-    for _ in 0..<(h * w) { costH += [3] }
-    let aggCost = MLXArray(costH, [h, w, 1])
-    let result = DepthFilter.filter(aggregatedCost: aggCost, depths: depths, threshold: 0.4)
-    let depth = result.depthMap.asArray(Float.self)
-    for v in depth {
-        #expect(v == -1.0, "single-depth pixel should be rejected; got \(v)")
-    }
-}
-
-/// Even with a different winner per pixel, WTA gives the correct depth independently per pixel.
-/// Non-winners are all 10 and both neighbors are symmetric (δ=0), so depth is exactly the bin
-/// value.
-@Test
-func depthFilterPerPixelDifferentWinners() {
-    let h = 2, w = 2
-    let depths: [Float] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
-    let k = depths.count
-    // winner idx 0/2/5/7 (cost 1/2/3/4), second 10 → conf 0.9/0.8/0.7/0.6
-    let costH: [Int32] = [
-         1, 10, 10, 10, 10, 10, 10, 10,
-        10, 10,  2, 10, 10, 10, 10, 10,
-        10, 10, 10, 10, 10,  3, 10, 10,
-        10, 10, 10, 10, 10, 10, 10,  4,
+func depthFilterPicksTheConfidentWinner() {
+    let cases = [
+        // The two bins on each side of the winner are close, like an SGM valley: without the
+        // exclusion around the winner the confidence would be 0.2.
+        Case(name: "clear winner", costs: [5, 4, 5, 6, 8, 20, 20, 20], depth: 2, confidence: 0.5),
+        Case(name: "close rival further away", costs: [6, 4, 6, 6, 5, 20, 20, 20], depth: -1, confidence: 0.2),
+        Case(name: "first bin wins", costs: [1, 10, 10, 10, 10, 10, 10, 10], depth: 1, confidence: 0.9),
+        Case(name: "middle bin wins", costs: [10, 10, 10, 10, 10, 3, 10, 10], depth: 6, confidence: 0.7),
+        Case(name: "last bin wins", costs: [10, 10, 10, 10, 10, 10, 10, 4], depth: 8, confidence: 0.6),
     ]
-    let aggCost = MLXArray(costH, [h, w, k])
-    let result = DepthFilter.filter(aggregatedCost: aggCost, depths: depths, threshold: 0.4)
-    let depth = result.depthMap.asArray(Float.self)
-    let expected: [Float] = [1.0, 3.0, 6.0, 8.0]
-    for i in 0..<4 {
-        #expect(abs(depth[i] - expected[i]) < 1e-5,
-            "pixel \(i): got \(depth[i]), expected \(expected[i])")
+    let result = DepthFilter.filter(
+        aggregatedCost: MLXArray(cases.flatMap(\.costs), [1, cases.count, 8]),
+        depths: (1...8).map { Float($0) }, threshold: 0.4)
+    let depth = result.depthMap.asArray(Float.self), confidence = result.confidence.asArray(Float.self)
+    for (i, c) in cases.enumerated() {
+        #expect(abs(depth[i] - c.depth) < 1e-5, "\(c.name): depth \(depth[i])")
+        #expect(abs(confidence[i] - c.confidence) < 1e-3, "\(c.name): confidence \(confidence[i])")
     }
+}
+
+/// With every other bin inside the exclusion range (or none at all) the confidence is 0, which only
+/// a zero threshold accepts.
+@Test
+func depthFilterWithoutASecondBin() {
+    func depth(_ costs: [Int32], depths: [Float], threshold: Float) -> Float {
+        DepthFilter.filter(aggregatedCost: MLXArray(costs, [1, 1, costs.count]), depths: depths, threshold: threshold)
+            .depthMap.item(Float.self)
+    }
+    #expect(depth([5, 4, 5], depths: [1, 2, 3], threshold: 0) == 2)
+    #expect(depth([5, 4, 5], depths: [1, 2, 3], threshold: 0.4) == -1)
+    #expect(depth([3], depths: [5], threshold: 0.4) == -1)
 }
 
 /// Sub-pixel refinement (parabola fit). Hypotheses are evenly spaced in inverse depth (0.2-1.2).
@@ -121,18 +58,14 @@ func depthFilterPerPixelDifferentWinners() {
 /// - If an edge bin wins, no refinement; the bin value is kept.
 @Test
 func depthFilterSubPixelRefinement() {
-    let h = 1, w = 2
     let depths: [Float] = [5.0, 2.5, 1.0 / 0.6, 1.25, 1.0, 1.0 / 1.2]
-    let k = depths.count
-    let costH: [Int32] = [
-        10, 4, 8, 12, 8, 20,    // interior bin idx1 wins, second=8 (idx4), conf=0.5
-         4, 10, 12, 10, 20, 20, // edge bin idx0 wins, second=10 (idx3), conf=0.6
+    let costs: [Int32] = [
+        10, 4, 8, 12, 8, 20,
+        4, 10, 12, 10, 20, 20,
     ]
-    let aggCost = MLXArray(costH, [h, w, k])
-    let result = DepthFilter.filter(aggregatedCost: aggCost, depths: depths, threshold: 0.4)
+    let result = DepthFilter.filter(
+        aggregatedCost: MLXArray(costs, [1, 2, depths.count]), depths: depths, threshold: 0.4)
     let depth = result.depthMap.asArray(Float.self)
-    #expect(abs(depth[0] - 2.380952) < 1e-3,
-            "interior sub-pixel: got \(depth[0]), expected ≈2.381")
-    #expect(abs(depth[1] - 5.0) < 1e-5,
-            "boundary winner must skip refinement: got \(depth[1]), expected 5.0")
+    #expect(abs(depth[0] - 2.380952) < 1e-3, "interior bin: \(depth[0])")
+    #expect(abs(depth[1] - 5.0) < 1e-5, "edge bin: \(depth[1])")
 }

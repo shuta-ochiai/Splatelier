@@ -1,4 +1,6 @@
 #!/bin/zsh
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Splatelier contributors
 # Builds native/stepmesh (STEP to USDZ through cadmpeg, Rust) into StepMesh.xcframework, the static
 # library SplatViewerKit links for STEP import. Slices: macOS arm64, iOS arm64, iOS Simulator arm64.
 #

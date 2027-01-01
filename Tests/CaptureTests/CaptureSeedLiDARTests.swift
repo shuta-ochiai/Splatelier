@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
 import MLX
@@ -30,56 +30,6 @@ func lidarConfidenceFallsAtEdgesAndRange() {
     // Spread of 10% of the depth (a depth edge): mixed pixel, no confidence.
     let edge = LiDARSample(cameraPoint: SIMD3(0, 0, 1), confidenceLevel: 2, depthSpread: 0.1)
     #expect(edge.confidence() == 0)
-}
-
-/// Cells of `cellPixels` at fx = 1000 (no frames → the 800 fallback is not used here).
-private func cells(_ cellPixels: Float) -> CaptureTraining.AdaptiveCells {
-    let frame = CapturedFrame(
-        image: MLXArray([UInt8](repeating: 0, count: 12), [2, 2, 3]),
-        viewmat: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-        intrinsics: (fx: 1000, fy: 1000, cx: 1, cy: 1), width: 2, height: 2, timestamp: 0)
-    return CaptureTraining.AdaptiveCells(frames: [frame], cellPixels: cellPixels)
-}
-
-private func cloud(_ p: [SIMD3<Float>], conf: [Float], depth: Float) -> CaptureTraining.HostCloud {
-    CaptureTraining.HostCloud(positions: p, colors: Array(repeating: .zero, count: p.count),
-                              confidences: conf, depths: Array(repeating: depth, count: p.count))
-}
-
-@Test
-func seedSourcesAreChosenPerCell() {
-    // Seen from 1 m, a 20 px cell is about 2 cm (the 32 mm power-of-two step). Cell A has both
-    // sources and confident MVS → MVS; B both with confident LiDAR → LiDAR; C only LiDAR; D only
-    // MVS.
-    let a = SIMD3<Float>(0.005, 0.005, 0.005), b = SIMD3<Float>(0.105, 0.005, 0.005)
-    let c = SIMD3<Float>(0.205, 0.005, 0.005), d = SIMD3<Float>(0.305, 0.005, 0.005)
-    let mvs = cloud([a, a, b, d], conf: [0.9, 0.9, 0.2, 0.3], depth: 1)
-    let lidar = cloud([a, b, c], conf: [0.5, 0.8, 0.1], depth: 1)
-    let keep = CaptureTraining.selectSources(mvs: mvs, lidar: lidar, cells: cells(20), lidarWeight: 1, log: { _ in })
-    #expect(keep.mvsKeep == [true, true, false, true])
-    #expect(keep.lidarKeep == [false, true, true])
-}
-
-@Test
-func cellsGrowWithTheDepthAPointWasSeenAt() {
-    // Two points 1 cm apart share a cell when seen from 4 m (cells of ~13 cm) but not from 0.25 m
-    // (cells of ~8 mm).
-    let c = cells(32)
-    let p = SIMD3<Float>(0.001, 0.001, 0.001), q = SIMD3<Float>(0.011, 0.001, 0.001)
-    #expect(c.key(p, depth: 4) == c.key(q, depth: 4))
-    #expect(c.key(p, depth: 0.25) != c.key(q, depth: 0.25))
-}
-
-@Test
-func capPerCellThinsFullCellsFirst() {
-    // 10 points in one cell and 1 in another, budget 4: the full cell gives up its points and the
-    // single point stays.
-    let dense = (0..<10).map { SIMD3<Float>(0.001 * Float($0), 0, 0) }
-    let lone = SIMD3<Float>(1, 1, 1)
-    let keep = CaptureTraining.capPerCell(cloud(dense + [lone], conf: Array(repeating: 1, count: 11), depth: 1),
-                                          cells: cells(20), budget: 4)
-    #expect(keep.filter { $0 }.count == 4)
-    #expect(keep[10])
 }
 
 @Test

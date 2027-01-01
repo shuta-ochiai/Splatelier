@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-only AND MIT
+// MetalSplatter, Copyright (c) 2026 Sean Cier (MIT, see LICENSE). Local patches (AGPL-3.0-only, see VENDORED.md):
+// Copyright 2026 Splatelier contributors.
+
 #include "SplatProcessing.h"
 
 vertex FragmentIn singleStageSplatVertexShader(uint vertexID [[vertex_id]],
@@ -42,7 +46,7 @@ vertex FragmentIn singleStageSplatVertexShader(uint vertexID [[vertex_id]],
     Splat splat = chunk.splats[idx.splatIndex];
 
     FragmentIn out = splatVertex(splat, uniforms, vertexID % 4,
-                                 chunk.shCoefficients, chunk.shDegree,
+                                 chunk.shCoefficients, chunk.shDegree, chunk.filter,
                                  idx.splatIndex);
     out.color.rgb = colorForBlending(out.color.rgb);  // LOCAL PATCH (see VENDORED.md)
     return out;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0
 // Copyright 2026 Splatelier contributors
 //
 // MLX-Swift reference implementations of the math primitives shipped as Slang kernels. Tests use
@@ -8,7 +8,7 @@ import Foundation
 import MLX
 
 /// quaternion (w, x, y, z) → 3x3 rotation matrix. [..., 4] → [..., 3, 3].
-/// Same formula as slang/quat_to_rotmat.slang (follows gsplat cuda/include/Utils.cuh, Apache-2.0).
+/// Same formula as slang/gs_math.slang (follows gsplat cuda/include/Utils.cuh, Apache-2.0).
 func referenceQuatToRotmat(_ quats: MLXArray) -> MLXArray {
     let invNorm = MLX.rsqrt((quats * quats).sum(axis: -1, keepDims: true))
     let q = quats * invNorm
@@ -37,7 +37,7 @@ func referenceQuatToRotmat(_ quats: MLXArray) -> MLXArray {
 }
 
 /// (quat, scale) → upper triangle of 3x3 covariance. quats [N, 4], scales [N, 3] → [N, 6] (c00,
-/// c01, c02, c11, c12, c22). Same formula as slang/quat_scale_to_cov3d.slang.
+/// c01, c02, c11, c12, c22). Same formula as slang/gs_math.slang.
 func referenceQuatScaleToCov3d(_ quats: MLXArray, _ scales: MLXArray) -> MLXArray {
     let r = referenceQuatToRotmat(quats)                       // [N, 3, 3]
     // M[i, j] = R[i, j] * s[j] (broadcast scales over row axis -2).
@@ -55,10 +55,9 @@ func referenceQuatScaleToCov3d(_ quats: MLXArray, _ scales: MLXArray) -> MLXArra
     return MLX.stacked([c00, c01, c02, c11, c12, c22], axis: -1)
 }
 
-/// Random row-major 4x4 viewmat ([16]). Returns the MLXArray and a host copy for finite
-/// differences.
-func makeViewMatrix(seed: UInt64) -> (mlx: MLXArray, host: [Float]) {
-    MLXRandom.seed(seed)
+/// Row-major 4x4 viewmat ([16]) drawn from the current random state. Returns the MLXArray and a
+/// host copy for finite differences.
+func makeViewMatrix() -> (mlx: MLXArray, host: [Float]) {
     let q = MLXRandom.normal([4]) * 0.8 + 0.3
     let invNorm = MLX.rsqrt((q * q).sum())
     let qn = q * invNorm
@@ -87,7 +86,7 @@ func makeViewMatrix(seed: UInt64) -> (mlx: MLXArray, host: [Float]) {
     return (MLXArray(host, [16]), host)
 }
 
-/// world → camera transform (same formula as slang/world_to_cam.slang).
+/// world → camera transform (same formula as slang/gs_math.slang).
 /// means3dWorld [N, 3], cov3dsWorld [N, 6], viewmat [16] → means3dCam [N, 3], cov3dsCam [N, 6].
 func referenceWorldToCam(
     means3dWorld: MLXArray, cov3dsWorld: MLXArray, viewmat: [Float]
@@ -135,15 +134,15 @@ func referenceWorldToCam(
 }
 
 /// Same composite projection as slang/project_to_screen.slang (cov3d → world_to_cam → persp_proj →
-/// 2x2 inverse). With `opacities` nil: no opacity cull and extend = GAUSSIAN_EXTEND; when given,
-/// radius tightening and cull are included. Output: means2d [N, 2], conics [N, 3] (upper triangle
-/// a, b, c of Σ_2d⁻¹), depths [N], radii [N, 2] (rx, ry; 0 if opacity < 1/255 or covariance ≤ 0).
+/// 2x2 inverse), with the opacity's radius tightening and cull. Output: means2d [N, 2], conics
+/// [N, 3] (upper triangle a, b, c of Σ_2d⁻¹), depths [N], radii [N, 2] (rx, ry; 0 if opacity < 4/255
+/// or covariance ≤ 0).
 func referenceProjectToScreen(
     means3dWorld: MLXArray, quats: MLXArray, scales: MLXArray,
     viewmat: [Float],
     fx: Float, fy: Float, cx: Float, cy: Float,
     imageWidth: Float, imageHeight: Float,
-    opacities: MLXArray? = nil
+    opacities: MLXArray
 ) -> (means2d: MLXArray, conics: MLXArray, depths: MLXArray, radii: MLXArray) {
     let cov3dW = referenceQuatScaleToCov3d(quats, scales)
     let (means3dCam, cov3dsCam) = referenceWorldToCam(
@@ -173,22 +172,13 @@ func referenceProjectToScreen(
     let GAUSSIAN_EXTEND: Float = 3.33
     let aPos = MLX.maximum(a, MLXArray(0.0 as Float))
     let cPos = MLX.maximum(c, MLXArray(0.0 as Float))
-    let radiiX: MLXArray
-    let radiiY: MLXArray
-    if let opacities {
-        let extend = MLX.minimum(
-            MLXArray(GAUSSIAN_EXTEND),
-            MLX.sqrt(2.0 * MLX.log(opacities / ALPHA_THRESHOLD))
-        )
-        let rx = MLX.ceil(extend * MLX.sqrt(aPos))
-        let ry = MLX.ceil(extend * MLX.sqrt(cPos))
-        let live = opacities .>= MLXArray(ALPHA_THRESHOLD)
-        radiiX = MLX.where(live, rx, MLXArray(0.0 as Float))
-        radiiY = MLX.where(live, ry, MLXArray(0.0 as Float))
-    } else {
-        radiiX = MLX.ceil(GAUSSIAN_EXTEND * MLX.sqrt(aPos))
-        radiiY = MLX.ceil(GAUSSIAN_EXTEND * MLX.sqrt(cPos))
-    }
+    let extend = MLX.minimum(
+        MLXArray(GAUSSIAN_EXTEND),
+        MLX.sqrt(2.0 * MLX.log(opacities / ALPHA_THRESHOLD))
+    )
+    let live = opacities .>= MLXArray(ALPHA_THRESHOLD)
+    let radiiX = MLX.where(live, MLX.ceil(extend * MLX.sqrt(aPos)), MLXArray(0.0 as Float))
+    let radiiY = MLX.where(live, MLX.ceil(extend * MLX.sqrt(cPos)), MLXArray(0.0 as Float))
     let radii = MLX.stacked([radiiX, radiiY], axis: -1).asType(.int32)
 
     return (means2d, conics, depths, radii)
@@ -261,7 +251,7 @@ func referenceShEvalDeg3(degree: Int, dirs: MLXArray, coeffs: MLXArray) -> MLXAr
     return MLX.maximum(color + 0.5, MLXArray(0.0 as Float))
 }
 
-/// EWA perspective projection (same formula as slang/persp_proj.slang). means3dCam [N, 3],
+/// EWA perspective projection (same formula as slang/gs_math.slang). means3dCam [N, 3],
 /// cov3dsCam [N, 6] → means2d [N, 2], cov2ds [N, 3] (c00, c01, c11). imageWidth / imageHeight are
 /// used to clamp the EWA Jacobian's x/z, y/z to the frustum (+0.3·tan_fov) (same as gsplat
 /// persp_proj; keeps the 2D footprint finite even outside the frustum).

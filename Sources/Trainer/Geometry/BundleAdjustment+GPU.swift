@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
 import Foundation
@@ -28,6 +28,7 @@ extension BundleAdjustment {
         let nCam: Int
         let nPt: Int
         let nObs: Int
+        let intrinsics: [Intrinsics]
         let camIdx: [Int32]
         let ptIdx: [Int32]
         /// Observation indices sorted by point, with each point's (start, count) into it.
@@ -46,6 +47,7 @@ extension BundleAdjustment {
 
         init(intrinsics: [Intrinsics], observations: [Observation], nPt: Int) {
             nCam = intrinsics.count
+            self.intrinsics = intrinsics
             self.nPt = nPt
             nObs = observations.count
             var cam = [Int32](repeating: 0, count: nObs)
@@ -73,13 +75,6 @@ extension BundleAdjustment {
                 sorted[Int(fill[j])] = Int32(i)
                 fill[j] += 1
             }
-            var intr = [Float](repeating: 0, count: nCam * 4)
-            for (i, k) in intrinsics.enumerated() {
-                intr[i * 4 + 0] = k.fx
-                intr[i * 4 + 1] = k.fy
-                intr[i * 4 + 2] = k.cx
-                intr[i * 4 + 3] = k.cy
-            }
             camIdx = cam
             ptIdx = pt
             sortedObs = sorted
@@ -92,8 +87,19 @@ extension BundleAdjustment {
             sortedObsArr = MLXArray(sorted, [max(nObs, 1)])
             pointStartsArr = MLXArray(starts, [max(nPt, 1)])
             pointCountsArr = MLXArray(counts, [max(nPt, 1)])
-            intrinsicsArr = MLXArray(intr, [nCam * 4])
+            intrinsicsArr = MLXArray(flatIntrinsics(intrinsics), [nCam * 4])
         }
+    }
+
+    static func flatIntrinsics(_ intrinsics: [Intrinsics]) -> [Float] {
+        var out = [Float](repeating: 0, count: intrinsics.count * 4)
+        for (i, k) in intrinsics.enumerated() {
+            out[i * 4 + 0] = k.fx
+            out[i * 4 + 1] = k.fy
+            out[i * 4 + 2] = k.cx
+            out[i * 4 + 3] = k.cy
+        }
+        return out
     }
 
     /// The reduced system over free cameras (and k), with the undamped diagonals that Marquardt
@@ -126,17 +132,20 @@ extension BundleAdjustment {
 
     /// Linearizes all observations and eliminates the points on the GPU. Returns the reduced
     /// system on the host and keeps the linearization and per-point QR data on the GPU for
-    /// `backSubstituteGPU`.
+    /// `backSubstituteGPU`. `appendedRows` leaves that many zero rows and columns at the end of the
+    /// system for unknowns the caller adds.
     static func reduceGPU(
         state: State, layout: ObservationLayout, huberThreshold: Float?,
-        pointDamping: Float, firstFree: Int, estimateDistortion: Bool
+        pointDamping: Float, firstFree: Int, estimateDistortion: Bool, appendedRows: Int = 0
     ) -> (system: ReducedSystem, lin: MLXArray, pdata: MLXArray) {
         let nCam = layout.nCam, nPt = layout.nPt, nObs = layout.nObs
         let nFree = nCam - firstFree
-        let D = 6 * nFree + (estimateDistortion ? 2 : 0)
+        let D = 6 * nFree + (estimateDistortion ? 2 : 0) + appendedRows
+        let intrinsicsArr = state.principalPointOffsets.isEmpty && state.focalScale == 1 ? layout.intrinsicsArr
+            : MLXArray(flatIntrinsics(solvedIntrinsics(layout.intrinsics, state)), [nCam * 4])
 
         let lin = linearizeKernel(
-            [MLXArray(flatViewmats(state), [nCam * 16]), layout.intrinsicsArr,
+            [MLXArray(flatViewmats(state), [nCam * 16]), intrinsicsArr,
              MLXArray(flatPoints(state), [nPt * 3]), layout.camIdxArr, layout.ptIdxArr, layout.pixelsArr,
              MLXArray([huberThreshold ?? -1, state.distortion.k1, state.distortion.k2], [3]),
              MLXArray([Int32(nObs)], [1])],
@@ -159,8 +168,8 @@ extension BundleAdjustment {
         )
         eval(reduced)
         let system = ReducedSystem(
-            lhs: reduced[0].asArray(Float.self), rhs: reduced[1].asArray(Float.self),
-            camDiag: reduced[2].asArray(Float.self), kDiag: reduced[3].asArray(Float.self))
+            lhs: reduced[0].hostValues(Float.self), rhs: reduced[1].hostValues(Float.self),
+            camDiag: reduced[2].hostValues(Float.self), kDiag: reduced[3].hostValues(Float.self))
         return (system, lin, pdata)
     }
 
@@ -178,11 +187,11 @@ extension BundleAdjustment {
             outputShapes: [[nPt * 3]], outputDTypes: [.float32]
         )[0]
         eval(out)
-        return out.asArray(Float.self)
+        return out.hostValues(Float.self)
     }
 
     /// Computes per-observation residuals (du, dv) and z_cam on the GPU and returns them as
-    /// MLXArrays. The projection includes `state.distortion`.
+    /// MLXArrays. The projection includes `state.distortion` and the principal point offsets.
     static func computeResidualsGPU(
         state: State,
         intrinsics: [Intrinsics],
@@ -194,13 +203,7 @@ extension BundleAdjustment {
         precondition(nObs > 0, "computeResidualsGPU: observations must be non-empty")
         precondition(intrinsics.count == nCam, "intrinsics / viewmats count mismatch")
 
-        var intrFlat = [Float](repeating: 0, count: nCam * 4)
-        for (i, intr) in intrinsics.enumerated() {
-            intrFlat[i * 4 + 0] = intr.fx
-            intrFlat[i * 4 + 1] = intr.fy
-            intrFlat[i * 4 + 2] = intr.cx
-            intrFlat[i * 4 + 3] = intr.cy
-        }
+        let intrFlat = flatIntrinsics(solvedIntrinsics(intrinsics, state))
         var camIdx = [Int32](repeating: 0, count: nObs)
         var ptIdx = [Int32](repeating: 0, count: nObs)
         var pixels = [Float](repeating: 0, count: nObs * 2)

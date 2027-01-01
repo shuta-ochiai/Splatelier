@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // CPU (double precision) version of the GPU point elimination in slang/ba_linearize.slang and
@@ -140,10 +140,11 @@ extension BundleAdjustment {
 
     /// Same as `ba_point_reduce`.
     static func pointReduceCPU(
-        lin: [Double], pdata: [Double], layout: ObservationLayout, firstFree: Int, estimateDistortion: Bool
+        lin: [Double], pdata: [Double], layout: ObservationLayout, firstFree: Int, estimateDistortion: Bool,
+        appendedRows: Int = 0
     ) -> ReducedSystem {
         let nFree = layout.nCam - firstFree
-        let D = 6 * nFree + (estimateDistortion ? 2 : 0)
+        let D = 6 * nFree + (estimateDistortion ? 2 : 0) + appendedRows
         let kOff = 6 * nFree
         var lhs = [Double](repeating: 0, count: D * D)
         var rhs = [Double](repeating: 0, count: D)

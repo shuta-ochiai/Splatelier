@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Features the App Store version leaves out for now. A normal build (Debug / Release) has them all;
@@ -21,18 +21,15 @@ enum AppFeatures {
     /// Review frames after a capture: every frame with the quality check's verdict. The capture
     /// card's line of how many frames pass the check stays.
     static let frameReview = false
-    /// What is there for development: GPU memory and loss while training, the training settings
+    /// What is there for development: GPU memory while training, the training settings
     /// of a capture, the seed points and capture cameras in the viewer, the relocalization notice
     /// after a capture, and sharing the training logs. Off, the files behind them aren't written
-    /// either (the log, the seed PLY, the settings and metrics sidecars).
+    /// either (the log, the seed PLY, the settings sidecar).
     static let developerInfo = false
-    /// The iterations and Gaussian cap before training (off: the defaults, the recommendation for
-    /// the frame count and `AppPreset.defaultGaussianCap`).
-    static let trainingSettings = false
     /// The links to the GitHub repository and its issues in About. The licenses stay.
     static let projectLinks = false
-    /// The experimental wide-angle loop closure with FlexGlue. The AppStore configuration doesn't
-    /// bundle its models either (App/project.yml), so the switch never shows there.
+    /// The wide-angle loop closure with FlexGlue. The AppStore configuration doesn't
+    /// bundle its models either (App/project.yml).
     static let wideLoopClosure = false
     #else
     static let meshGeneration = true
@@ -41,7 +38,6 @@ enum AppFeatures {
     static let validationDatasets = true
     static let frameReview = true
     static let developerInfo = true
-    static let trainingSettings = true
     static let projectLinks = true
     static let wideLoopClosure = true
     #endif

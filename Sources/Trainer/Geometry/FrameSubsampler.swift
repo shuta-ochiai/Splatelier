@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Information-Gated Frame Subsampling (PocketGS Operator G 3a, Sec. III-A 1).
@@ -25,9 +25,7 @@ public enum FrameSubsampler {
 
     /// true only for frames at least `tauD` from the previous accepted frame. The first is always
     /// accepted.
-    public static func displacementGate(
-        centers: [SIMD3<Float>], tauD: Float
-    ) -> [Bool] {
+    private static func displacementGate(centers: [SIMD3<Float>], tauD: Float) -> [Bool] {
         var kept = [Bool](repeating: false, count: centers.count)
         guard !centers.isEmpty else { return kept }
         kept[0] = true
@@ -69,7 +67,7 @@ public enum FrameSubsampler {
         let dxStrided = diffX[.stride(from: 0, to: nil, by: stride), 0...]
         let dyStrided = diffY[0..., .stride(from: 0, to: nil, by: stride)]
         let scoreArr = dxStrided.mean() + dyStrided.mean()
-        return scoreArr.item(Float.self)
+        return scoreArr.hostValues(Float.self)[0]
     }
 
     /// Runs the displacement gate and returns the original indices of the accepted frames, in

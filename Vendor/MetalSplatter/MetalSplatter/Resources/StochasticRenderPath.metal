@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only AND MIT
+// Copyright 2026 Splatelier contributors. Contains code adapted from SuperSplat (MIT), named below.
+//
 // LOCAL PATCH (see VENDORED.md): stochastic transparency render path.
 // The coverage thresholds and the quad resolve are adapted from SuperSplat
 // (https://github.com/playcanvas/supersplat), Copyright (c) 2011-2026 PlayCanvas Ltd., MIT License.
@@ -68,7 +71,7 @@ vertex StochasticFragmentIn stochasticSplatVertexShader(uint vertexID [[vertex_i
     Splat splat = chunk.splats[idx.splatIndex];
 
     FragmentIn splatOut = splatVertex(splat, uniforms, vertexID % 4,
-                                      chunk.shCoefficients, chunk.shDegree,
+                                      chunk.shCoefficients, chunk.shDegree, chunk.filter,
                                       idx.splatIndex);
     out.position = splatOut.position;
     out.relativePosition = float2(splatOut.relativePosition);

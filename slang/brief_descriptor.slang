@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // steered BRIEF-256 descriptor (Calonder et al. 2010 / ORB, Rublee et al. 2011 §3.2, §4.1). Rotates

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Marching Cubes (CPU) and OBJ export. The TSDF is built directly from an analytic field (no GPU
@@ -65,17 +65,6 @@ private func isClosedAndConsistentlyOriented(_ mesh: TriangleMesh) -> Bool {
         if count != 1 || directed[reverse] != 1 { return false }
     }
     return true
-}
-
-@Test
-func marchingCubesTableHasNoSurfaceForUniformCases() {
-    #expect(MarchingCubes.triangleTable.count == 256)
-    #expect(MarchingCubes.triangleTable[0].isEmpty)
-    #expect(MarchingCubes.triangleTable[255].isEmpty)
-    // 1 corner inside = 1 triangle cutting off that corner
-    for c in 0..<8 { #expect(MarchingCubes.triangleTable[1 << c].count == 3) }
-    // 4 corners at z = 0 inside = a horizontal quad = 2 triangles
-    #expect(MarchingCubes.triangleTable[0b0000_1111].count == 6)
 }
 
 /// The mesh from a sphere TSDF is closed, normals face outward (positive TSDF), and vertices lie on

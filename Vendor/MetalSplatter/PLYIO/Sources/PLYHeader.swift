@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-only AND MIT
+// MetalSplatter, Copyright (c) 2026 Sean Cier (MIT, see LICENSE). Local patches (AGPL-3.0-only, see VENDORED.md):
+// Copyright 2026 Splatelier contributors.
+
 import Foundation
 
 public struct PLYHeader: Equatable, Sendable {
@@ -95,6 +99,8 @@ public struct PLYHeader: Equatable, Sendable {
     public var format: Format
     public var version: String
     public var elements: [Element]
+    /// LOCAL PATCH (see VENDORED.md): whole `comment …` lines to write. Reading skips comments.
+    public var comments: [String] = []
 
     public init(format: Format, version: String, elements: [Element]) {
         self.format = format

@@ -1,31 +1,34 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0
 // Copyright 2026 Splatelier contributors
 //
-// SIMD-group parallel version of SGM aggregation (1 path per dispatch). The recurrence, boundary
-// conditions and output are exactly the same as `sgm_aggregate.slang` (the sequential 1 thread /
-// scanline version), and results match.
+// SGM aggregation along one path (Hirschmüller 2005/2008, PocketGS Sec. III-A 3), 1 path per dispatch.
+//   L_r(p, d) = C(p, d) + min(L_r(p−r, d), L_r(p−r, d±1) + P1, min_i L_r(p−r, i) + P2) − min_i
+//   L_r(p−r, i)
+// The Swift side dispatches 8 times for directions 0..7 and sums them.
 //
 // The parallelization follows the path aggregation of libSGM (fixstars, Apache-2.0,
 // https://github.com/fixstars/libSGM): one scanline is handled by one warp (on Metal, one SIMD
 // group = 32 lanes), with disparities (here depth indices) distributed across lanes. The
 // neighboring disparities L_r(p − r, d ± 1) come from cross-lane shuffles, and min_i L_r(p − r, i)
-// from a SIMD-group min reduction. The sequential version has only as many threads as scanlines (H
-// / W / W+H−1 = a few hundred) and left most of the GPU idle; this version has scanlines × 32
-// threads.
+// from a SIMD-group min reduction. One thread per scanline would leave most of the GPU idle (H / W /
+// W+H−1 = a few hundred threads).
 //
 // Lane layout: assuming K ≤ 64, lane l handles depth indices d0 = l and d1 = l + 32. Slots with d ≥
-// K hold INF and drop out of the min and neighbor terms naturally (equivalent to the sequential
-// version's boundary handling of "setting the neighbor term to INF at d = 0 / d = K−1").
+// K hold INF and drop out of the min and neighbor terms (as the missing neighbors at d = 0 and
+// d = K−1 do).
 //
 // Assumes SIMD-group width = 32 (Apple GPU). So that the 32 lanes of a scanline share one SIMD
 // group, each run of 32 thread indices gets one scanline (threadgroup size is a multiple of 32).
 // Shuffles / reductions must be executed uniformly by all lanes of the SIMD group, so out-of-range
 // scanlines return together per SIMD group.
 
+// Effectively infinite value for d±1 at the edges (well above the maximum total cost over 8 paths)
 static const int SGM_INF = 1000000;
 
 StructuredBuffer<int> cost_volume;   // [H * W * K] int32, Hamming distance
-StructuredBuffer<int> dims;          // [W, H, K, P1, P2, direction] (same as the sequential version)
+StructuredBuffer<int> dims;          // [W, H, K, P1, P2, direction]
+                                     // direction: 0=L→R, 1=R→L, 2=T→B, 3=B→T,
+                                     //            4=TL→BR, 5=BR→TL, 6=TR→BL, 7=BL→TR
 
 RWStructuredBuffer<int> L_out;       // [H * W * K] aggregated 1-path cost
 
@@ -57,7 +60,7 @@ void sgm_aggregate_simd(uint3 tid : SV_DispatchThreadID)
         if (t >= W) { return; }
         x0 = t; y0 = H - 1; dx = 0; dy = -1; length = H;
     } else if (dir == 4 || dir == 5) {
-        // Diagonal "\" (x − y = const). Same scan start and length as the sequential version.
+        // Diagonal "\" (x − y = t − (H−1) is constant)
         if (t >= W + H - 1) { return; }
         int diag = t - (H - 1);
         int xStart; int yStart; int len;
@@ -75,7 +78,7 @@ void sgm_aggregate_simd(uint3 tid : SV_DispatchThreadID)
             x0 = xStart + (len - 1); y0 = yStart + (len - 1); dx = -1; dy = -1;
         }
     } else {
-        // Diagonal "/" (x + y = const). Same scan start and length as the sequential version.
+        // Diagonal "/" (x + y = t is constant)
         if (t >= W + H - 1) { return; }
         int sum = t;
         int xStartTR; int yStartTR; int len;

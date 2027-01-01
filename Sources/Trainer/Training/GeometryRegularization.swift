@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Geometric regularization of training, after Geometry-Grounded Gaussian Splatting (Zhang et al.,
@@ -54,7 +54,7 @@ public struct GeometryRegularization: Sendable {
 
     public init(normalWeight: Float = 0.05, mvsDepthWeight: Float = 0.05, mvsTruncation: Float? = nil,
                 startFraction: Float = 0.3, every: Int = 8, sampleWidth: Int = 180,
-                depth: GaussianSurfaceDepth.Parameters = .init(profile: .stochasticSolid, bisectionIterations: 9)) {
+                depth: GaussianSurfaceDepth.Parameters = .init(profile: .stochasticSolid, bisectionIterations: 9, training: true)) {
         precondition(normalWeight >= 0 && mvsDepthWeight >= 0 && startFraction >= 0 && every >= 1)
         precondition(sampleWidth >= 8)
         self.normalWeight = normalWeight
@@ -69,9 +69,6 @@ public struct GeometryRegularization: Sendable {
     private static let normalsKernel = SlangCompiledKernel.required("geo_normals_fwd")
     private static let normalsBackwardKernel = SlangCompiledKernel.required("geo_normals_bwd")
 
-    /// Evaluate and time each stage for the training profiler (adds GPU syncs; off by default).
-    public nonisolated(unsafe) static var profileStages = false
-
     public struct Losses: Sendable {
         public var normal: Float = 0
         public var mvsDepth: Float = 0
@@ -80,30 +77,20 @@ public struct GeometryRegularization: Sendable {
     }
 
     /// Gradients of the regularization w.r.t. the raw parameters for one view (the step's camera
-    /// and forward cache), with the loss values. nil if nothing is in view.
+    /// and forward cache), with the loss values. nil if nothing is in view. `precomputed`: the camera-space
+    /// normals (`cameraNormals`) and their composite, from `GaussianRenderer.geometryForward`.
     func gradients(
         model: GaussianModel, renderer: GaussianRenderer, camera: Camera, cache: GaussianRenderer.ForwardCache,
-        mvsDepth: DepthTarget?
+        mvsDepth: DepthTarget?, normals precomputed: (normals: MLXArray, map: MLXArray)
     ) -> (dMeans: MLXArray, dQuats: MLXArray, dLogScales: MLXArray, dLogitOpacities: MLXArray,
           losses: () -> Losses)? {
-        // Per-stage timing for the training profiler (each stage is evaluated at its end).
-        var t0 = Date()
-        func stage(_ name: String, _ arrays: MLXArray...) {
-            guard Self.profileStages, let hook = GaussianTrainer.profileHook else { return }
-            eval(arrays)
-            hook(name, Date().timeIntervalSince(t0) * 1000)
-            t0 = Date()
-        }
         let h = camera.height, w = camera.width
         let stride = Swift.max(1, Int((Float(w) / Float(sampleWidth)).rounded()))
         var depthParameters = depth
         depthParameters.stride = stride
         guard let surface = GaussianSurfaceDepth.render(
             model: model, camera: camera, cache: cache, parameters: depthParameters) else { return nil }
-        stage("geo_depth_fwd", surface.depth)
-        let normals = Self.cameraNormals(means: model.means, quats: model.quats, scales: cache.scales, camera: camera)
-        let normalMap = renderer.renderFeatures(normals, camera: camera, cache: cache, stride: stride)
-        stage("geo_normals", normals, normalMap)
+        let (normals, normalMap) = precomputed
 
         // The samples: pixel (i s + s/2, j s + s/2) of the view for entry (i, j) of the depth map.
         let intr = camera.intrinsics.asArray(Float.self)
@@ -146,17 +133,13 @@ public struct GeometryRegularization: Sendable {
             { lossFn($0) }, primals: [t, normalMap, cache.renderAlpha],
             cotangents: [MLXArray(Float(1)), MLXArray(Float(0)), MLXArray(Float(0))])
         let vDepth = cotangents[0] * valid, vNormalMap = cotangents[1], vAlpha = cotangents[2]
-        stage("geo_loss", vDepth, vNormalMap, vAlpha)
 
         let gd = GaussianSurfaceDepth.backward(surface, model: model, camera: camera, cache: cache, vDepth: vDepth)
-        stage("geo_depth_bwd", gd.dMeans, gd.dQuats, gd.dLogScales, gd.dLogitOpacities)
         let gn = renderer.backwardFeatures(
             model: model, camera: camera, cache: cache, features: normals, rendered: normalMap,
             vRendered: vNormalMap, vRenderAlpha: vAlpha)
-        stage("geo_normal_bwd", gn.dMeans, gn.vFeatures)
         let gf = Self.cameraNormalsBackward(
             means: model.means, quats: model.quats, scales: cache.scales, camera: camera, vNormals: gn.vFeatures)
-        stage("geo_chain", gf.dMeans, gf.dQuats, gf.dScales)
 
         // Computed along with the gradients, read back only when asked.
         let coverage = valid.mean()

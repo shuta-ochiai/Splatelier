@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Viewer crop tool: containment, handle drags that follow the finger on screen, and the edit
@@ -98,30 +98,18 @@ func sphereRadiusFollowsTheFinger() {
     #expect(moved.center == region.center)
 }
 
-@Test
-func sphereCenterFollowsTheFinger() {
+/// The center follows the finger; size and turn stay.
+@Test(arguments: [SplatViewerCropShape.box, .sphere])
+func centerFollowsTheFinger(shape: SplatViewerCropShape) {
     let cam = camera()
-    let region = SplatViewerCropRegion(
-        shape: .sphere, center: .zero, halfExtent: SIMD3(repeating: 1), radius: 1)
-    let right = cam.axis(0), up = cam.axis(1)
+    let region = SplatViewerCropRegion(shape: shape, center: .zero, halfExtent: SIMD3(1, 2, 3), radius: 1)
     // Drag by a screen movement equal to 0.2 along camera right and 0.1 along camera up.
-    let d = pixels(moving: .zero, by: right * 0.2 + up * 0.1, cam)
-    let moved = region.dragged(.center, byPixels: d, camera: cam, viewSize: viewSize)
-    #expect(simd_distance(moved.center, right * 0.2 + up * 0.1) < 0.005)
-    #expect(moved.radius == 1)
-}
-
-@Test
-func boxCenterFollowsTheFinger() {
-    let cam = camera()
-    let region = SplatViewerCropRegion(
-        shape: .box, center: .zero, halfExtent: SIMD3(1, 2, 3), radius: 1)
-    let right = cam.axis(0), up = cam.axis(1)
-    let d = pixels(moving: .zero, by: right * 0.2 + up * 0.1, cam)
-    let moved = region.dragged(.center, byPixels: d, camera: cam, viewSize: viewSize)
-    #expect(simd_distance(moved.center, right * 0.2 + up * 0.1) < 0.005)
-    #expect(moved.halfExtent == region.halfExtent)
-    #expect(moved.rotation == region.rotation)
+    let step = cam.axis(0) * 0.2 + cam.axis(1) * 0.1
+    let d = pixels(moving: .zero, by: step, cam)
+    var moved = region.dragged(.center, byPixels: d, camera: cam, viewSize: viewSize)
+    #expect(simd_distance(moved.center, step) < 0.005)
+    moved.center = region.center
+    #expect(moved == region)
 }
 
 /// A box turns by the CAD model's rings: small full rings beside it at the top right. Dragging one
@@ -187,6 +175,32 @@ func initialRegionIgnoresStrayPoints() {
     let region = SplatViewerCropRegion.initial(shape: .box, positions: positions)
     #expect(region.halfExtent.x < 1)
     #expect(region.contains(SIMD3(0.5, 0, 0)))
+}
+
+/// A model that keeps the far surroundings among its splats: the box starts about the subject, not
+/// about everything.
+@Test
+func initialRegionStartsAtTheSubject() {
+    var near: [SIMD3<Float>] = []
+    for x in 0..<10 { for y in 0..<10 { for z in 0..<6 {
+        near.append(SIMD3(Float(x), Float(y), Float(z)) * 0.1)
+    } } }
+    var far: [SIMD3<Float>] = []
+    for x in 20..<40 { for y in 0..<20 { far.append(SIMD3(Float(x), Float(y), 15)) } }
+    let subject = SplatViewerSubject(center: SIMD3(0.45, 0.45, 0.25), reach: 0.4, viewingDistance: 1)
+
+    let all = SplatViewerCropRegion.initial(shape: .box, positions: near + far)
+    #expect(all.halfExtent.x > 10)
+    let region = SplatViewerCropRegion.initial(shape: .box, positions: near + far, subject: subject)
+    #expect(region.halfExtent.max() < 0.5)
+    #expect(region.contains(subject.center))
+    #expect(!region.contains(far[0]))
+    let sphere = SplatViewerCropRegion.initial(shape: .sphere, positions: near + far, subject: subject)
+    #expect(sphere.radius < 0.5)
+
+    // Nothing near the subject (cameras of another scene): the box of all the splats, as before.
+    let elsewhere = SplatViewerSubject(center: SIMD3(-100, 0, 0), reach: 0.4, viewingDistance: 1)
+    #expect(SplatViewerCropRegion.initial(shape: .box, positions: near + far, subject: elsewhere) == all)
 }
 
 @Test

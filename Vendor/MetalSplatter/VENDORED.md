@@ -5,6 +5,14 @@
 - Included: `PLYIO`, `SplatIO`, `MetalSplatter` targets (sources and shaders only).
   Tests, `SampleApp`, `SampleBoxRenderer` and `SplatConverter` are left out.
 
+## License
+
+MetalSplatter is Copyright (c) 2026 Sean Cier, under the MIT License (`LICENSE`). The files without local
+patches stay under it alone. The local patches below are part of Splatelier and under the AGPL-3.0-only (the
+`LICENSE` at the top of the repository); the files that hold them name both licenses in their first line, and
+`StochasticRenderPath.metal` also holds code adapted from SuperSplat (Copyright (c) 2011-2026 PlayCanvas Ltd.,
+MIT). Versions up to pull request #100 were published with the patches under MIT.
+
 ## Why vendored
 
 Upstream converts every splat color to linear (`pow(c, 2.2)`) and blends in linear space
@@ -133,6 +141,31 @@ All are marked `LOCAL PATCH` in the source.
     the order it put the splats in (slot `i` holds the splat that was at index `result[i]`). The
     app's viewer sorts its foreground chunk itself, keeps that order, and recolours single splats
     in place (the crop selection highlight) instead of rebuilding the whole chunk.
+
+13. A screen filter per chunk, for splats trained with another rasterizer than gsplat's:
+    - `MetalSplatter/Sources/SplatChunk.swift`: `SplatScreenFilter` (the variance added to the projected
+      covariance, whether a splat's opacity makes up for the wider footprint, and the alpha below which
+      nothing is drawn) and `SplatChunk.filter`. `.standard` is upstream's 0.3 px² with neither, and
+      draws what it drew before the patch.
+    - `MetalSplatter/Resources/{ShaderCommon.h,SplatProcessing.h,SplatProcessing.metal}` and the three
+      `*RenderPath.metal`: the filter travels in `ChunkInfo` to `splatVertex`. With compensation, opacity
+      is scaled by sqrt(det Σ / det (Σ + variance I)) and the eigenvalue half-gap floor drops from 0.1
+      to 0.001 px² (0.1 would flatten splats below a pixel under a 0.1 px² filter). With a minimum
+      alpha, fainter splats are skipped and the quads shrink to where alpha reaches it.
+    - `MetalSplatter/Sources/SplatRenderer.swift`: `GPUChunkInfo` carries it.
+
+    `SplatViewerKit` sets it from the header comment of a PLY the InstantGS port trained
+    (`SplatViewerFileFilter`).
+
+    The sort order goes with it. `SplatRenderer.sortsByViewDepth` (`SplatRenderer.swift`,
+    `SplatSorter.swift`; off by default) sorts by depth along the view direction, upstream's other
+    `sortByDistance` branch, now chosen per renderer. Rasterizers for training sort that way, and by
+    distance the image differs from the trained one toward the borders. The viewer turns it on for the
+    same files.
+
+14. `PLYIO/Sources/PLYHeader.swift`, `PLYHeader+ascii.swift` and
+    `SplatIO/Sources/SplatPLYSceneWriter.swift`: `comments` writes header comment lines, so an edited copy
+    of a PLY keeps the comment of patch 13.
 
 Result of patches 1–4: the blend space follows the render target format. An sRGB target keeps upstream
 behaviour (linear blending). A non-sRGB target such as `.bgra8Unorm` blends sRGB-encoded

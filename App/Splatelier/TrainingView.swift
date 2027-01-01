@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // The training part of the Capture screen: before training it shows what is being trained and the
@@ -9,40 +9,6 @@ import SwiftUI
 import Trainer
 import Capture
 import SplatViewerKit
-
-/// The captured frames, one after another with a cross-fade.
-private struct FrameSlideshow: View {
-    let images: [UIImage]
-    @State private var index = 0
-
-    var body: some View {
-        ZStack {
-            Image(uiImage: images[index % images.count])
-                .resizable()
-                .scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: DesignSystem.cardRadius, style: .continuous))
-                .id(index)
-                .transition(.opacity)
-        }
-        // Says what the pictures are: they are not the model yet.
-        .overlay(alignment: .top) {
-            Label("Your captured frames", systemImage: "photo.on.rectangle")
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
-                .padding(.top, 10)
-        }
-        // On the ZStack, not the image: the image is rebuilt on every change (its id), which would
-        // restart the loop.
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2.6))
-                withAnimation(.easeInOut(duration: 1.0)) { index += 1 }
-            }
-        }
-    }
-}
 
 /// A soft band of light sweeping over the picture from left to right, again and again.
 private struct MeshShimmer: View {
@@ -61,31 +27,19 @@ private struct MeshShimmer: View {
     }
 }
 
-private struct TrainingHelp: Identifiable {
-    let id: String
-    let title: String
-    let message: String
-
-    static let cap = TrainingHelp(
-        id: "cap",
-        title: String(localized: "Gaussian cap"),
-        message: String(localized: "Maximum number of Gaussians. Training starts from 5/6 of it (initial points beyond that are thinned out) and grows to it by splitting along edges. Lower is lighter and runs cooler; higher keeps more detail.")
-    )
-}
-
 struct TrainingView: View {
     @ObservedObject var vm: TrainingViewModel
-    /// What is being trained (the capture result or the stored dataset), shown above the settings
-    /// before training starts. Type-erased like the cards below (see decoratedScroll).
+    /// What is being trained (the capture result or the stored dataset), shown above Start
+    /// training before it starts. Type-erased like the cards below (see decoratedScroll).
     let header: AnyView
     /// Leaves the training flow and goes back to the start screen.
     let onClose: () -> Void
     /// A fresh capture is not saved until it is trained, so closing before that discards it. A
     /// stored dataset stays where it is, so closing is harmless.
     let closeDiscards: Bool
-    @State private var activeHelp: TrainingHelp?
-    @State private var showTrainingSettings = false
     @State private var showDiscardConfirm = false
+    /// The picture of the preparation could not be set up; the card stays plain.
+    @State private var preparationFailed = false
 
     /// Thermal banner. critical (thermalPaused) means paused, serious (thermalThrottled) means
     /// slowed down. critical takes display priority; the banner disappears once the device cools
@@ -145,14 +99,12 @@ struct TrainingView: View {
             // Without type erasure via AnyView the generic metadata gets deep, and on device the
             // SubstGenericParametersFromMetadata recursion overflows the stack.
             // What the model looks like now (it sharpens as it trains), then the progress and the
-            // measurements. Before training the card shows the captured frames, with what is being
-            // trained, the training settings (a row that opens them in a sheet) and Start training
-            // under it; it stays in place when training starts, so the screen does not jump.
+            // measurements. Before training the card shows the capture's cameras and points, with what is being
+            // trained and Start training under it; it stays in place when training starts, so the screen does not jump.
             VStack(spacing: 16) {
                 AnyView(previewCard).frame(maxHeight: .infinity)
                 if isIdle {
                     header
-                    if AppFeatures.trainingSettings { AnyView(trainingSettingsRow) }
                     if lowPowerMode { AnyView(lowPowerNotice) }
                     if !DeviceSupport.canTrain { AnyView(unsupportedDeviceNotice) }
                     AnyView(startButton)
@@ -167,9 +119,8 @@ struct TrainingView: View {
             .padding(.horizontal)
             .padding(.top, 12)
             .padding(.bottom, 12)
-            .onAppear { vm.prepareFrameSlides() }
+            .onAppear { vm.showCapture() }
         }
-        .sheet(isPresented: $showTrainingSettings) { AnyView(trainingSettingsSheet) }
         .overlay(alignment: .top) { thermalPausedBanner }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -206,8 +157,8 @@ struct TrainingView: View {
         }
     }
 
-    /// Viewer for the trained capture, with sharing and "Train more" wired to this model. Naming
-    /// can also be done with its rename button.
+    /// Viewer for the trained capture, with sharing wired to this model. Naming can also be done with
+    /// its rename button.
     private func viewerScreen(_ target: ViewerTarget) -> some View {
         var shareItems = [SplatExportShare.item(for: target.plyURL)]
         if let mesh = vm.meshOBJURL {
@@ -229,14 +180,6 @@ struct TrainingView: View {
             name: CaptureMetadataName.load(for: target.plyURL),
             shareItems: shareItems,
             cropExport: SplatExportShare.cropExport,
-            onTrainMore: vm.canContinueTraining && !vm.isGeneratingMesh ? {
-                // Back to this screen's log, then continue; the viewer opens again when it ends.
-                vm.viewerTarget = nil
-                vm.continueTraining()
-            } : nil,
-            trainMoreMessage: AppFeatures.meshGeneration
-                ? String(localized: "Trains \(TrainingViewModel.continueIterationCount) more iterations on this result, then rebuilds the mesh. It takes a minute or two, and the result is replaced.")
-                : String(localized: "Trains \(TrainingViewModel.continueIterationCount) more iterations on this result. It takes a minute or two, and the result is replaced."),
             onRename: { newName in
                 vm.captureName = newName
                 vm.saveCaptureName()
@@ -244,25 +187,25 @@ struct TrainingView: View {
         )
     }
 
-    /// The model as it is now, from one view of the capture. Before the first picture there is a
-    /// quiet placeholder, so the layout does not jump.
+    /// The moving picture of the work (`PreparationView`); where it can't be drawn or is switched off, a quiet
+    /// placeholder, then the model as it is now from one view of the capture.
     private var previewCard: some View {
         ZStack {
             RoundedRectangle(cornerRadius: DesignSystem.cardRadius, style: .continuous)
                 .fill(Color.black.opacity(0.35))
             if let image = vm.previewImage {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
+                still(image)
+                    .accessibilityLabel("Preview of the model")
                     .clipShape(RoundedRectangle(cornerRadius: DesignSystem.cardRadius, style: .continuous))
                     // While the mesh is made the picture stops changing; a light sweeps over it.
                     .overlay { if vm.isGeneratingMesh { MeshShimmer() } }
                     .id(vm.previewCount)
                     .transition(.opacity)
-            } else if !vm.frameSlides.isEmpty {
-                // Before training, or while the frames are prepared: show them, so the card is
-                // not empty.
-                FrameSlideshow(images: vm.frameSlides)
+            } else if vm.showsPreparation && !preparationFailed {
+                // Before training, and from the preparation to the finished mesh.
+                PreparationView(scene: vm.picture, isResting: vm.thermalPaused, showsKeepOpen: vm.isBusy,
+                                failed: $preparationFailed, onLast: vm.drawsTraining ? { vm.keepLastPicture($0) } : nil)
+                    .clipShape(RoundedRectangle(cornerRadius: DesignSystem.cardRadius, style: .continuous))
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "sparkles").font(.title2)
@@ -272,8 +215,7 @@ struct TrainingView: View {
             }
         }
         // Training runs on the GPU, which iOS does not give to an app that is not on screen, so
-        // leaving the app stops it. A chip on the picture, in the same shape as the one at the
-        // top of the frames.
+        // leaving the app stops it. A chip on the picture; PreparationView leaves it room.
         .overlay(alignment: .bottom) {
             if vm.isBusy {
                 Label("Keep the app open", systemImage: "iphone")
@@ -286,17 +228,24 @@ struct TrainingView: View {
             }
         }
         .animation(.easeInOut(duration: 0.5), value: vm.previewCount)
-        .accessibilityLabel("Preview of the model")
     }
 
-    /// Time and GPU memory in one small line under the progress. The peak turns red above the 3 GB
-    /// the PocketGS paper aims under. Builds without the developer info show the time alone.
+    /// The moving picture's last one fills the card as it did; the stills have the shape of the photos.
+    @ViewBuilder private func still(_ image: UIImage) -> some View {
+        if vm.drawsTraining {
+            Color.clear.overlay { Image(uiImage: image).resizable().scaledToFill() }
+        } else {
+            Image(uiImage: image).resizable().scaledToFit()
+        }
+    }
+
+    /// Time and GPU memory in one small line under the progress. Builds without the developer info
+    /// show the time alone.
     private var metricsCard: some View {
         HStack(spacing: 12) {
             metricItem("Elapsed", formatElapsed(vm.elapsedSec))
             if AppFeatures.developerInfo {
-                metricItem("GPU peak", formatBytes(vm.peakMemoryBytes),
-                           isMet: vm.peakMemoryBytes < 3 * 1024 * 1024 * 1024)
+                metricItem("GPU peak", formatBytes(vm.peakMemoryBytes))
                 metricItem("GPU active", formatBytes(vm.activeMemoryBytes))
             }
         }
@@ -306,12 +255,10 @@ struct TrainingView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func metricItem(_ title: LocalizedStringKey, _ value: String, isMet: Bool = true) -> some View {
+    private func metricItem(_ title: LocalizedStringKey, _ value: String) -> some View {
         HStack(spacing: 4) {
             Text(title).foregroundStyle(.secondary)
-            // Ternary inference between HierarchicalShapeStyle and Color fails, so make Color
-            // explicit.
-            Text(value).foregroundStyle(isMet ? Color.primary : Color.red)
+            Text(value)
         }
     }
 
@@ -327,99 +274,6 @@ struct TrainingView: View {
         return String(format: "%.0f MB", mb)
     }
 
-    /// Iterations and the Gaussian cap in one card.
-    /// Before training: the settings in one row, which opens them in a sheet (so the preview card
-    /// keeps its room above).
-    private var trainingSettingsRow: some View {
-        Button { showTrainingSettings = true } label: {
-            HStack(spacing: 10) {
-                Label("Training settings", systemImage: "gearshape")
-                    .foregroundStyle(.primary)
-                Spacer()
-                Text("\(vm.iterations) · \(vm.gaussianCap / 1000)k")
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .cardBackground()
-        .accessibilityHint("Iterations and Gaussian cap")
-    }
-
-    private var trainingSettingsSheet: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    iterationControls
-                    Divider()
-                    gaussianCapControls
-                }
-                .padding()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .cardBackground()
-                .padding()
-            }
-            .navigationTitle("Training settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { showTrainingSettings = false }
-                }
-            }
-            // On the sheet, where its help button is: an alert on the screen behind can't show
-            // over the sheet.
-            .alert(item: $activeHelp) { help in
-                Alert(
-                    title: Text(help.title),
-                    message: Text(help.message),
-                    dismissButton: .default(Text("OK"))
-                )
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private var iterationControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Stepper(value: $vm.iterations, in: 50...5000, step: 50) {
-                HStack {
-                    Text("Iterations").foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(vm.iterations)").font(.body.monospacedDigit())
-                }
-            }
-            .disabled(!isIdle)
-            // More than the paper's §III-C 500 iters, because convergence needs it when the seed is
-            // sparser than the paper assumes.
-            HStack(spacing: 6) {
-                presetButton(label: "Draft", value: 1000)
-                presetButton(label: "Standard", value: 3000)
-                presetButton(label: "High", value: 5000)
-            }
-        }
-    }
-
-    private var gaussianCapControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            settingHeader("Gaussian cap", help: .cap)
-            Picker("Gaussian cap", selection: $vm.gaussianCap) {
-                Text("100k").tag(100_000)
-                Text("150k").tag(150_000)
-                Text("300k").tag(300_000)
-                Text("600k").tag(600_000)
-            }
-            .pickerStyle(.segmented)
-            .disabled(!isIdle)
-        }
-    }
-
-    /// Right under the settings, so the two read as one step.
     private var startButton: some View {
         Button(action: { vm.start() }) {
             Label("Start training", systemImage: "play.fill")
@@ -443,46 +297,6 @@ struct TrainingView: View {
             .cardBackground()
     }
 
-    private func settingHeader(_ title: LocalizedStringKey, help: TrainingHelp) -> some View {
-        HStack(spacing: 6) {
-            Text(title).foregroundStyle(.secondary)
-            helpButton(help)
-            Spacer()
-        }
-    }
-
-    private func helpButton(_ help: TrainingHelp) -> some View {
-        Button {
-            activeHelp = help
-        } label: {
-            Image(systemName: "info.circle")
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("About \(help.title)")
-        .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.45).onEnded { _ in
-                activeHelp = help
-            }
-        )
-    }
-
-    @ViewBuilder
-    private func presetButton(label: LocalizedStringKey, value: Int) -> some View {
-        let button = Button(label) { vm.iterations = value }
-            .controlSize(.small)
-            .disabled(!isIdle)
-            .frame(maxWidth: .infinity)
-        if vm.iterations == value {
-            button.buttonStyle(.borderedProminent).tint(Color.kikyoFill)
-        } else {
-            button.buttonStyle(.bordered)
-        }
-    }
-
     private var phaseCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             if vm.isBusy {
@@ -495,11 +309,6 @@ struct TrainingView: View {
                         Text(vm.progressDetail).font(.body.monospacedDigit())
                     }
                     Spacer()
-                    if AppFeatures.developerInfo, case .running(_, let loss?) = vm.phase {
-                        Text("loss \(String(format: "%.4f", loss))")
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
                     Text("\(Int(vm.overallProgress * 100))%").font(.body.monospacedDigit())
                 }
             } else { switch vm.phase {
@@ -507,18 +316,14 @@ struct TrainingView: View {
                 EmptyView()
             case .running:
                 EmptyView()
-            case .completed(let url, _, let count, let finalLoss):
+            case .completed(let url, _, let count):
                 Label("Training complete", systemImage: "checkmark.seal.fill")
                     .font(.headline).foregroundStyle(.green)
-                // The Gaussian count, iterations, loss and file name are for development.
+                // The Gaussian count, iterations and file name are for development.
                 if AppFeatures.developerInfo {
                     Text("\(count) gaussians").font(.body.monospacedDigit())
-                    Text("Total \(vm.cumulativeIterations) iter").font(.caption.monospacedDigit())
+                    Text("\(TrainingViewModel.trainingIterations) iter").font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
-                    if let finalLoss {
-                        Text("final loss \(String(format: "%.4f", finalLoss))")
-                            .font(.body.monospacedDigit())
-                    }
                     Text(url.lastPathComponent).font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
@@ -542,9 +347,9 @@ struct TrainingView: View {
                 closeButton
             case .running:
                 ProgressView().frame(maxWidth: .infinity)
-            case .completed(let url, let logURL, _, _):
-                // Only View is left: sharing and "Train more" are in the viewer, and the mesh is
-                // generated automatically after training.
+            case .completed(let url, let logURL, _):
+                // Only View is left: sharing is in the viewer, and the mesh is generated
+                // automatically after training.
                 Button {
                     vm.viewerTarget = ViewerTarget(plyURL: url, logURL: logURL)
                 } label: {

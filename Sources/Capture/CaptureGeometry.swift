@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // What training and meshing share up to MVS: the frames after intake and BA, and the MVS result
@@ -16,8 +16,6 @@ public final class CaptureGeometry: @unchecked Sendable {
     /// Frames after pose-outlier and quality filtering and BA (undistorted if the lens distortion
     /// is significant).
     public let scene: CapturedScene
-    /// Per-frame training sampling weights from optical flow, keyed by timestamp.
-    let weightByTimestamp: [TimeInterval: Float]?
     let sceneScale: Float
     /// Voxel the MVS points were deduplicated at (the seed fusion matches it).
     let mvsVoxelSize: Float?
@@ -27,12 +25,11 @@ public final class CaptureGeometry: @unchecked Sendable {
     private let lock = NSLock()
     private var seedCloud: CaptureTraining.SeedCloud?
 
-    init(capturedFrameCount: Int, scene: CapturedScene, weightByTimestamp: [TimeInterval: Float]?,
+    init(capturedFrameCount: Int, scene: CapturedScene,
          sceneScale: Float, mvsVoxelSize: Float?, seedCloud: CaptureTraining.SeedCloud?,
          depthMaps: DepthMapFile?) {
         self.capturedFrameCount = capturedFrameCount
         self.scene = scene
-        self.weightByTimestamp = weightByTimestamp
         self.sceneScale = sceneScale
         self.mvsVoxelSize = mvsVoxelSize
         self.seedCloud = seedCloud
@@ -44,6 +41,9 @@ public final class CaptureGeometry: @unchecked Sendable {
         guard let depthMaps else { throw DepthMapFile.FileError.unavailable }
         return try depthMaps.read()
     }
+
+    /// Reads single MVS depth maps from the file; nil without one.
+    func depthMapReader() throws -> DepthMapFile.Reader? { try depthMaps.map { try DepthMapFile.Reader($0) } }
 
     /// The MVS seed point cloud, handed over once: training only needs it for initialization, so
     /// it is not kept (millions of points) once taken.
@@ -112,6 +112,57 @@ final class DepthMapFile: @unchecked Sendable {
 
     private static let headerBytes = 8 + 20 * 4
 
+    /// The depth maps one at a time, by the pose of their frame.
+    final class Reader {
+        private struct Entry { var width: Int, height: Int, offset: UInt64, intrinsics: [Float] }
+        private let file: DepthMapFile   // the file goes with it
+        private let handle: FileHandle
+        private var entries: [[Float]: Entry] = [:]
+
+        init(_ file: DepthMapFile) throws {
+            self.file = file
+            handle = try FileHandle(forReadingFrom: file.url)
+            var offset: UInt64 = 0
+            for _ in 0..<file.count {
+                let header = try read(DepthMapFile.headerBytes, at: offset)
+                let size = header.withUnsafeBytes {
+                    ($0.loadUnaligned(fromByteOffset: 0, as: Int32.self), $0.loadUnaligned(fromByteOffset: 4, as: Int32.self))
+                }
+                let camera = header.withUnsafeBytes { raw in
+                    (0..<20).map { raw.loadUnaligned(fromByteOffset: 8 + 4 * $0, as: Float.self) }
+                }
+                offset += UInt64(DepthMapFile.headerBytes)
+                entries[Array(camera[0..<16])] = Entry(width: Int(size.0), height: Int(size.1), offset: offset,
+                                                       intrinsics: Array(camera[16...]))
+                offset += UInt64(size.0) * UInt64(size.1) * 7
+            }
+        }
+
+        deinit { try? handle.close() }
+
+        private func read(_ n: Int, at offset: UInt64) throws -> Data {
+            try handle.seek(toOffset: offset)
+            guard let data = try handle.read(upToCount: n), data.count == n else { throw FileError.truncated }
+            return data
+        }
+
+        /// Reads the map of the frame with this pose; nil when it has none.
+        func depth(viewmat: [Float]) -> (() throws -> HazeSplats.Depth?)? {
+            guard let e = entries[viewmat] else { return nil }
+            return { [self] in
+                try autoreleasepool {
+                    let data = try read(e.width * e.height * 4, at: e.offset)
+                    let values = [Float](unsafeUninitializedCapacity: e.width * e.height) { buffer, n in
+                        n = data.copyBytes(to: buffer) / 4
+                    }
+                    let k = e.intrinsics
+                    return HazeSplats.Depth(width: e.width, height: e.height, values: values,
+                                            intrinsics: (fx: k[0], fy: k[1], cx: k[2], cy: k[3]))
+                }
+            }
+        }
+    }
+
     func read() throws -> [CostVolumeMVS.DepthView] {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
@@ -153,22 +204,37 @@ final class DepthMapFile: @unchecked Sendable {
 
 extension CaptureTraining {
 
-    /// Intake (pose outliers, quality filter, optical-flow weights) → BA → MVS. The defaults are
+    /// Intake (pose outliers, quality filter) → BA → MVS. The defaults are
     /// the app's configuration (`MVSMode`).
     public static func prepareGeometry(
         scene: CapturedScene,
+        // Receives the capture's cameras and points step by step, for a display (PreparationScene). Called on the
+        // threads of the stages; it must return at once. nil: nothing is computed for it.
+        progress: (@Sendable (PreparationEvent) -> Void)? = nil,
         // ORB feature cap and FAST threshold. More gives more BA points and a denser seed.
         orbMaxKeypointsPerFrame: Int = 1500,
         orbFastThreshold: Float = 0.05,
         // Estimate radial lens distortion (k1, k2) in BA; if significant, run MVS and training on
         // undistorted images.
         lensDistortion: LensDistortionEstimation.Parameters = .init(),
-        // Experimental wide-angle loop closure with FlexGlue (CaptureBA+FlexGlueLoop): the folder
+        // Wide-angle loop closure with FlexGlue (CaptureBA+FlexGlueLoop): the folder
         // holding its models (FlexGlueMatcher), nil = off.
         wideLoopModels: URL? = nil,
+        // Tracks across wide view angles, measured where a first BA says they are, and a second BA with them
+        // (CaptureBA+GuidedTracks). nil = with the wide-angle loop closure only: on their own they cost some captures
+        // accuracy, together with its matches none.
+        guidedTracks: Bool? = nil,
+        // A last BA also solves each frame's principal point, with a Gaussian prior around ARKit's
+        // of this σ (fraction of the longer side); nil = ARKit's. Not with revertToARKitPoses (a
+        // principal point fits only the pose solved with it).
+        principalPointSigma: Float? = CaptureBA.defaultPrincipalPointSigma,
+        // That BA also solves one scale of ARKit's focal lengths, with a Gaussian prior of this σ around 1, and the
+        // radial distortion together with the poses; nil = ARKit's focal lengths.
+        focalSigma: Float? = CaptureBA.defaultFocalSigma,
+        // Another way through the pose stage for captures whose photos hold few corners
+        // (CaptureBA+SparseFeatures); the others do not change. nil = off.
+        sparseFeatures: CaptureBA.SparseFeatureParameters? = .init(),
         frameQualityFilter: CaptureFrameQualityFilter.Parameters = .init(),
-        opticalFlowDiagnostics: CaptureOpticalFlow.Parameters = .init(),
-        flowSoftWeight: CaptureOpticalFlow.WeightParameters = .init(),
         // MVS dense seed (PocketGS Operator G). See MVSMode.
         mvsParameters: CostVolumeMVS.Parameters = MVSMode.mvsParameters,
         // Downscale factor of the MVS input (box average, intrinsics also 1/s). nil = the smallest
@@ -186,10 +252,22 @@ extension CaptureTraining {
         // frame set and lens undistortion stay as BA left them, so only the poses differ.
         revertToARKitPoses: Bool = false,
         log: (String) -> Void = { print($0) }
-    ) -> CaptureGeometry {
+    ) throws -> CaptureGeometry {
         precondition(!scene.frames.isEmpty, "CapturedScene has no frames")
         logIntake(scene: scene, log: log)
+        let reporter = progress.map { PreparationReporter(scene: scene, send: $0) }
+        reporter?.started(scene)
+        // The quality filter, the pose stage and MVS take the frames one after another, and training reads only
+        // its views. Release the captured images a saved dataset backs (a .valset; the app saves one before
+        // training), so that the full-size frames of a whole capture are never resident together; every reader
+        // reloads its frame from disk.
+        let released = scene.releaseSavedImages()
+        if released > 0 {
+            MLX.Memory.clearCache()   // where the released buffers went
+            log("released \(released) captured image(s) from memory to the saved dataset")
+        }
 
+        let memory = MemoryFootprintSampler(interval: 0.02, resetMLXPeak: false)
         // [timing] Diagnostic log of per-phase preprocessing wall-clock.
         let t0 = Date()
         var tMark = t0
@@ -199,18 +277,26 @@ extension CaptureTraining {
             tMark = now
         }
 
-        let intake = filterFrames(
-            scene: scene, frameQualityFilter: frameQualityFilter,
-            opticalFlowDiagnostics: opticalFlowDiagnostics, flowSoftWeight: flowSoftWeight, log: log)
-        phaseMs("intake(outlier+quality+flow)")
+        let intake = try GPUStage.run("intake", log: log) {
+            try filterFrames(scene: scene, frameQualityFilter: frameQualityFilter, reporter: reporter, log: log)
+        }
+        phaseMs("intake(outlier+quality)")
+        ProcessMemoryProbe.mark("intake", log: log)
 
-        var workingScene = refinePoses(
-            intake.scene, preBaScale: intake.preBaScale,
-            orbFastThreshold: orbFastThreshold, orbMaxKeypointsPerFrame: orbMaxKeypointsPerFrame,
-            // Add multi-view tracks from ARKit feature-point IDs to the BA observations
-            // (CaptureBA.buildARKitTracks).
-            useARKitTracks: true, lensDistortion: lensDistortion, wideLoopModels: wideLoopModels, log: log)
+        var workingScene = try GPUStage.run("poses", log: log) {
+            try refinePoses(
+                intake.scene, preBaScale: intake.preBaScale,
+                orbFastThreshold: orbFastThreshold, orbMaxKeypointsPerFrame: orbMaxKeypointsPerFrame,
+                // Add multi-view tracks from ARKit feature-point IDs to the BA observations
+                // (CaptureBA.buildARKitTracks).
+                useARKitTracks: true, lensDistortion: lensDistortion, wideLoopModels: wideLoopModels,
+                guidedTracks: guidedTracks ?? (wideLoopModels != nil),
+                principalPointSigma: revertToARKitPoses ? nil : principalPointSigma, focalSigma: focalSigma,
+                sparseFeatures: sparseFeatures, reporter: reporter, log: log)
+        }
         phaseMs("BA+geomrefine(ORB/match/loop/triangulate/BA/undistort)")
+        log(memory.stageLine("poses"))
+        ProcessMemoryProbe.mark("BA", log: log)
         if let poseDumpURL {
             writePoseDump(before: intake.scene, after: workingScene, to: poseDumpURL, log: log)
         }
@@ -223,27 +309,27 @@ extension CaptureTraining {
             log("pose source: ARKit (BA poses discarded; frame set and undistortion kept)")
         }
 
-        // From here MVS reads each frame once (at 1/4 size) and training reads only its views.
-        // Release the captured images a saved dataset backs (a .valset; the app saves one before
-        // training) so the full-size frames are not resident through MVS; MVS, the training views,
-        // held-out eval and so on reload them from disk.
-        let released = scene.releaseSavedImages()
-        if released > 0 {
-            log("released \(released) captured image(s) from memory to the saved dataset")
+        if let reporter {
+            var cameras: [Int: [Float]] = [:]
+            for f in workingScene.frames { cameras[reporter.index(f)] = f.viewmat }
+            reporter.send(.posesFinished(cameras: cameras))
         }
 
         let sceneScale = sceneScale(workingScene.frames)
         let farClip = SeedFarClip(frames: workingScene.frames, sceneScale: sceneScale, factor: seedFarClipFactor)
         // The depth maps go to disk as MVS produces them (for meshing after training).
         var depthMaps: DepthMapFile?
-        do {
-            depthMaps = try DepthMapFile()
-        } catch {
-            log("[warn] could not create a file for the MVS depth maps (\(error)); meshing is unavailable")
+        let cloud = try GPUStage.run("MVS", log: log) {
+            do {
+                depthMaps = try DepthMapFile()   // a new one for each attempt
+            } catch {
+                log("[warn] could not create a file for the MVS depth maps (\(error)); meshing is unavailable")
+            }
+            return try mvsSeedCloud(
+                scene: workingScene, parameters: mvsParameters, downscale: mvsDownscale, farClip: farClip,
+                depthMaps: depthMaps.map { file in { file.append($0) } }, reporter: reporter, log: log)
         }
-        let cloud = mvsSeedCloud(
-            scene: workingScene, parameters: mvsParameters, downscale: mvsDownscale, farClip: farClip,
-            depthMaps: depthMaps.map { file in { file.append($0) } }, log: log)
+        if let reporter, let cloud { reporter.seed(cloud) }
         if let file = depthMaps {
             do {
                 try file.finishWriting()
@@ -256,9 +342,9 @@ extension CaptureTraining {
         }
         log(String(format: "[timing] === geometry total (intake+BA+MVS) = %.2fs ===",
                    Date().timeIntervalSince(t0)))
+        ProcessMemoryProbe.mark("MVS", log: log)
         return CaptureGeometry(
             capturedFrameCount: scene.frames.count, scene: workingScene,
-            weightByTimestamp: intake.weightByTimestamp,
             sceneScale: sceneScale, mvsVoxelSize: mvsParameters.voxelDedupSize, seedCloud: cloud,
             depthMaps: depthMaps)
     }

@@ -1,4 +1,6 @@
 // swift-tools-version: 6.0
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Splatelier contributors
 
 import PackageDescription
 
@@ -53,8 +55,12 @@ let package = Package(
                 .product(name: "MLXRandom", package: "mlx-swift"),
                 .product(name: "spz", package: "spz-swift"),
             ],
+            exclude: [
+                "InstantGS/PARITY.md",
+            ],
             resources: [
                 .copy("Resources/Slang"),
+                .copy("Resources/InstantGS"),
             ],
             swiftSettings: [
                 // Accelerate's current LAPACK interface. The legacy CLAPACK entry points
@@ -121,6 +127,10 @@ let package = Package(
                 .product(name: "MetalSplatter", package: "MetalSplatter"),
                 .product(name: "SplatIO", package: "MetalSplatter"),
             ]
+        ),
+        .testTarget(
+            name: "CLITests",
+            dependencies: ["CLI"]
         ),
     ],
     swiftLanguageModes: [.v6]

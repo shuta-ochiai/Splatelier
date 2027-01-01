@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: AGPL-3.0-only
 #
 # Downloads a Slang compiler release into ./tools/slang-<version>/ and prints
 # the path to slangc. Idempotent: skips download if already present.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
 import Testing
@@ -58,4 +58,12 @@ func realtimeSelectorDisabledAcceptsEverything() {
     let decision = selector.evaluate(rgbBytes: overexposed, width: 8, height: 8)
     #expect(decision.accepted)
     #expect(decision.reasons.isEmpty)
+}
+
+/// Pocket-GS's key-frame distance (τ_d) and image size, and the exposure lock that keeps the colours from drifting.
+@Test
+func captureConfigurationDefaults() {
+    let configuration = CaptureConfiguration()
+    #expect(configuration.minMotionMeters == 0.05 && configuration.targetMaxDim == 768)
+    #expect(configuration.requireNormalTracking && configuration.lockExposureAndWhiteBalance)
 }

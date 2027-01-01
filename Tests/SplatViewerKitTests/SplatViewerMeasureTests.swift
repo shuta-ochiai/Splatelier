@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Viewer measurement: tap ray vs screen projection consistency, splat / mesh surface points,
@@ -12,25 +12,9 @@ import Testing
 import simd
 @testable import SplatViewerKit
 
-private func splat(
-    _ position: SIMD3<Float>, scale: SIMD3<Float>, opacity: Float,
-    rotation: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
-) -> SplatPoint {
-    SplatPoint(
-        position: position, color: .sRGBUInt8(SIMD3(128, 128, 128)),
-        opacity: .linearFloat(opacity), scale: .linearFloat(scale), rotation: rotation)
-}
-
 private func caster(_ points: [SplatPoint], mesh: MeshRayGeometry? = nil) throws -> SplatViewerRayCaster {
     let device = try #require(MTLCreateSystemDefaultDevice())
     return SplatViewerRayCaster(splatChunks: points.isEmpty ? [] : [try SplatChunk(device: device, from: points)], mesh: mesh)
-}
-
-private func mesh(_ positions: [Float], _ indices: [UInt32]) throws -> MeshRayGeometry {
-    let device = try #require(MTLCreateSystemDefaultDevice())
-    let p = try #require(device.makeBuffer(bytes: positions, length: positions.count * 4, options: .storageModeShared))
-    let i = try #require(device.makeBuffer(bytes: indices, length: indices.count * 4, options: .storageModeShared))
-    return MeshRayGeometry(positions: p, indices: i, triangleCount: indices.count / 3)
 }
 
 /// A ray straight ahead of the camera (from +Z toward -Z).
@@ -68,7 +52,7 @@ func cameraRayAndProjectionMatchRendering() throws {
 @Test
 func splatPickReturnsSurfaceOfTiltedThinSplat() throws {
     let rotation = simd_quatf(angle: .pi / 4, axis: SIMD3(1, 0, 0))
-    let c = try caster([splat(.zero, scale: SIMD3(0.3, 0.3, 0.0005), opacity: 0.9, rotation: rotation)])
+    let c = try caster([splat(.zero, opacity: 0.9, scale: SIMD3(0.3, 0.3, 0.0005), rotation: rotation)])
     let origin = SIMD3<Float>(0.1, 0.05, 3)
     let t = try #require(c.cast(origin: origin, direction: down, pixelAngle: pixelAngle))
     // Intersection with the plane n·x = 0 (the center's depth would give t = 3, 5 cm off).
@@ -82,8 +66,8 @@ func splatPickReturnsSurfaceOfTiltedThinSplat() throws {
 func splatPickStopsAtFrontSurface() throws {
     let disc = SIMD3<Float>(0.2, 0.2, 0.001)
     let c = try caster([
-        splat(SIMD3(0, 0, -0.5), scale: disc, opacity: 0.95),
-        splat(SIMD3(0, 0, 0.4), scale: disc, opacity: 0.95),
+        splat(SIMD3(0, 0, -0.5), opacity: 0.95, scale: disc),
+        splat(SIMD3(0, 0, 0.4), opacity: 0.95, scale: disc),
     ])
     let t = try #require(c.cast(origin: SIMD3(0.02, 0, 3), direction: down, pixelAngle: pixelAngle))
     #expect(abs(t - 2.6) < 0.002)
@@ -94,8 +78,8 @@ func splatPickStopsAtFrontSurface() throws {
 func splatPickMissesEmptyAndFaintSpace() throws {
     let disc = SIMD3<Float>(0.1, 0.1, 0.001)
     let c = try caster([
-        splat(.zero, scale: disc, opacity: 0.9),
-        splat(SIMD3(2, 0, 0), scale: disc, opacity: 0.1),
+        splat(.zero, opacity: 0.9, scale: disc),
+        splat(SIMD3(2, 0, 0), opacity: 0.1, scale: disc),
     ])
     #expect(c.cast(origin: SIMD3(1, 0, 3), direction: down, pixelAngle: pixelAngle) == nil)
     #expect(c.cast(origin: SIMD3(2, 0, 3), direction: down, pixelAngle: pixelAngle) == nil)
@@ -121,7 +105,7 @@ func surfaceDepthUsesHalfOfCoverageWhenThin() {
 @Test
 func meshPickAndNearestLayerWins() throws {
     // A square at z = 0 (2 triangles).
-    let square = try mesh([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], [0, 1, 2, 0, 2, 3])
+    let square = try rayGeometry([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], [0, 1, 2, 0, 2, 3])
     let meshOnly = try caster([], mesh: square)
     let t = try #require(meshOnly.cast(origin: SIMD3(0.3, -0.2, 2), direction: down, pixelAngle: pixelAngle))
     #expect(abs(t - 2) < 1e-5)
@@ -131,10 +115,10 @@ func meshPickAndNearestLayerWins() throws {
     #expect(meshOnly.cast(origin: SIMD3(3, 0, 2), direction: down, pixelAngle: pixelAngle) == nil)
 
     let disc = SIMD3<Float>(0.2, 0.2, 0.001)
-    let splatInFront = try caster([splat(SIMD3(0, 0, 0.5), scale: disc, opacity: 0.95)], mesh: square)
+    let splatInFront = try caster([splat(SIMD3(0, 0, 0.5), opacity: 0.95, scale: disc)], mesh: square)
     let front = try #require(splatInFront.cast(origin: SIMD3(0, 0, 2), direction: down, pixelAngle: pixelAngle))
     #expect(abs(front - 1.5) < 0.002)
-    let splatBehind = try caster([splat(SIMD3(0, 0, -0.5), scale: disc, opacity: 0.95)], mesh: square)
+    let splatBehind = try caster([splat(SIMD3(0, 0, -0.5), opacity: 0.95, scale: disc)], mesh: square)
     let hidden = try #require(splatBehind.cast(origin: SIMD3(0, 0, 2), direction: down, pixelAngle: pixelAngle))
     #expect(abs(hidden - 2) < 1e-5)
 }

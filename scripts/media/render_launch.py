@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: AGPL-3.0-only
 """Splatelier launch animation renderer.
 
 Renders the Kikyo-palette icon as real anisotropic 2D Gaussians, with each

@@ -28,6 +28,7 @@
 		62C135012E87F56761AC7BD3 /* TrainingViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBF730EC4E24862592C75822 /* TrainingViewModel.swift */; };
 		63C571BD3900936FEDB501D3 /* guide_subjects.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = CC9ECD3EFACEFC22C2C11415 /* guide_subjects.mp4 */; };
 		67579914402A5CA66D97092F /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B17198F83EB1972856C242D7 /* AboutView.swift */; };
+		69A858494893F8532924F532 /* PreparationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11C4BC4E0962C478BDD26E40 /* PreparationView.swift */; };
 		70A58B28F4582C0FE534FF9A /* metal-cpp.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0AA06C0E20ABD473CA332C58 /* metal-cpp.txt */; };
 		72EF59274E2E8904B7B3255C /* guide_light.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 77FA9D3F3D85A13D7BE47554 /* guide_light.mp4 */; };
 		7BD46D5123D1A47550317CE5 /* Trainer in Frameworks */ = {isa = PBXBuildFile; productRef = 8323D4A8202232BC19D30C73 /* Trainer */; };
@@ -46,6 +47,7 @@
 		B402D65B4BEEF56A8E00485F /* mlx-swift.txt in Resources */ = {isa = PBXBuildFile; fileRef = 048A89475E71C4E8D52C87AA /* mlx-swift.txt */; };
 		B9249B43E69C7EFBB1C0D8C3 /* guide_angles.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 04A654A6F3CE144B29AC2196 /* guide_angles.mp4 */; };
 		BC9FD032C66D0912993CB11E /* SplatExportShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = F58CEA4AB0AB3B2D8C237ABD /* SplatExportShare.swift */; };
+		BCD886866DDF2ABF6D77ABD0 /* InstantGS.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0088DB5672746F6C4DDD118A /* InstantGS.txt */; };
 		C78C6BB9142D6438C43AE078 /* guide_loop.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 69CEB026472D66F4CCE4E52B /* guide_loop.mp4 */; };
 		CA3DF9EA157FB97FAAA25696 /* cadmpeg.txt in Resources */ = {isa = PBXBuildFile; fileRef = 1C69033F657662496456997A /* cadmpeg.txt */; };
 		CDA7832F7C8BC941633CC7B7 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222B06897FC2E276AB4462F4 /* DesignSystem.swift */; };
@@ -64,6 +66,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		0088DB5672746F6C4DDD118A /* InstantGS.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = InstantGS.txt; sourceTree = "<group>"; };
 		048A89475E71C4E8D52C87AA /* mlx-swift.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "mlx-swift.txt"; sourceTree = "<group>"; };
 		04A654A6F3CE144B29AC2196 /* guide_angles.mp4 */ = {isa = PBXFileReference; path = guide_angles.mp4; sourceTree = "<group>"; };
 		0AA06C0E20ABD473CA332C58 /* metal-cpp.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "metal-cpp.txt"; sourceTree = "<group>"; };
@@ -71,6 +74,7 @@
 		0DD9A0F71E18E5C7007913C6 /* guide_subjects_ja.mp4 */ = {isa = PBXFileReference; path = guide_subjects_ja.mp4; sourceTree = "<group>"; };
 		0F3068CFC477ECA713F841EA /* FrameReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameReviewView.swift; sourceTree = "<group>"; };
 		117ADD30B81D1B38F22AAA67 /* launch.mp4 */ = {isa = PBXFileReference; path = launch.mp4; sourceTree = "<group>"; };
+		11C4BC4E0962C478BDD26E40 /* PreparationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreparationView.swift; sourceTree = "<group>"; };
 		1C69033F657662496456997A /* cadmpeg.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = cadmpeg.txt; sourceTree = "<group>"; };
 		1CBE22F39754A8722352E099 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		1DFDB32D079E7B9B7340FBB5 /* guide_turn.mp4 */ = {isa = PBXFileReference; path = guide_turn.mp4; sourceTree = "<group>"; };
@@ -94,7 +98,6 @@
 		89FC6F25895955481C97C70D /* mlx-c.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "mlx-c.txt"; sourceTree = "<group>"; };
 		8E0CE9C4A930FDA0C48A6EAF /* Splatelier.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Splatelier.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8F5825658976B5EAFF5F0609 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
-		93B4255E5BD66CDE4F375FE9 /* spl-japanese-ui */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "spl-japanese-ui"; path = ..; sourceTree = SOURCE_ROOT; };
 		95ABF566E7D740A27D596144 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		9CDD1105446E7504D3E5DC30 /* SplatLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplatLibraryView.swift; sourceTree = "<group>"; };
 		9E2AD9A7ADAC3B542238DF5F /* guide_angles_ja.mp4 */ = {isa = PBXFileReference; path = guide_angles_ja.mp4; sourceTree = "<group>"; };
@@ -113,6 +116,7 @@
 		C1B54DAC8A14FEC78BB5E5C8 /* guide_pivot_ja.mp4 */ = {isa = PBXFileReference; path = guide_pivot_ja.mp4; sourceTree = "<group>"; };
 		CC9ECD3EFACEFC22C2C11415 /* guide_subjects.mp4 */ = {isa = PBXFileReference; path = guide_subjects.mp4; sourceTree = "<group>"; };
 		D08F13DBF1F74C9DD78CBFE7 /* guide_slow.mp4 */ = {isa = PBXFileReference; path = guide_slow.mp4; sourceTree = "<group>"; };
+		5255952A58A7D197B00C4F61 /* splatelier */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "splatelier"; path = ..; sourceTree = SOURCE_ROOT; };
 		D77DDAA5A03DC15E6204E877 /* Local.xcconfig.example */ = {isa = PBXFileReference; path = Local.xcconfig.example; sourceTree = "<group>"; };
 		DADE075C65792EE63CAD5B27 /* CaptureView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureView.swift; sourceTree = "<group>"; };
 		DBF730EC4E24862592C75822 /* TrainingViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingViewModel.swift; sourceTree = "<group>"; };
@@ -159,6 +163,7 @@
 				E3433B133989D8E7CE1C196B /* DINOv3.txt */,
 				42B4AB2B48F6A57C61E0CAE0 /* FlexGlue.txt */,
 				360CBE487E38E97640AD5677 /* fmt.txt */,
+				0088DB5672746F6C4DDD118A /* InstantGS.txt */,
 				0AA06C0E20ABD473CA332C58 /* metal-cpp.txt */,
 				0B4A6F147A19BC01C1467EFE /* MetalSplatter.txt */,
 				89FC6F25895955481C97C70D /* mlx-c.txt */,
@@ -214,6 +219,7 @@
 				117ADD30B81D1B38F22AAA67 /* launch.mp4 */,
 				DCE0FA924591D2503221DD4C /* LaunchVideoView.swift */,
 				95ABF566E7D740A27D596144 /* Localizable.xcstrings */,
+				11C4BC4E0962C478BDD26E40 /* PreparationView.swift */,
 				8F5825658976B5EAFF5F0609 /* PrivacyInfo.xcprivacy */,
 				32632ECDB986EBB1F4C83F97 /* RootView.swift */,
 				304812711AF3443F715DF7F9 /* ShareOptionsSheet.swift */,
@@ -239,7 +245,7 @@
 		AEFA5A2F95EBA9F696C42B6E /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				93B4255E5BD66CDE4F375FE9 /* spl-japanese-ui */,
+				5255952A58A7D197B00C4F61 /* splatelier */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
@@ -328,6 +334,7 @@
 				34A4CF592217EB1A587AB2BE /* DINOv3.txt in Resources */,
 				E9FCD5DC22122941EEA11F21 /* FlexGlue.txt in Resources */,
 				DE745392ACCCB3773CCD98CA /* InfoPlist.xcstrings in Resources */,
+				BCD886866DDF2ABF6D77ABD0 /* InstantGS.txt in Resources */,
 				F4BF36F4032E5645840285F8 /* Localizable.xcstrings in Resources */,
 				9E182E3B3AE4A089C9DF4F69 /* MetalSplatter.txt in Resources */,
 				4D6ABE06B7B419E24CEF21B5 /* PrivacyInfo.xcprivacy in Resources */,
@@ -381,7 +388,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "SRC=\"$SRCROOT/FlexGlueModels\"\nDST=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/FlexGlue\"\nrm -rf \"$DST\"\n# The App Store version (AppStore configuration) leaves the experimental feature out.\n[ \"$CONFIGURATION\" = \"AppStore\" ] && exit 0\n[ -d \"$SRC\" ] || exit 0\nmkdir -p \"$DST\"\nKEY=\"$SRC/flexglue.mlmodelkey\"\nfor m in \"$SRC\"/*.mlpackage; do\n  if [ -f \"$KEY\" ]; then\n    xcrun coremlcompiler compile \"$m\" \"$DST\" --encrypt \"$KEY\" > /dev/null || exit 1\n  else\n    xcrun coremlcompiler compile \"$m\" \"$DST\" > /dev/null || exit 1\n  fi\ndone\ncp \"$SRC\"/*.safetensors \"$DST\"/\n";
+			shellScript = "SRC=\"$SRCROOT/FlexGlueModels\"\nDST=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/FlexGlue\"\nrm -rf \"$DST\"\n# The App Store version (AppStore configuration) leaves the experimental feature out.\n[ \"$CONFIGURATION\" = \"AppStore\" ] && exit 0\n[ -d \"$SRC\" ] || exit 0\nmkdir -p \"$DST\"\nKEY=\"$SRC/flexglue.mlmodelkey\"\nfor m in \"$SRC\"/*.mlpackage; do\n  [ -d \"$m\" ] || continue\n  if [ -f \"$KEY\" ]; then\n    xcrun coremlcompiler compile \"$m\" \"$DST\" --encrypt \"$KEY\" > /dev/null || exit 1\n  else\n    xcrun coremlcompiler compile \"$m\" \"$DST\" > /dev/null || exit 1\n  fi\ndone\n# Models already compiled (.mlmodelc) go in as they are.\nfor m in \"$SRC\"/*.mlmodelc; do\n  [ -d \"$m\" ] && cp -R \"$m\" \"$DST\"/\ndone\ncp \"$SRC\"/*.safetensors \"$DST\"/\n";
 		};
 		FD7842C71FF1D57E36CEB9BB /* Stamp the build */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -422,6 +429,7 @@
 				806640FD40AE058896A9399D /* FrameReviewView.swift in Sources */,
 				49666DB4953BB06BA86C2086 /* GuideClipView.swift in Sources */,
 				1E5CF178161A77EED99F8687 /* LaunchVideoView.swift in Sources */,
+				69A858494893F8532924F532 /* PreparationView.swift in Sources */,
 				01DE23788286703E4855E8C1 /* RootView.swift in Sources */,
 				A6ED43F1088832DEFEFA29A9 /* ShareOptionsSheet.swift in Sources */,
 				BC9FD032C66D0912993CB11E /* SplatExportShare.swift in Sources */,

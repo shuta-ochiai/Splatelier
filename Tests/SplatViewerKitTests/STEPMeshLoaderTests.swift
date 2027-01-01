@@ -1,11 +1,10 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // STEP loading through cadmpeg. The furniture fixtures are written by scripts/make_step_fixtures.py
 // (millimetres, Z-up); the loader returns metres, Y-up.
 
 import Foundation
-import Metal
 import Testing
 import simd
 @testable import SplatViewerKit
@@ -121,13 +120,8 @@ func cadFollowsItsDraggedBox() {
 /// A tap ray finds a moved CAD model where it is drawn, not where the file put it.
 @Test
 func rayCastHitsCADWhereItIsPlaced() throws {
-    let device = try #require(MTLCreateSystemDefaultDevice())
     // A 2 × 2 m square in the z = 0 plane around the origin.
-    let positions: [Float] = [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]
-    let indices: [UInt32] = [0, 1, 2, 0, 2, 3]
-    let p = try #require(device.makeBuffer(bytes: positions, length: positions.count * 4, options: .storageModeShared))
-    let i = try #require(device.makeBuffer(bytes: indices, length: indices.count * 4, options: .storageModeShared))
-    var square = MeshRayGeometry(positions: p, indices: i, triangleCount: 2)
+    var square = try rayGeometry([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], [0, 1, 2, 0, 2, 3])
     square.transform = simd_float4x4(SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(5, 0, -2, 1))
     let caster = SplatViewerRayCaster(splatChunks: [], mesh: nil, cad: square)
     let down = SIMD3<Float>(0, 0, -1)

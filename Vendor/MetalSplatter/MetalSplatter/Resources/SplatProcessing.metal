@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-only AND MIT
+// MetalSplatter, Copyright (c) 2026 Sean Cier (MIT, see LICENSE). Local patches (AGPL-3.0-only, see VENDORED.md):
+// Copyright 2026 Splatelier contributors.
+
 #import "SplatProcessing.h"
 
 // MARK: - Spherical Harmonics Evaluation
@@ -67,7 +71,8 @@ inline half3 evaluateSH(float3 dir,
 
 // LOCAL PATCH (see VENDORED.md): calcCovariance2D and decomposeCovariance are rewritten from the
 // EWA splatting formula (Zwicker et al. 2001) and the closed-form eigen decomposition of a
-// symmetric 2x2 matrix. The constants (1.3, 0.3, 0.1) are upstream's, so the footprints are unchanged.
+// symmetric 2x2 matrix. The constants (1.3, 0.3, 0.1) are upstream's, so the footprints are unchanged;
+// 0.3 (ScreenFilter.variance) and 0.1 (minHalfGap) differ only for a chunk with its own filter.
 
 float3 calcCovariance2D(float3 viewPos,
                         packed_half3 cov3Da,
@@ -76,7 +81,8 @@ float3 calcCovariance2D(float3 viewPos,
                         float focalX,
                         float focalY,
                         float tanHalfFovX,
-                        float tanHalfFovY) {
+                        float tanHalfFovY,
+                        float filterVariance) {
     // Covariance in view space: R Σ Rᵀ, where R is the rotation part of the view matrix.
     float3x3 rotation = float3x3(viewMatrix[0].xyz, viewMatrix[1].xyz, viewMatrix[2].xyz);
     float3x3 worldCovariance = float3x3(float3(cov3Da.x, cov3Da.y, cov3Da.z),
@@ -92,28 +98,29 @@ float3 calcCovariance2D(float3 viewPos,
     float3 du = (focalX / viewPos.z) * float3(1, 0, -tx);
     float3 dv = (focalY / viewPos.z) * float3(0, 1, -ty);
 
-    // Screen-space covariance J Σ Jᵀ, dilated by 0.3 px² on the diagonal (gsplat's eps2d) so every
-    // splat covers about a pixel. The training renderer applies the same dilation.
+    // Screen-space covariance J Σ Jᵀ, dilated on the diagonal by the chunk's filter: 0.3 px² unless it
+    // says otherwise (gsplat's eps2d), so every splat covers about a pixel. The training renderer
+    // applies the same dilation.
     float3 covarianceDu = viewCovariance * du;
     float3 covarianceDv = viewCovariance * dv;
-    return float3(dot(du, covarianceDu) + 0.3f,
+    return float3(dot(du, covarianceDu) + filterVariance,
                   dot(du, covarianceDv),
-                  dot(dv, covarianceDv) + 0.3f);
+                  dot(dv, covarianceDv) + filterVariance);
 }
 
 // cov2D is a symmetric 2D covariance matrix | a b | flattened to (a, b, d).
 //                                           | b d |
 // v1 and v2 are its principal axes scaled by their standard deviations, v1 along the major axis.
-void decomposeCovariance(float3 cov2D, thread float2 &v1, thread float2 &v2) {
+void decomposeCovariance(float3 cov2D, float minHalfGap, thread float2 &v1, thread float2 &v2) {
     float a = cov2D.x;
     float b = cov2D.y;
     float d = cov2D.z;
 
-    // Eigenvalues (a + d) / 2 ± sqrt(((a - d) / 2)² + b²). The square root is floored at 0.1 px²
-    // as upstream does.
+    // Eigenvalues (a + d) / 2 ± sqrt(((a - d) / 2)² + b²). The square root is floored at minHalfGap,
+    // 0.1 px² as upstream does for its 0.3 px² filter.
     float mid = 0.5f * (a + d);
     float halfDiff = 0.5f * (a - d);
-    float halfGap = max(0.1f, sqrt(halfDiff * halfDiff + b * b));
+    float halfGap = max(minHalfGap, sqrt(halfDiff * halfDiff + b * b));
     float majorVariance = mid + halfGap;
     float minorVariance = mid - halfGap;
 
@@ -131,6 +138,7 @@ FragmentIn splatVertex(Splat splat,
                        uint relativeVertexIndex,
                        device const half* shCoefficients,
                        SHDegree shDegree,
+                       ScreenFilter filter,
                        uint splatIndex) {
     FragmentIn out;
 
@@ -157,11 +165,33 @@ FragmentIn splatVertex(Splat splat,
     float3 cov2D = calcCovariance2D(viewPosition3, splat.covA, splat.covB,
                                     uniforms.viewMatrix,
                                     uniforms.focalX, uniforms.focalY,
-                                    uniforms.tanHalfFovX, uniforms.tanHalfFovY);
+                                    uniforms.tanHalfFovX, uniforms.tanHalfFovY,
+                                    filter.variance);
+
+    // LOCAL PATCH (see VENDORED.md): the chunk's own filter. With compensation, a splat the filter
+    // widens gets fainter by the same factor, sqrt(det Σ / det (Σ + variance I)), and a splat below
+    // a pixel is close to round, so its axes need a finer floor than 0.1 px². minAlpha drops the
+    // splats that end up fainter than it and shrinks the quad to where the others still reach it.
+    half opacity = splat.color.a;
+    float minHalfGap = 0.1f;
+    half boundsRadius = kBoundsRadius;
+    if (filter.compensatesOpacity) {
+        float unfiltered = (cov2D.x - filter.variance) * (cov2D.z - filter.variance) - cov2D.y * cov2D.y;
+        float filtered = cov2D.x * cov2D.z - cov2D.y * cov2D.y;
+        opacity *= half(sqrt(clamp(unfiltered / filtered, 0.0f, 1.0f)));
+        minHalfGap = 1e-3f;
+    }
+    if (filter.minAlpha > 0) {
+        if (float(opacity) <= filter.minAlpha) {
+            out.position = float4(1, 1, 0, 1);
+            return out;
+        }
+        boundsRadius = min(kBoundsRadius, half(sqrt(2.0f * log(float(opacity) / filter.minAlpha))));
+    }
 
     float2 axis1;
     float2 axis2;
-    decomposeCovariance(cov2D, axis1, axis2);
+    decomposeCovariance(cov2D, minHalfGap, axis1, axis2);
 
     float4 projectedCenter = uniforms.projectionMatrix * viewPosition4;
 
@@ -182,18 +212,18 @@ FragmentIn splatVertex(Splat splat,
     half2 projectedScreenDelta =
         (relativeCoordinates.x * half2(axis1) + relativeCoordinates.y * half2(axis2))
         * 2
-        * kBoundsRadius
+        * boundsRadius
         / screenSizeFloat;
 
     out.position = float4(projectedCenter.x + projectedScreenDelta.x * projectedCenter.w,
                           projectedCenter.y + projectedScreenDelta.y * projectedCenter.w,
                           projectedCenter.z,
                           projectedCenter.w);
-    out.relativePosition = kBoundsRadius * relativeCoordinates;
+    out.relativePosition = boundsRadius * relativeCoordinates;
 
     // LOCAL PATCH (see VENDORED.md): output the sRGB-encoded color as-is. The render-path
     // vertex shaders convert it to the pipeline's blend space via colorForBlending().
-    out.color = half4(srgbColor, splat.color.a);
+    out.color = half4(srgbColor, opacity);
     return out;
 }
 

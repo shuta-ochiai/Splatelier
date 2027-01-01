@@ -1,8 +1,7 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
 import Foundation
-import MLX
 
 /// A small picture of what the model looks like right now, for the app to show while it trains.
 public struct TrainingPreviewFrame: Sendable {
@@ -25,28 +24,5 @@ public struct TrainingPreviewFrame: Sendable {
         let slots = Swift.min(6, viewCount)
         let slot = (n / 2) % slots
         return Swift.min(viewCount - 1, slot * viewCount / slots + viewCount / (2 * slots))
-    }
-
-    /// Renders `camera` with the current model at about `maxWidth` pixels wide, so it costs a
-    /// fraction of a training step. Call it between steps (the model is not changing then).
-    static func render(
-        trainer: GaussianTrainer, camera: Camera, shDegree: Int, maxWidth: Int = 720
-    ) -> TrainingPreviewFrame? {
-        let factor = Swift.max(1, (camera.width + maxWidth - 1) / maxWidth)
-        let small = factor > 1 ? TrainingDriver.coarseCamera(camera, factor: factor) : camera
-        guard small.width > 0, small.height > 0 else { return nil }
-        let image = trainer.renderForEval(camera: small, shDegree: shDegree)   // [H, W, 3] in [0, 1]
-        let bytes = (MLX.clip(image, min: 0, max: 1) * 255).asType(.uint8).asArray(UInt8.self)
-        let pixels = small.width * small.height
-        guard bytes.count == pixels * 3 else { return nil }
-        var rgba = [UInt8](repeating: 255, count: pixels * 4)
-        for p in 0..<pixels {
-            rgba[p * 4] = bytes[p * 3]
-            rgba[p * 4 + 1] = bytes[p * 3 + 1]
-            rgba[p * 4 + 2] = bytes[p * 3 + 2]
-        }
-        return TrainingPreviewFrame(
-            width: small.width, height: small.height, rgba: rgba,
-            viewmat: camera.viewmat.asArray(Float.self))
     }
 }

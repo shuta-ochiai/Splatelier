@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
 import Foundation
@@ -103,33 +103,11 @@ public enum MeshPlanarity {
         }
     }
 
-    // MARK: - Faces
-
-    struct Faces {
-        var centroid: [SIMD3<Float>]
-        var normal: [SIMD3<Float>]
-        var area: [Float]
-
-        init(positions: [SIMD3<Float>], indices: [UInt32]) {
-            let n = indices.count / 3
-            centroid = []; normal = []; area = []
-            centroid.reserveCapacity(n); normal.reserveCapacity(n); area.reserveCapacity(n)
-            for t in 0 ..< n {
-                let a = positions[Int(indices[3 * t])], b = positions[Int(indices[3 * t + 1])]
-                let c = positions[Int(indices[3 * t + 2])]
-                let cr = cross(b - a, c - a)
-                let len = length(cr)
-                centroid.append((a + b + c) / 3)
-                normal.append(len > 0 ? cr / len : .zero)
-                area.append(len / 2)
-            }
-        }
-        var count: Int { area.count }
-    }
+    // MARK: - Plane fit
 
     /// Area-weighted plane fit: centroid and the eigenvector of the scatter's smallest eigenvalue,
     /// oriented along `hint`. Also returns the in-plane axes (largest spread first) and their variances.
-    static func fitPlane(_ faces: Faces, _ members: [Int], hint: SIMD3<Float>)
+    static func fitPlane(_ faces: MeshFaces, _ members: [Int], hint: SIMD3<Float>)
         -> (center: SIMD3<Float>, normal: SIMD3<Float>, u: SIMD3<Float>, v: SIMD3<Float>, spread: SIMD2<Float>)? {
         var w = 0.0
         var mean = SIMD3<Double>.zero
@@ -160,25 +138,15 @@ public enum MeshPlanarity {
     /// The large planar regions of `positions` / `indices` (largest first).
     public static func detectPlanes(positions: [SIMD3<Float>], indices: [UInt32],
                                     parameters p: Parameters = Parameters()) -> [Plane] {
-        let faces = Faces(positions: positions, indices: indices)
+        let faces = MeshFaces(positions: positions, indices: indices)
         let fc = faces.count
         guard fc > 0 else { return [] }
 
-        // Faces around each vertex (CSR).
-        var start = [Int32](repeating: 0, count: positions.count + 1)
-        for i in indices { start[Int(i) + 1] += 1 }
-        for i in 0 ..< positions.count { start[i + 1] += start[i] }
-        var fill = start
-        var vertexFaces = [Int32](repeating: 0, count: indices.count)
-        for (k, i) in indices.enumerated() {
-            vertexFaces[Int(fill[Int(i)])] = Int32(k / 3)
-            fill[Int(i)] += 1
-        }
+        let around = VertexFaces(vertexCount: positions.count, indices: indices)
         func forEachNeighbour(_ f: Int, _ body: (Int) -> Void) {
             for c in 0 ..< 3 {
-                let vtx = Int(indices[3 * f + c])
-                for k in Int(start[vtx]) ..< Int(start[vtx + 1]) where Int(vertexFaces[k]) != f {
-                    body(Int(vertexFaces[k]))
+                for k in around.range(of: Int(indices[3 * f + c])) where Int(around.faces[k]) != f {
+                    body(Int(around.faces[k]))
                 }
             }
         }
@@ -271,7 +239,7 @@ public enum MeshPlanarity {
     /// line where they meet, over a common stretch of it.
     public static func detectCorners(planes: [Plane], positions: [SIMD3<Float>], indices: [UInt32],
                                      parameters p: Parameters = Parameters()) -> [Corner] {
-        let faces = Faces(positions: positions, indices: indices)
+        let faces = MeshFaces(positions: positions, indices: indices)
         let regionFaces = planes.map { Self.members(of: $0, in: faces, parameters: p, margin: 0) }
         let maxCos = sin(p.cornerAngleTolerance * .pi / 180)
         let reach: Float = 0.04
@@ -301,10 +269,11 @@ public enum MeshPlanarity {
         return corners
     }
 
-    /// Faces of `faces` near `plane` (distance, normal, in-plane bounds shrunk by `margin`).
-    static func members(of plane: Plane, in faces: Faces, parameters p: Parameters, margin: Float,
-                        refit: (center: SIMD3<Float>, normal: SIMD3<Float>)? = nil) -> [Int] {
-        let center = refit?.center ?? plane.center, normal = refit?.normal ?? plane.normal
+    /// Faces of `faces` near `plane` (distance, normal, in-plane bounds shrunk by `margin`). With
+    /// `fitted`, `plane` refitted to a mesh, the distance and normal are measured from that.
+    static func members(of plane: Plane, in faces: MeshFaces, parameters p: Parameters, margin: Float,
+                        fitted: Plane? = nil) -> [Int] {
+        let (center, normal) = ((fitted ?? plane).center, (fitted ?? plane).normal)
         let cosMax = cos(30 * Float.pi / 180)
         var out: [Int] = []
         for f in 0 ..< faces.count where faces.area[f] > 0 {
@@ -328,83 +297,93 @@ public enum MeshPlanarity {
     public static func evaluate(positions: [SIMD3<Float>], indices: [UInt32], planes: [Plane],
                                 corners: [Corner], referenceAreas: [Float],
                                 parameters p: Parameters = Parameters()) -> Result {
-        let faces = Faces(positions: positions, indices: indices)
-        var fitted: [(center: SIMD3<Float>, normal: SIMD3<Float>)?] = []
-        var planeResults: [PlaneResult?] = []
-        for (k, plane) in planes.enumerated() {
-            var refit: (center: SIMD3<Float>, normal: SIMD3<Float>)? = nil
-            var sel: [Int] = []
-            for _ in 0 ..< 3 {
-                sel = members(of: plane, in: faces, parameters: p, margin: p.boundsMargin, refit: refit)
-                guard sel.count >= 8, let fit = fitPlane(faces, sel, hint: plane.normal) else { sel = []; break }
-                refit = (fit.center, fit.normal)
-            }
-            guard let r = refit, !sel.isEmpty else {
-                fitted.append(nil); planeResults.append(nil); continue
-            }
-            var a = 0.0, se = 0.0, sa = 0.0
-            var absDistances: [(Float, Float)] = []
-            absDistances.reserveCapacity(sel.count)
-            for f in sel {
-                let w = Double(faces.area[f])
-                let d = Double(dot(faces.centroid[f] - r.center, r.normal))
-                let ang = Double(acos(min(1, abs(dot(faces.normal[f], r.normal)))))
-                a += w; se += w * d * d; sa += w * ang * ang
-                absDistances.append((Float(abs(d)), faces.area[f]))
-            }
-            absDistances.sort { $0.0 < $1.0 }
-            var median: Float = 0, acc: Float = 0
-            for (d, w) in absDistances {
-                acc += w
-                if Double(acc) >= a / 2 { median = d; break }
-            }
-            fitted.append(r)
-            planeResults.append(PlaneResult(
-                area: Float(a), rms: Float((se / a).squareRoot()), robustSigma: 1.4826 * median,
-                normalRMSDegrees: Float((sa / a).squareRoot() * 180 / .pi),
-                coverage: referenceAreas[k] > 0 ? Float(a) / referenceAreas[k] : .nan))
-        }
+        let faces = MeshFaces(positions: positions, indices: indices)
+        let fits = planes.map { refit($0, to: faces, parameters: p) }
+        return Result(
+            planes: planes.indices.map { k in
+                fits[k].map { planeResult($0.plane, members: $0.members, in: faces, referenceArea: referenceAreas[k]) }
+            },
+            corners: corners.map { corner in
+                let (i, j) = corner.planes
+                guard let a = fits[i]?.plane, let b = fits[j]?.plane, let edge = line(planes[i], planes[j]) else { return nil }
+                return cornerResult(corner, referenceEdge: edge, planes: (a, b), in: faces, parameters: p)
+            })
+    }
 
-        var cornerResults: [CornerResult?] = []
-        for corner in corners {
-            let (i, j) = corner.planes
-            guard let ri = fitted[i], let rj = fitted[j], let refLine = line(planes[i], planes[j]) else {
-                cornerResults.append(nil); continue
-            }
-            var pi = planes[i], pj = planes[j]
-            pi.center = ri.center; pi.normal = ri.normal
-            pj.center = rj.center; pj.normal = rj.normal
-            guard let l = line(pi, pj) else { cornerResults.append(nil); continue }
-            // The reference's stretch of the edge, projected onto this mesh's line.
-            let ends = [corner.tRange.lowerBound, corner.tRange.upperBound].map {
-                dot(refLine.point + $0 * refLine.direction - l.point, l.direction)
-            }
-            let tr = min(ends[0], ends[1]) ... max(ends[0], ends[1])
-            let axis = normalize(cross(pi.normal, pj.normal))
-            let bins = max(1, Int(((tr.upperBound - tr.lowerBound) / 0.01).rounded()))
-            var hit = [Bool](repeating: false, count: bins)
-            var a = 0.0, se = 0.0
-            for f in 0 ..< faces.count where faces.area[f] > 0 {
-                let d = faces.centroid[f] - l.point
-                let t = dot(d, l.direction)
-                guard tr.contains(t), length(d - t * l.direction) < p.cornerRadius,
-                      abs(dot(faces.normal[f], axis)) < 0.5 else { continue }
-                let e = Double(min(abs(pi.distance(faces.centroid[f])), abs(pj.distance(faces.centroid[f]))))
-                let w = Double(faces.area[f])
-                a += w; se += w * e * e
-                hit[min(bins - 1, Int((t - tr.lowerBound) / 0.01))] = true
-            }
-            cornerResults.append(a > 0 ? CornerResult(rms: Float((se / a).squareRoot()),
-                                                      fill: Float(hit.filter { $0 }.count) / Float(bins)) : nil)
+    /// `plane` with its center and normal fitted to the faces inside its region, and those faces;
+    /// nil where too few are left.
+    private static func refit(_ plane: Plane, to faces: MeshFaces, parameters p: Parameters)
+        -> (plane: Plane, members: [Int])? {
+        var fitted = plane
+        var selected: [Int] = []
+        for _ in 0 ..< 3 {
+            selected = members(of: plane, in: faces, parameters: p, margin: p.boundsMargin, fitted: fitted)
+            guard selected.count >= 8, let fit = fitPlane(faces, selected, hint: plane.normal) else { return nil }
+            fitted.center = fit.center
+            fitted.normal = fit.normal
         }
-        return Result(planes: planeResults, corners: cornerResults)
+        return (fitted, selected)
+    }
+
+    private static func planeResult(_ plane: Plane, members: [Int], in faces: MeshFaces, referenceArea: Float)
+        -> PlaneResult {
+        var a = 0.0, se = 0.0, sa = 0.0
+        var absDistances: [(Float, Float)] = []
+        absDistances.reserveCapacity(members.count)
+        for f in members {
+            let w = Double(faces.area[f])
+            let d = Double(plane.distance(faces.centroid[f]))
+            let ang = Double(acos(min(1, abs(dot(faces.normal[f], plane.normal)))))
+            a += w; se += w * d * d; sa += w * ang * ang
+            absDistances.append((Float(abs(d)), faces.area[f]))
+        }
+        absDistances.sort { $0.0 < $1.0 }
+        var median: Float = 0, acc: Float = 0
+        for (d, w) in absDistances {
+            acc += w
+            if Double(acc) >= a / 2 { median = d; break }
+        }
+        return PlaneResult(
+            area: Float(a), rms: Float((se / a).squareRoot()), robustSigma: 1.4826 * median,
+            normalRMSDegrees: Float((sa / a).squareRoot() * 180 / .pi),
+            coverage: referenceArea > 0 ? Float(a) / referenceArea : .nan)
+    }
+
+    /// Measures the faces near the line where two refitted `planes` meet, along the reference's
+    /// stretch of the edge (`referenceEdge`, the reference planes' line); nil without any.
+    private static func cornerResult(
+        _ corner: Corner, referenceEdge: (point: SIMD3<Float>, direction: SIMD3<Float>), planes: (Plane, Plane),
+        in faces: MeshFaces, parameters p: Parameters
+    ) -> CornerResult? {
+        guard let l = line(planes.0, planes.1) else { return nil }
+        // The reference's stretch of the edge, projected onto this mesh's line.
+        let ends = [corner.tRange.lowerBound, corner.tRange.upperBound].map {
+            dot(referenceEdge.point + $0 * referenceEdge.direction - l.point, l.direction)
+        }
+        let tr = min(ends[0], ends[1]) ... max(ends[0], ends[1])
+        let axis = normalize(cross(planes.0.normal, planes.1.normal))
+        let bins = max(1, Int(((tr.upperBound - tr.lowerBound) / 0.01).rounded()))
+        var hit = [Bool](repeating: false, count: bins)
+        var a = 0.0, se = 0.0
+        for f in 0 ..< faces.count where faces.area[f] > 0 {
+            let d = faces.centroid[f] - l.point
+            let t = dot(d, l.direction)
+            guard tr.contains(t), length(d - t * l.direction) < p.cornerRadius,
+                  abs(dot(faces.normal[f], axis)) < 0.5 else { continue }
+            let e = Double(min(abs(planes.0.distance(faces.centroid[f])), abs(planes.1.distance(faces.centroid[f]))))
+            let w = Double(faces.area[f])
+            a += w; se += w * e * e
+            hit[min(bins - 1, Int((t - tr.lowerBound) / 0.01))] = true
+        }
+        guard a > 0 else { return nil }
+        return CornerResult(rms: Float((se / a).squareRoot()), fill: Float(hit.filter { $0 }.count) / Float(bins))
     }
 
     /// The plane index of each face as `evaluate` would select it for the reference planes (-1: none),
     /// for drawing the regions.
     public static func faceRegions(positions: [SIMD3<Float>], indices: [UInt32], planes: [Plane],
                                    parameters p: Parameters = Parameters()) -> [Int] {
-        let faces = Faces(positions: positions, indices: indices)
+        let faces = MeshFaces(positions: positions, indices: indices)
         var region = [Int](repeating: -1, count: faces.count)
         for (k, plane) in planes.enumerated() {
             for f in members(of: plane, in: faces, parameters: p, margin: p.boundsMargin) where region[f] < 0 {
@@ -418,7 +397,7 @@ public enum MeshPlanarity {
     /// mesh's faces (nan outside the regions), for drawing where flat surfaces bend.
     public static func faceResiduals(positions: [SIMD3<Float>], indices: [UInt32], planes: [Plane],
                                      parameters p: Parameters = Parameters()) -> [Float] {
-        let faces = Faces(positions: positions, indices: indices)
+        let faces = MeshFaces(positions: positions, indices: indices)
         var out = [Float](repeating: .nan, count: faces.count)
         for plane in planes {
             let sel = members(of: plane, in: faces, parameters: p, margin: p.boundsMargin)

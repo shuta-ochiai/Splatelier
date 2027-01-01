@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Library screen. Lists the capture_<T>/ folders in Documents (training results) and imported PLYs
@@ -21,7 +21,6 @@ struct SplatLibraryView: View {
         let cadURL: URL?        // CAD model added by hand (`<base>.cad.step`), shown in the scene
         let name: String?       // Display name (<base>.name.json)
         let settings: TrainingSettingsRecord?  // <base>.settings.json
-        let metrics: CaptureMetricsRecord?     // <base>.metrics.json
         /// capture folder. If non-nil, delete removes the whole folder; nil means a standalone PLY
         /// directly under Documents.
         let containerDir: URL?
@@ -587,7 +586,6 @@ struct SplatLibraryView: View {
             cadURL: AppFeatures.cadModels ? CADModelFiles.model(for: primary) : nil,
             name: CaptureMetadataName.load(for: primary),
             settings: TrainingSettingsStore.load(for: primary),
-            metrics: CaptureMetricsStore.load(for: primary),
             containerDir: folder)
     }
 
@@ -600,7 +598,6 @@ struct SplatLibraryView: View {
             cadURL: AppFeatures.cadModels ? CADModelFiles.model(for: url) : nil,
             name: CaptureMetadataName.load(for: url),
             settings: TrainingSettingsStore.load(for: url),
-            metrics: CaptureMetricsStore.load(for: url),
             containerDir: nil)
     }
 
@@ -753,7 +750,7 @@ private extension UIImage {
 }
 
 /// Cache of rotated thumbnails, to avoid PNG decode + rotated drawing on every redraw. The key is
-/// path + modification date (rebuilt when continue training overwrites the thumbnail).
+/// path + modification date (rebuilt when a file replaces the thumbnail).
 private enum LibraryThumbnailCache {
     nonisolated(unsafe) static let cache = NSCache<NSString, UIImage>()   // NSCache is thread-safe
 

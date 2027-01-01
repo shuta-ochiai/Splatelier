@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Wide-angle loop closure: the relative pose fit near a prior, and the pose graph that closes the
@@ -10,16 +10,11 @@ import simd
 @testable import Trainer
 @testable import Capture
 
-private func rotationY(_ deg: Double) -> simd_double3x3 {
-    let t = deg * .pi / 180
-    return simd_double3x3(rows: [SIMD3(cos(t), 0, sin(t)), SIMD3(0, 1, 0), SIMD3(-sin(t), 0, cos(t))])
+private func rotation(axis: SIMD3<Double>, deg: Double) -> simd_double3x3 {
+    simd_double3x3(simd_quatd(angle: deg * .pi / 180, axis: simd_normalize(axis)))
 }
 
-private func rotation(axis: SIMD3<Double>, deg: Double) -> simd_double3x3 {
-    let k = simd_normalize(axis), t = deg * .pi / 180
-    let K = simd_double3x3(rows: [SIMD3(0, -k.z, k.y), SIMD3(k.z, 0, -k.x), SIMD3(-k.y, k.x, 0)])
-    return matrix_identity_double3x3 + sin(t) * K + (1 - cos(t)) * (K * K)
-}
+private func rotationY(_ deg: Double) -> simd_double3x3 { rotation(axis: SIMD3(0, 1, 0), deg: deg) }
 
 private func angleDeg(_ a: simd_double3x3, _ b: simd_double3x3) -> Double {
     let m = a.transpose * b

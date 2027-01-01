@@ -134,6 +134,16 @@
         }
       }
     },
+    "%lld iter" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 反復"
+          }
+        }
+      }
+    },
     "%lld of %lld captures have a mesh." : {
       "localizations" : {
         "ja" : {
@@ -154,14 +164,21 @@
         }
       }
     },
-    "%lld · %lldk" : {
-      "shouldTranslate" : false
-    },
     "%lld%%" : {
       "shouldTranslate" : false
     },
     "%lld/%lld" : {
       "shouldTranslate" : false
+    },
+    "%lldk" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lldk"
+          }
+        }
+      }
     },
     "100k" : {
       "shouldTranslate" : false
@@ -181,16 +198,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このアプリについて"
-          }
-        }
-      }
-    },
-    "About %@" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ について"
           }
         }
       }
@@ -371,6 +378,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "確認中…"
+          }
+        }
+      }
+    },
+    "Cleaning up the mesh" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メッシュを仕上げ中"
           }
         }
       }
@@ -705,16 +722,6 @@
         }
       }
     },
-    "Draft" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "簡易検証"
-          }
-        }
-      }
-    },
     "Drag to move it, twist with 2 fingers or drag a ring to turn it" : {
       "localizations" : {
         "ja" : {
@@ -895,6 +902,16 @@
         }
       }
     },
+    "Getting ready to match photos" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真の照合を準備中"
+          }
+        }
+      }
+    },
     "GPU active" : {
       "localizations" : {
         "ja" : {
@@ -911,16 +928,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "GPU ピーク"
-          }
-        }
-      }
-    },
-    "Gaussian cap" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ガウシアン上限"
           }
         }
       }
@@ -1041,16 +1048,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "反復回数"
-          }
-        }
-      }
-    },
-    "Iterations and Gaussian cap" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "反復回数とガウシアン上限"
           }
         }
       }
@@ -1211,16 +1208,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "特徴が少ない"
-          }
-        }
-      }
-    },
-    "Maximum number of Gaussians. Training starts from 5/6 of it (initial points beyond that are thinned out) and grows to it by splitting along edges. Lower is lighter and runs cooler; higher keeps more detail." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ガウシアンの最大数です。学習はこの 5/6 から始まり（それを超える初期点は間引かれます）、エッジに沿った分割で上限まで増えます。少ないほど軽く発熱も抑えられ、多いほど細部が残ります。"
           }
         }
       }
@@ -2278,16 +2265,6 @@
         }
       }
     },
-    "Total %lld iter" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "合計 %lld 反復"
-          }
-        }
-      }
-    },
     "Tracking" : {
       "localizations" : {
         "ja" : {
@@ -2368,26 +2345,6 @@
         }
       }
     },
-    "Train more" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "追加で学習"
-          }
-        }
-      }
-    },
-    "Train more?" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "追加で学習しますか？"
-          }
-        }
-      }
-    },
     "Train on saved captures as often as you like (for comparing settings)." : {
       "localizations" : {
         "ja" : {
@@ -2428,16 +2385,6 @@
         }
       }
     },
-    "Training continues from this result." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この結果から学習を続けます。"
-          }
-        }
-      }
-    },
     "Training failed" : {
       "localizations" : {
         "ja" : {
@@ -2454,36 +2401,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "学習には A14 チップ以降が必要です（iPhone 12 以降、iPad Air（第4世代）、iPad（第10世代）、iPad mini（第6世代）、M チップ搭載の iPad、またはそれ以降）。スプラットファイルはライブラリで開けます。"
-          }
-        }
-      }
-    },
-    "Training settings" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "学習の設定"
-          }
-        }
-      }
-    },
-    "Trains %lld more iterations on this result, then rebuilds the mesh. It takes a minute or two, and the result is replaced." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この結果をさらに %lld 反復学習し、メッシュを作り直します。1〜2分かかり、結果は置き換わります。"
-          }
-        }
-      }
-    },
-    "Trains %lld more iterations on this result. It takes a minute or two, and the result is replaced." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この結果をさらに %lld 反復学習します。1〜2分かかり、結果は置き換わります。"
           }
         }
       }
@@ -2608,32 +2525,12 @@
         }
       }
     },
-    "Wide-angle loop closure (experimental)" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "広角ループクロージャ（実験的な機能）"
-          }
-        }
-      }
-    },
     "Working" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "処理中"
-          }
-        }
-      }
-    },
-    "Your captured frames" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "撮影したフレーム"
           }
         }
       }
@@ -2658,16 +2555,6 @@
         }
       }
     },
-    "final loss %@" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最終 loss %@"
-          }
-        }
-      }
-    },
     "frame %lld" : {
       "localizations" : {
         "ja" : {
@@ -2684,16 +2571,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "フレーム %lld（除外）"
-          }
-        }
-      }
-    },
-    "loss %@" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "loss %@"
           }
         }
       }

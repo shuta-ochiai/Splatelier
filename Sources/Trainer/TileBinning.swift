@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
 import Foundation
@@ -30,10 +30,6 @@ public enum TileBinning {
 
     private static let splitWriteKernel = SlangCompiledKernel.required("tile_split_write")
 
-    /// Benchmarks only: when set, `bin` waits for the GPU after each stage and reports its time
-    /// (ms) here.
-    nonisolated(unsafe) public static var stageHook: ((String, Double) -> Void)?
-
     /// Whether MLX's `argSort` orders correctly on this GPU. On an A14 (iPad Air, 4th generation)
     /// it does not: a large array comes back as a permutation in close to random order, and a small
     /// one with indices out of range. Binning then put Gaussians in tiles they don't touch, the 8-px
@@ -44,19 +40,12 @@ public enum TileBinning {
         var rng = SystemRandomNumberGenerator()
         for n in [1000, 8192] {
             let keys = (0..<n).map { _ in Int32(truncatingIfNeeded: rng.next() & 0x7fff_ffff) }
-            guard ArgSortCheck.sorts(keys, by: MLX.argSort(MLXArray(keys, [n])).asArray(Int32.self)) else {
+            guard ArgSortCheck.sorts(keys, by: MLX.argSort(MLXArray(keys, [n])).hostValues(Int32.self)) else {
                 return false
             }
         }
         return true
     }()
-
-    /// How binning sorts its pairs on this device, for the training log.
-    public static var sortMethod: String {
-        if gpuArgSortWorks { return "MLX argSort" }
-        return MPSArgSort.shared != nil ? "MPSGraph argSort (MLX's is wrong on this GPU)"
-                                        : "CPU sort (MLX's and MPSGraph's are wrong on this GPU)"
-    }
 
     /// `argSort` of the binning keys (non-negative int32): MLX's where it works, else MPSGraph's,
     /// else the CPU's.
@@ -64,13 +53,6 @@ public enum TileBinning {
         if onGPU { return MLX.argSort(keys) }
         if let mps = MPSArgSort.shared { return mps.argSort(keys) }
         return MPSArgSort.cpuArgSort(keys)
-    }
-
-    private static func stage(_ name: String, _ arrays: [MLXArray], _ t: inout Date) {
-        guard let hook = stageHook else { return }
-        eval(arrays)
-        hook(name, Date().timeIntervalSince(t) * 1000)
-        t = Date()
     }
 
     /// Same values as the projection near/far cull (nearPlane / farPlane in slang/gs_math.slang).
@@ -124,7 +106,7 @@ public enum TileBinning {
         }
         return binSorted(means2d: means2d, radii: radii, depths: depths, conics: conics,
                          opacities: opacities, imageWidth: imageWidth, imageHeight: imageHeight,
-                         tileSize: tileSize).result
+                         tileSize: tileSize)
     }
 
     /// 8-px tiles from the sorted pairs of 16-px tiles (`tile_split_count` / `tile_split_write`
@@ -138,7 +120,7 @@ public enum TileBinning {
         means2d: MLXArray, radii: MLXArray, depths: MLXArray, conics: MLXArray, opacities: MLXArray,
         imageWidth: Int, imageHeight: Int
     ) -> TileBinningResult {
-        let (r16, _) = binSorted(
+        let r16 = binSorted(
             means2d: means2d, radii: radii, depths: depths, conics: conics, opacities: opacities,
             imageWidth: imageWidth, imageHeight: imageHeight, tileSize: 16)
         let numTilesX = r16.numTilesX * 2, numTilesY = r16.numTilesY * 2
@@ -150,7 +132,6 @@ public enum TileBinning {
                 numTilesX: numTilesX, numTilesY: numTilesY)
         }
         let n = means2d.shape[0]
-        var t = Date()
         let gaussians = [means2d.reshaped([n * 2]), radii.reshaped([n * 2]), conics.reshaped([n * 3]),
                          opacities.reshaped([n])]
         let dims = MLXArray([Int32(r16.numTilesX), Int32(numTilesX), Int32(numTilesY)], [3])
@@ -159,23 +140,20 @@ public enum TileBinning {
             [r16.flattenIds, r16.tileOffsets] + gaussians + [dims],
             grid: (r16.numTiles * group, 1, 1), threadGroup: (group, 1, 1),
             outputShapes: [[r16.numTiles * 4]], outputDTypes: [.int32])[0]
-        stage("split count", [counts], &t)
         // Into 8-px tile order: (ty, tx, qy, qx) → (ty, qy, tx, qx), then list offsets.
         let counts8 = counts.reshaped([r16.numTilesY, r16.numTilesX, 2, 2])
             .transposed(0, 2, 1, 3).reshaped([numTilesX * numTilesY])
         let offsets8 = MLX.concatenated(
             [MLXArray.zeros([1], dtype: .int32), MLX.cumsum(counts8, axis: 0)], axis: 0)
-        stage("split scan", [offsets8], &t)
         let flatten8 = splitWriteKernel(
             [r16.flattenIds, r16.tileOffsets] + gaussians + [offsets8, dims],
             grid: (r16.numTiles * group, 1, 1), threadGroup: (group, 1, 1),
             outputShapes: [[n16 * 4]], outputDTypes: [.int32])[0]
-        stage("split write", [flatten8], &t)
         return TileBinningResult(
             flattenIds: flatten8, tileOffsets: offsets8, numTilesX: numTilesX, numTilesY: numTilesY)
     }
 
-    /// `bin`, also returning the tile of each sorted pair.
+    /// `bin` by sorting the (tile, depth) keys of all pairs, for any tile size.
     static func binSorted(
         means2d: MLXArray,
         radii: MLXArray,
@@ -185,7 +163,7 @@ public enum TileBinning {
         imageWidth: Int,
         imageHeight: Int,
         tileSize: Int
-    ) -> (result: TileBinningResult, sortedTileIds: MLXArray) {
+    ) -> TileBinningResult {
         precondition(means2d.shape.count == 2 && means2d.shape[1] == 2, "means2d must be [N, 2]")
         precondition(radii.shape.count == 2 && radii.shape[1] == 2, "radii must be [N, 2] (rx, ry)")
         precondition(depths.shape.count == 1, "depths must be [N]")
@@ -200,15 +178,13 @@ public enum TileBinning {
         let numTiles = numTilesX * numTilesY
 
         if n == 0 {
-            return (TileBinningResult(
+            return TileBinningResult(
                 flattenIds: MLXArray.zeros([0], dtype: .int32),
                 tileOffsets: MLXArray.zeros([numTiles + 1], dtype: .int32),
                 numTilesX: numTilesX, numTilesY: numTilesY
-            ), MLXArray.zeros([0], dtype: .int32))
+            )
         }
 
-        var t = Date()
-        stage("inputs", [means2d, radii, depths] + [conics, opacities].compactMap { $0 }, &t)
         // 1. AABB and intersected tile count. In scanline mode only tiles covered by the ellipse
         //    are counted.
         let scanline = conics != nil && opacities != nil
@@ -233,7 +209,6 @@ public enum TileBinning {
         )
         let aabb = aabbOut[0]
         let countArr = aabbOut[1]
-        stage("aabb count", [aabb, countArr], &t)
 
         // 2. Exclusive prefix sum (starts[0] = 0).
         let inclusive = MLX.cumsum(countArr, axis: 0)
@@ -247,15 +222,15 @@ public enum TileBinning {
         // Read only n_isects back to the host to fix the output size (the only sync on this path).
         let nIsects: Int
         eval(inclusive)
-        nIsects = Int(inclusive[n - 1].item(Int32.self))
-        stage("cumsum readback", [starts], &t)
+        let total = Int(inclusive[n - 1].hostValues(Int32.self)[0])
+        nIsects = GPUStage.failed ? 0 : total
 
         if nIsects == 0 {
-            return (TileBinningResult(
+            return TileBinningResult(
                 flattenIds: MLXArray.zeros([0], dtype: .int32),
                 tileOffsets: MLXArray.zeros([numTiles + 1], dtype: .int32),
                 numTilesX: numTilesX, numTilesY: numTilesY
-            ), MLXArray.zeros([0], dtype: .int32))
+            )
         }
 
         // 3. Emit (tile_id, sort_key, gauss_idx) per intersection.
@@ -275,18 +250,15 @@ public enum TileBinning {
         let tileIds = emitOut[0]
         let sortKeys = emitOut[1]
         let gaussIndices = emitOut[2]
-        stage("emit", [tileIds, sortKeys, gaussIndices], &t)
 
         // 4. Sort on a single 31-bit non-negative int32 key (half the bandwidth of a 64-bit key,
         //    and MLX's sort blocks
         //    become twice as large).
         let sortedIdx = argSortKeys(sortKeys)
-        stage("argsort", [sortedIdx], &t)
         let flattenIds = gaussIndices[sortedIdx]
 
         // 5. tileOffsets via lower_bound on the sorted tile_ids (the last entry is n_isects).
         let sortedTileIds = tileIds[sortedIdx]
-        stage("gather", [flattenIds, sortedTileIds], &t)
         let lbDims = MLXArray([Int32(nIsects), Int32(numTiles)], [2])
         let lbOut = lowerBoundKernel(
             [sortedTileIds, lbDims],
@@ -297,13 +269,12 @@ public enum TileBinning {
         )
         let tileOffsets = lbOut[0]
         // Not waited for: the rasterizer's kernels queue up behind these on the GPU.
-        stage("lower bound", [flattenIds, tileOffsets], &t)
 
-        return (TileBinningResult(
+        return TileBinningResult(
             flattenIds: flattenIds,
             tileOffsets: tileOffsets,
             numTilesX: numTilesX,
             numTilesY: numTilesY
-        ), sortedTileIds)
+        )
     }
 }

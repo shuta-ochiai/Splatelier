@@ -1,0 +1,43 @@
+{
+  "capture": {
+    "first": 0,
+    "keyframes": 91,
+    "frame_limit": 600
+  },
+  "swing": {
+    "horizontal_fov": 77.3,
+    "keys": []
+  },
+  "seconds": {
+    "launch": 1.97,
+    "capture_fade": 0.37,
+    "capture_hold": 0.47,
+    "keyframe": 0.1,
+    "process_fade": 0.53,
+    "process_prepare": 6.5,
+    "process_train": 3.5,
+    "process_measure": 1.0,
+    "process_build": 1.8,
+    "process_hold": 2.9,
+    "splats_fade": 0.53,
+    "splats": 7.0,
+    "mesh": 8.0,
+    "gray_after": 3.7,
+    "gray_fade": 0.57,
+    "end": 4.17,
+    "end_fade": 0.7,
+    "tagline_after": 0.9,
+    "tagline_fade": 0.6
+  },
+  "captions": {
+    "capture_title": "Capture",
+    "capture_text": "The view fills in\nwhere you have been",
+    "process": "On the iPhone: ",
+    "splats": "Trained on the iPhone: 3D Gaussian splats",
+    "mesh": "A mesh from the same capture, with its colors",
+    "gray": "A mesh from the same capture",
+    "tagline": "Capture, train and view 3D Gaussian splats entirely on your iPhone.",
+    "address": "github.com/shuta-ochiai/Splatelier"
+  },
+  "max_megabytes": 9.5
+}

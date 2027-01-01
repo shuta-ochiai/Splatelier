@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
 import Foundation
@@ -33,6 +33,9 @@ public struct PhotometricGainConfig: Sendable, Equatable {
 /// image, the gain that minimises `Σ(g·x − t)²` per channel is `Σxt / Σx²`; each visit moves the
 /// stored value part of the way there. The mean of the stored log gains over the views is
 /// subtracted when a gain is read (the scene brightness and a common gain cannot be told apart).
+///
+/// Training runs the same rule on the GPU (`InstantGSViewGains`); this plain version is what the
+/// tests check that one against.
 public final class PhotometricGains {
     public let config: PhotometricGainConfig
     public let viewCount: Int

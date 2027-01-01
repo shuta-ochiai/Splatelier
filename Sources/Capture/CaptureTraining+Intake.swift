@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
 import Foundation
@@ -7,7 +7,7 @@ import Trainer
 import simd
 
 // Pre-training preprocessing: capture diagnostics logging, frame exclusion (pose outliers,
-// quality), optical flow weights, BA, training view selection.
+// quality), BA, training view selection.
 extension CaptureTraining {
 
     static func logIntake(scene: CapturedScene, log: (String) -> Void) {
@@ -51,22 +51,17 @@ extension CaptureTraining {
 
     struct IntakeResult {
         let scene: CapturedScene
-        /// Per-frame sampling weights from flow. Keyed by timestamp to survive BA reordering and
-        /// exclusion.
-        let weightByTimestamp: [TimeInterval: Float]?
         /// Reference for detecting scale blow-up after BA.
         let preBaScale: Float
     }
 
-    /// Excludes frames by pose outliers, then the quality filter, and assigns sampling weights from
-    /// optical flow.
+    /// Excludes frames by pose outliers, then the quality filter.
     static func filterFrames(
         scene: CapturedScene,
         frameQualityFilter: CaptureFrameQualityFilter.Parameters,
-        opticalFlowDiagnostics: CaptureOpticalFlow.Parameters,
-        flowSoftWeight: CaptureOpticalFlow.WeightParameters,
+        reporter: PreparationReporter? = nil,
         log: (String) -> Void
-    ) -> IntakeResult {
+    ) throws -> IntakeResult {
         // If frames with abnormal translation (1e6+ m) from e.g. ARKit loop closure misfires slip
         // in, the scene scale blows up and breaks everything downstream, so exclude them before BA.
         let cleanScene = filterPoseOutliers(scene: scene, log: log)
@@ -77,34 +72,19 @@ extension CaptureTraining {
         let qualityScene = CaptureFrameQualityFilter.filter(
             scene: cleanScene,
             parameters: frameQualityFilter,
+            onFrame: reporter.map { r in { r.send(.reading(frame: r.index($0))) } },
             log: log
         )
+        try GPUStage.check()
         if qualityScene.frames.count < cleanScene.frames.count {
             log("CapturedScene after quality filter: \(qualityScene.frames.count) frames")
         }
         precondition(!qualityScene.frames.isEmpty, "all frames filtered out by quality filter")
-        let flowSummary = CaptureOpticalFlow.analyze(
-            frames: qualityScene.frames,
-            parameters: opticalFlowDiagnostics,
-            log: log
-        )
-        // Frames that agree poorly with their neighbors are trained less often (TrainView.weight).
-        let flowWeights = CaptureOpticalFlow.frameWeights(
-            frameCount: qualityScene.frames.count,
-            summary: flowSummary,
-            parameters: flowSoftWeight,
-            log: log
-        )
-        let weightByTimestamp: [TimeInterval: Float]? = flowSoftWeight.enabled
-            ? Dictionary(
-                zip(qualityScene.frames.map(\.timestamp), flowWeights),
-                uniquingKeysWith: { a, b in Swift.min(a, b) }
-            )
-            : nil
         let preBaScale = sceneScale(qualityScene.frames)
         log(String(format: "pre-BA scene scale: %.3f m (%d frames)",
                    preBaScale, qualityScene.frames.count))
-        return IntakeResult(scene: qualityScene, weightByTimestamp: weightByTimestamp, preBaScale: preBaScale)
+        reporter?.send(.kept(frames: reporter?.indices(qualityScene.frames) ?? []))
+        return IntakeResult(scene: qualityScene, preBaScale: preBaScale)
     }
 
     /// PocketGS Sec. III-A 2: refines ARKit pose noise with ORB correspondences + IGR global BA.
@@ -115,15 +95,26 @@ extension CaptureTraining {
         orbFastThreshold: Float, orbMaxKeypointsPerFrame: Int, useARKitTracks: Bool,
         lensDistortion: LensDistortionEstimation.Parameters = .disabled,
         wideLoopModels: URL? = nil,
+        guidedTracks: Bool = false,
+        principalPointSigma: Float? = nil,
+        focalSigma: Float? = nil,
+        sparseFeatures: CaptureBA.SparseFeatureParameters? = nil,
+        reporter: PreparationReporter? = nil,
         log: (String) -> Void
-    ) -> CapturedScene {
-        let refined = CaptureBA.refine(
+    ) throws -> CapturedScene {
+        let refined = try CaptureBA.refine(
             scene: scene,
             fastThreshold: orbFastThreshold,
             maxKeypointsPerFrame: orbMaxKeypointsPerFrame,
             useARKitTracks: useARKitTracks,
             lensDistortion: lensDistortion,
             wideLoopModels: wideLoopModels,
+            guidedTracks: guidedTracks ? .init() : nil,
+            principalPointSigma: principalPointSigma,
+            focalSigma: focalSigma,
+            sparseFeatures: sparseFeatures,
+            heldOutTimestamps: fixedEvaluationSplit?.heldOut ?? [],
+            reporter: reporter,
             log: log
         )
         let postBaScale = sceneScale(refined.frames)
@@ -187,7 +178,7 @@ extension CaptureTraining {
 
     /// A training / held-out split by frame timestamp to use instead of selecting one, so runs whose
     /// BA poses differ slightly (and would pick other views) are evaluated on the same views
-    /// (experimental, CLI EVAL_SPLIT with EVAL_HOLDOUT).
+    /// (CLI EVAL_SPLIT with EVAL_HOLDOUT).
     public nonisolated(unsafe) static var fixedEvaluationSplit: (training: Set<TimeInterval>, heldOut: Set<TimeInterval>)?
 
     static func selectTrainingFrames(

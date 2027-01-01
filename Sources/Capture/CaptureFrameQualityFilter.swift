@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
 import Foundation
@@ -163,16 +163,18 @@ public enum CaptureFrameQualityFilter {
 
     public static func metrics(
         frames: [CapturedFrame],
-        parameters: Parameters = Parameters()
+        parameters: Parameters = Parameters(),
+        onFrame: ((CapturedFrame) -> Void)? = nil
     ) -> [Metrics] {
         frames.enumerated().map { index, frame in
+            onFrame?(frame)
             let img = frame.imageFloat
             let sharpness = FrameSubsampler.sharpnessScore(
                 rgb: img,
                 stride: parameters.sharpnessStride
             )
             // Blur metrics and exposure stats share the same host array (one full-res readback).
-            let flat = img.asArray(Float.self)
+            let flat = img.hostValues(Float.self)
             let (h, w) = (img.shape[0], img.shape[1])
             let blurScore = edgeWidthBlurScore(flat: flat, height: h, width: w, lineStride: parameters.blurEdgeStride)
             let exposure = exposureStats(
@@ -255,10 +257,10 @@ public enum CaptureFrameQualityFilter {
 
     /// metrics → per-frame verdict → keep set including the minKeep top-up.
     private static func evaluate(
-        frames: [CapturedFrame], parameters: Parameters
+        frames: [CapturedFrame], parameters: Parameters, onFrame: ((CapturedFrame) -> Void)? = nil
     ) -> Evaluation? {
         let n = frames.count
-        let allMetrics = metrics(frames: frames, parameters: parameters)
+        let allMetrics = metrics(frames: frames, parameters: parameters, onFrame: onFrame)
         guard !allMetrics.isEmpty else { return nil }
 
         let sharpSorted = allMetrics.map(\.sharpness).sorted()
@@ -375,6 +377,7 @@ public enum CaptureFrameQualityFilter {
     public static func filter(
         scene: CapturedScene,
         parameters: Parameters = Parameters(),
+        onFrame: ((CapturedFrame) -> Void)? = nil,   // before each frame's image is measured
         log: (String) -> Void
     ) -> CapturedScene {
         guard parameters.enabled else {
@@ -386,7 +389,7 @@ public enum CaptureFrameQualityFilter {
             log("[FrameQuality] skipped: only \(n) frames (<\(parameters.minFrameCountForFiltering))")
             return scene
         }
-        guard let ev = evaluate(frames: scene.frames, parameters: parameters) else {
+        guard let ev = evaluate(frames: scene.frames, parameters: parameters, onFrame: onFrame) else {
             return scene
         }
         let keep = ev.keep
@@ -477,7 +480,7 @@ public enum CaptureFrameQualityFilter {
     static func edgeWidthBlurScore(rgb: MLXArray, lineStride: Int = 2) -> Float {
         precondition(rgb.shape.count == 3 && rgb.shape[2] == 3, "rgb must be [H, W, 3]")
         return edgeWidthBlurScore(
-            flat: rgb.asArray(Float.self), height: rgb.shape[0], width: rgb.shape[1], lineStride: lineStride)
+            flat: rgb.hostValues(Float.self), height: rgb.shape[0], width: rgb.shape[1], lineStride: lineStride)
     }
 
     /// `flat` is a [H, W, 3] host array.

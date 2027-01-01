@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // `holdout-views <dataset.valset> <outDir> <a.ply> <b.ply>`: renders two trained PLYs at the views
@@ -17,10 +17,10 @@ func runHoldoutViews(valsetURL: URL, outDir: URL, plyURLs: [URL], log: (String) 
     let env = ProcessInfo.processInfo.environment
     try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
     let scene = try CaptureDatasetStore.load(from: valsetURL)
-    let geometry = CaptureTraining.prepareGeometry(scene: scene, log: { _ in })
+    let geometry = try prepareTrainingGeometry(scene: scene, log: { _ in })
     let frames = try EvaluationSplit.frames(
         geometry: geometry, defaultEvery: env["EVAL_HOLDOUT"].flatMap { Int($0) } ?? 8)?.heldOut ?? []
-    let models = try plyURLs.map { try PLYReader.readGaussianPLY(url: $0) }
+    let models = try plyURLs.map { try PLYReader.readTrainedGaussianPLY(url: $0) }
     let renderer = try GaussianRenderer()
     let factor = 2
     struct Row { let index: Int; let psnr: [Double]; let photo: MLXArray; let renders: [MLXArray] }
@@ -31,9 +31,7 @@ func runHoldoutViews(valsetURL: URL, outDir: URL, plyURLs: [URL], log: (String) 
         let photo = img[0..<(h * factor), 0..<(w * factor)].reshaped([h, factor, w, factor, 3]).mean(axes: [1, 3])
         let k = f.intrinsics
         let s = 1 / Float(factor)
-        let cam = Camera(viewmat: MLXArray(f.viewmat, [16]),
-                         intrinsics: MLXArray([k.fx * s, k.fy * s, k.cx * s, k.cy * s], [4]),
-                         width: w, height: h, background: MLXArray([Float(0), 0, 0], [3]))
+        let cam = Camera(viewmat: f.viewmat, intrinsics: (k.fx * s, k.fy * s, k.cx * s, k.cy * s), width: w, height: h)
         var psnr: [Double] = []
         var renders: [MLXArray] = []
         for m in models {

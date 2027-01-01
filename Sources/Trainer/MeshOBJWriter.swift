@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
 import Foundation
@@ -6,12 +6,34 @@ import Foundation
 /// Writes a `TriangleMesh` as Wavefront OBJ (text). Vertex colors use the widely read extension `v
 /// x y z r g b` (read by MeshLab / Blender), normals `vn`, faces `f a//a b//b c//c` (1-based).
 /// Coordinates are ARKit world (m, y up). Millions of vertices are written, so numbers are
-/// formatted as fixed-point directly into bytes.
+/// formatted as fixed-point directly into bytes, and streamed to the file in chunks (a fine mesh's
+/// text runs to hundreds of MB, which would otherwise sit in memory twice).
 public enum MeshOBJWriter {
 
+    /// Bytes formatted before each write to the file.
+    static let chunkBytes = 4 << 20
+
     public static func write(_ mesh: TriangleMesh, to url: URL, comment: String? = nil) throws {
+        // Written next to the destination and moved over it at the end, as an atomic write.
+        let partial = url.deletingLastPathComponent()
+            .appendingPathComponent(".\(url.lastPathComponent).\(ProcessInfo.processInfo.globallyUniqueString)")
+        guard FileManager.default.createFile(atPath: partial.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: partial.path])
+        }
+        let handle = try FileHandle(forWritingTo: partial)
+        var finished = false
+        defer {
+            try? handle.close()
+            if !finished { try? FileManager.default.removeItem(at: partial) }
+        }
         var buf: [UInt8] = []
-        buf.reserveCapacity(mesh.vertexCount * 72 + mesh.triangleCount * 40 + 256)
+        buf.reserveCapacity(chunkBytes + 4096)
+        func flushIfFull() throws {
+            if buf.count >= chunkBytes {
+                try handle.write(contentsOf: buf)
+                buf.removeAll(keepingCapacity: true)
+            }
+        }
         func text(_ s: String) { buf.append(contentsOf: s.utf8) }
 
         text("# splatelier mesh: \(mesh.vertexCount) vertices, \(mesh.triangleCount) triangles\n")
@@ -27,12 +49,14 @@ public enum MeshOBJWriter {
             appendFixed(c.x, 4, &buf); buf.append(0x20)
             appendFixed(c.y, 4, &buf); buf.append(0x20)
             appendFixed(c.z, 4, &buf); buf.append(0x0A)
+            try flushIfFull()
         }
         for n in mesh.normals {
             text("vn ")
             appendFixed(n.x, 4, &buf); buf.append(0x20)
             appendFixed(n.y, 4, &buf); buf.append(0x20)
             appendFixed(n.z, 4, &buf); buf.append(0x0A)
+            try flushIfFull()
         }
         for t in stride(from: 0, to: mesh.indices.count, by: 3) {
             text("f")
@@ -42,8 +66,16 @@ public enum MeshOBJWriter {
                 appendInt(v, &buf); buf.append(0x2F); buf.append(0x2F); appendInt(v, &buf)
             }
             buf.append(0x0A)
+            try flushIfFull()
         }
-        try Data(buf).write(to: url, options: .atomic)
+        try handle.write(contentsOf: buf)
+        try handle.close()
+        if FileManager.default.fileExists(atPath: url.path) {
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: partial)
+        } else {
+            try FileManager.default.moveItem(at: partial, to: url)
+        }
+        finished = true
     }
 
     /// Fixed-point (`decimals` fractional digits, rounded). Non-finite values become 0.

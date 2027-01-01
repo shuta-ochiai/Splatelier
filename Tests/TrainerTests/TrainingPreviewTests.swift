@@ -1,52 +1,8 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
-import Foundation
-import MLX
 import Testing
 @testable import Trainer
-
-private func previewTestCamera(width: Int, height: Int) -> Camera {
-    let viewmat = MLXArray(
-        [Float(1), 0, 0, 0,
-         0, 1, 0, 0,
-         0, 0, 1, 0,
-         0, 0, 0, 1],
-        [16]
-    )
-    return Camera(
-        viewmat: viewmat,
-        intrinsics: MLXArray([Float(width), Float(width), Float(width) / 2, Float(height) / 2], [4]),
-        width: width, height: height, tileSize: 16,
-        background: MLXArray([Float(0), 0, 0], [3])
-    )
-}
-
-@Test
-func trainingPreviewIsShrunkToAboutTheMaximumWidth() throws {
-    let trainer = try GaussianTrainer(
-        model: GaussianModel.random(count: 40, seed: 3), renderer: try GaussianRenderer())
-    // 1024 / 720 rounds up to a factor of 2.
-    let frame = try #require(TrainingPreviewFrame.render(
-        trainer: trainer, camera: previewTestCamera(width: 1024, height: 768), shDegree: 0))
-    #expect(frame.width == 512 && frame.height == 384)
-    #expect(frame.rgba.count == frame.width * frame.height * 4)
-    #expect(stride(from: 3, to: frame.rgba.count, by: 4).allSatisfy { frame.rgba[$0] == 255 })
-}
-
-@Test
-func trainingPreviewKeepsASmallCameraAsItIs() throws {
-    let trainer = try GaussianTrainer(
-        model: GaussianModel.random(count: 40, seed: 4), renderer: try GaussianRenderer())
-    let frame = try #require(TrainingPreviewFrame.render(
-        trainer: trainer, camera: previewTestCamera(width: 64, height: 48), shDegree: 0))
-    #expect(frame.width == 64 && frame.height == 48)
-    // Gaussians were drawn: not every color channel is zero.
-    let anyColor = (0..<(frame.width * frame.height)).contains { p in
-        frame.rgba[p * 4] != 0 || frame.rgba[p * 4 + 1] != 0 || frame.rgba[p * 4 + 2] != 0
-    }
-    #expect(anyColor)
-}
 
 @Test
 func trainingPreviewWalksThroughViewsSpreadOverTheCapture() {

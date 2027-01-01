@@ -1,78 +1,48 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // FAST-9 corner detector.
 
-import Foundation
 import MLX
 import Testing
 @testable import Trainer
 
-/// A uniform image should have no corners.
-@Test
-func fastCornerUniformImageEmpty() {
-    let h = 32, w = 32
-    let luma = MLXArray([Float](repeating: 0.5, count: h * w), [h, w])
-    let sm = FASTCorner.score(luma: luma, threshold: 0.05)
-    let arr = sm.asArray(Int32.self)
-    for v in arr { #expect(v == 0, "uniform image should have no corners; got score \(v)") }
+/// Score map of a black 32×32 image with bright 5×5 squares at `corners` (their top left pixels).
+private func scores(ofSquaresAt corners: [(Int, Int)]) -> MLXArray {
+    var pixels = [Float](repeating: 0, count: 32 * 32)
+    for (cx, cy) in corners {
+        for i in 0..<25 { pixels[(cy + i / 5) * 32 + cx + i % 5] = 1 }
+    }
+    return FASTCorner.score(luma: MLXArray(pixels, [32, 32]), threshold: 0.1)
 }
 
-/// A bright 5x5 square on black gives non-zero scores near its corners.
+/// Each small square has keypoints, the plain image around them none.
 @Test
-func fastCornerDetectsClearCorner() {
-    let h = 24, w = 24
-    var pixels = [Float](repeating: 0.0, count: h * w)
-    let cx = 10, cy = 10
-    for dy in 0..<5 {
-        for dx in 0..<5 {
-            pixels[(cy + dy) * w + (cx + dx)] = 1.0
-        }
+func fastCornerFindsSmallSquares() {
+    #expect(scores(ofSquaresAt: []).asArray(Int32.self).allSatisfy { $0 == 0 })
+    let squares = [(6, 6), (6, 21), (21, 6), (21, 21)]
+    let (coords, _) = FASTCorner.extractKeypoints(scoreMap: scores(ofSquaresAt: squares), maxKeypoints: 100)
+    func holds(_ square: (Int, Int), _ p: (x: Int, y: Int)) -> Bool {
+        (square.0..<square.0 + 5).contains(p.x) && (square.1..<square.1 + 5).contains(p.y)
     }
-    let luma = MLXArray(pixels, [h, w])
-    let sm = FASTCorner.score(luma: luma, threshold: 0.1)
-    let arr = sm.asArray(Int32.self)
-    // Corners should appear within ±2 of the square's 4 corners.
-    let corners: [(Int, Int)] = [(cx, cy), (cx + 4, cy), (cx, cy + 4), (cx + 4, cy + 4)]
-    var detected = 0
-    for (x, y) in corners {
-        for dy in -2...2 {
-            for dx in -2...2 {
-                let nx = x + dx, ny = y + dy
-                if nx >= 0 && nx < w && ny >= 0 && ny < h && arr[ny * w + nx] > 0 {
-                    detected += 1
-                    break
-                }
-            }
-            if detected > 0 { break }
-        }
-    }
-    #expect(detected >= 1, "expected at least 1 detected corner near the bright square")
-    // Keypoint extraction after NMS (cap 100).
-    let (coords, scores) = FASTCorner.extractKeypoints(scoreMap: sm, maxKeypoints: 100)
-    #expect(coords.count > 0, "extractKeypoints should return at least 1 keypoint")
-    #expect(coords.count == scores.count)
-    #expect(scores.allSatisfy { $0 > 0 })
+    #expect(squares.allSatisfy { square in coords.contains { holds(square, $0) } })
+    #expect(coords.allSatisfy { p in squares.contains { holds($0, p) } }, "\(coords)")
 }
 
-/// NMS alone: when several pixels share the same score, only the local max is kept.
+/// Only local maxima of the score become keypoints, the highest first, up to the maximum count.
 @Test
-func fastCornerNMSReducesDuplicates() {
-    let h = 32, w = 32
-    var pixels = [Float](repeating: 0.0, count: h * w)
-    let centers: [(Int, Int)] = [(7, 7), (7, 22), (22, 7), (22, 22)]
-    for c in centers {
-        for dy in 0..<4 {
-            for dx in 0..<4 {
-                pixels[(c.1 + dy) * w + (c.0 + dx)] = 1.0
-            }
-        }
+func fastCornerKeepsTheHighestLocalMaxima() {
+    let map: [Int32] = [
+        0, 0, 0, 0, 0, 0, 0,
+        0, 3, 4, 0, 0, 9, 0,
+        0, 2, 3, 0, 0, 1, 0,
+        0, 0, 0, 0, 0, 0, 0,
+        0, 6, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0,
+    ]
+    func keypoints(_ count: Int) -> [[Int]] {
+        FASTCorner.extractKeypoints(scoreMap: MLXArray(map, [6, 7]), maxKeypoints: count).coords.map { [$0.x, $0.y] }
     }
-    let luma = MLXArray(pixels, [h, w])
-    let sm = FASTCorner.score(luma: luma, threshold: 0.1)
-    let (coords, _) = FASTCorner.extractKeypoints(scoreMap: sm, maxKeypoints: 50)
-    // 4 squares × 4 corners = about 16. Same-score duplicates on adjacent pixels collapse to one
-    // under NMS.
-    #expect(coords.count >= 4 && coords.count <= 30,
-        "expected 4-30 corners after NMS for 4 squares; got \(coords.count)")
+    #expect(keypoints(10) == [[5, 1], [1, 4], [2, 1]])
+    #expect(keypoints(2) == [[5, 1], [1, 4]])
 }

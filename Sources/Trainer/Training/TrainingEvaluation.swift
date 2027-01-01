@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0
 // Copyright 2026 Splatelier contributors
 
 import Foundation
@@ -75,7 +75,7 @@ extension TrainingDriver {
         tileSize: Int = 16,
         log: (String) -> Void = { print($0) }
     ) throws -> EvalResult {
-        let model = try PLYReader.readGaussianPLY(url: plyURL)
+        let model = try PLYReader.readTrainedGaussianPLY(url: plyURL)
         log("loaded \(model.count) gaussians from \(plyURL.lastPathComponent)")
 
         let scene = try ColmapLoader.load(directory: sceneDirectory)
@@ -124,13 +124,12 @@ extension TrainingDriver {
             let maxErr = MLX.abs(renderColor - target).max().item(Float.self)
             maxErrList.append(maxErr)
             let (rawPSNR, _) = psnr(renderColor, target)
-            let (rawSSIMMap, _, _) = ssimKernel.forward(renderColor, target)
-            let rawSSIM = rawSSIMMap.asType(.float32).mean()   // taking the mean of the fp16 map directly overflows the sum to inf
+            // The mean of the fp16 map directly would overflow the sum to inf.
+            let rawSSIM = ssimKernel.map(renderColor, target).asType(.float32).mean()
             // color-corrected: the value with global color/exposure shifts removed.
             let corrected = colorCorrectAffine(render: renderColor, target: target)
             let (ccPSNR, _) = psnr(corrected, target)
-            let (ccSSIMMap, _, _) = ssimKernel.forward(corrected, target)
-            let ccSSIM = ccSSIMMap.asType(.float32).mean()
+            let ccSSIM = ssimKernel.map(corrected, target).asType(.float32).mean()
             eval(rawSSIM, ccSSIM)
             psnrList.append(rawPSNR)
             ssimList.append(rawSSIM.item(Float.self))
@@ -177,8 +176,8 @@ extension TrainingDriver {
         tileSize: Int = 16,
         log: (String) -> Void = { print($0) }
     ) throws -> ModelComparison {
-        let modelA = try PLYReader.readGaussianPLY(url: plyA)
-        let modelB = try PLYReader.readGaussianPLY(url: plyB)
+        let modelA = try PLYReader.readTrainedGaussianPLY(url: plyA)
+        let modelB = try PLYReader.readTrainedGaussianPLY(url: plyB)
         log("compare: A=\(modelA.count)g (\(plyA.lastPathComponent)) vs B=\(modelB.count)g (\(plyB.lastPathComponent))")
         let scene = try ColmapLoader.load(directory: sceneDirectory)
         let background = MLXArray([Float(0), 0, 0], [3])

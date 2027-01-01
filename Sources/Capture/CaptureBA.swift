@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Refines ARKit poses with ORB correspondences + ARKit feature-point tracks + iterative BA (IGR)
@@ -505,6 +505,35 @@ public enum CaptureBA {
         return (out, stats)
     }
 
+    /// The app's `principalPointSigma`: 0.2% of the longer side, about 2 px of a 1080 px frame. The lens
+    /// shifts from frame to frame to stabilize the image, and ARKit's principal points follow only part of
+    /// that. Over 8 captures held-out SSIM rose in all of them (+0.004 on average) at the same PSNR; with
+    /// a σ of 1% it rose less, and a few frames moved by 10 px and more.
+    public static let defaultPrincipalPointSigma: Float = 0.002
+
+    /// The σ the CLI's `BA_PRINCIPAL_POINT` asks for: `defaultPrincipalPointSigma` if it is unset, on or not a
+    /// number, nil (ARKit's principal points) for 0 or off, else the σ given.
+    public static func principalPointSigma(setting: String?) -> Float? {
+        guard let setting = setting?.lowercased() else { return defaultPrincipalPointSigma }
+        if ["0", "off", "no", "false"].contains(setting) { return nil }
+        guard setting != "1", let sigma = Float(setting), sigma.isFinite else { return defaultPrincipalPointSigma }
+        return sigma > 0 ? sigma : nil
+    }
+
+    /// The app's `focalSigma`: a weak prior, 1% of the focal length. BA found lenses 0.2 to 1.1% longer than ARKit
+    /// says. Over 8 captures, trained twice each, held-out PSNR rose by 0.35 dB and SSIM by 0.016 on average. With
+    /// few features (about 100 per frame, a small plain object) the solved distortion varies from run to run.
+    public static let defaultFocalSigma: Float = 0.01
+
+    /// The σ the CLI's `BA_FOCAL` asks for, read like `principalPointSigma(setting:)`: `defaultFocalSigma` if it is
+    /// unset, nil (ARKit's focal lengths) for 0 or off.
+    public static func focalSigma(setting: String?) -> Float? {
+        guard let setting = setting?.lowercased() else { return defaultFocalSigma }
+        if ["0", "off", "no", "false"].contains(setting) { return nil }
+        guard setting != "1", let sigma = Float(setting), sigma.isFinite else { return defaultFocalSigma }
+        return sigma > 0 ? sigma : nil
+    }
+
     /// Returns the scene with capture poses refined by `IterativeGeometricRefinement`. Returns the
     /// original scene if there are no correspondences.
     /// - Parameter useARKitTracks: if ARKit feature observations exist, add multi-view tracks as BA
@@ -512,6 +541,21 @@ public enum CaptureBA {
     /// - Parameter lensDistortion: if enabled, estimate radial lens distortion; if accepted, redo
     ///   BA with undistorted observations and replace the returned frames' images and intrinsics
     ///   with undistorted ones.
+    /// - Parameter focalSigma: the last BA (with `principalPointSigma`) also solves the lens all frames share, one
+    ///   scale of ARKit's focal lengths and the radial distortion, together with everything else; σ of the scale's
+    ///   prior around 1. Only while the lens distortion is estimated too. nil = ARKit's focal lengths. The app's is
+    ///   `defaultFocalSigma`.
+    /// - Parameter guidedTracks: after the first solution, measure tracks across wide view angles where it says
+    ///   they are, and solve again with them (CaptureBA+GuidedTracks).
+    /// - Parameter principalPointSigma: a last BA also moves each frame's principal point, held near
+    ///   ARKit's by a Gaussian prior of this σ (a fraction of the longer side), and the returned
+    ///   frames carry the result. nil keeps ARKit's. The app's is `defaultPrincipalPointSigma`.
+    /// - Parameter sparseFeatures: what to do differently when the photos hold few corners
+    ///   (CaptureBA+SparseFeatures); nil or a capture with enough corners: nothing. The app's is
+    ///   `SparseFeatureParameters()`. The frames it leaves out are missing in the scene returned.
+    /// - Parameter heldOutTimestamps: frames an evaluation holds out. Their principal points are not
+    ///   fitted to their own images but follow the other frames' mean offset, so that they have no
+    ///   more freedom than without `principalPointSigma`.
     public static func refine(
         scene: CapturedScene,
         parameters: IterativeGeometricRefinement.Parameters = .init(),
@@ -522,46 +566,82 @@ public enum CaptureBA {
         useARKitTracks: Bool = true,
         lensDistortion: LensDistortionEstimation.Parameters = .disabled,
         wideLoopModels: URL? = nil,
+        guidedTracks: GuidedTrackParameters? = nil,
+        principalPointSigma: Float? = nil,
+        focalSigma: Float? = nil,
+        sparseFeatures: SparseFeatureParameters? = nil,
+        heldOutTimestamps: Set<TimeInterval> = [],
+        reporter: PreparationReporter? = nil,
         log: (String) -> Void = { print($0) }
-    ) -> CapturedScene {
+    ) throws -> CapturedScene {
         guard scene.frames.count >= 2 else { return scene }
-        // Experimental wide-angle loop closure with FlexGlue (CaptureBA+FlexGlueLoop), models from
+        let report = reporter.map { PreparationPoseReport($0, scene: scene) }
+        // Wide-angle loop closure with FlexGlue (CaptureBA+FlexGlueLoop), models from
         // `wideLoopModels`. It needs only the frames and ARKit's poses and points, so it runs on its
         // own thread (with its own MLX stream) beside the ORB work below; its pairs join BA and the
         // pose graph that runs before BA.
         final class WideLoop: @unchecked Sendable {
-            let lock = NSLock(), done = DispatchSemaphore(value: 0)
+            let lock = NSLock(), running = DispatchGroup()
             var pairs: [FlexGlueLoopPair] = [], logs: [String] = []
             let scene: CapturedScene
             init(_ scene: CapturedScene) { self.scene = scene }
         }
         let wideLoop = WideLoop(scene)
+        defer { wideLoop.running.wait() }   // also when a check below throws
         if let wideLoopModels {
-            let parameters = FlexGlueLoopParameters(directory: wideLoopModels)
+            let parameters = FlexGlueLoopParameters(directory: wideLoopModels), attempt = GPUStage.current
+            wideLoop.running.enter()
             Thread {
                 let found = Stream.withNewDefaultStream(device: .gpu) {
-                    flexGlueLoopPairs(scene: wideLoop.scene, parameters: parameters, log: { line in
-                        wideLoop.lock.lock(); wideLoop.logs.append(line); wideLoop.lock.unlock()
-                    })
+                    GPUStage.join(attempt) {
+                        defer { _ = GPUStage.failed }   // notes a failure for the check after the wait
+                        return flexGlueLoopPairs(scene: wideLoop.scene, parameters: parameters, reporter: reporter, log: { line in
+                            wideLoop.lock.lock(); wideLoop.logs.append(line); wideLoop.lock.unlock()
+                        })
+                    }
                 }
                 wideLoop.lock.lock(); wideLoop.pairs = found; wideLoop.lock.unlock()
-                wideLoop.done.signal()
+                wideLoop.running.leave()
             }.start()
         }
         let n = scene.frames.count
         var features: [ORBPipeline.FrameFeatures] = []
         features.reserveCapacity(n)
         let extractStart = Date()
-        for frame in scene.frames {
-            let luma = CensusTransform.rgbToLuma(frame.imageFloat)
+        for (i, frame) in scene.frames.enumerated() {
+            let image: MLXArray? = report == nil ? nil : frame.image   // the report reads colors from it
+            let luma = CensusTransform.rgbToLuma(image.map(CapturedFrame.float) ?? frame.imageFloat)
             features.append(ORBPipeline.extract(
                 luma: luma, fastThreshold: fastThreshold, maxKeypoints: maxKeypointsPerFrame
             ))
+            if let report, let image {
+                report.features(i, frame: frame, image: image,
+                                keypoints: features[i].coords.map { SIMD2<Float>(Float($0.x), Float($0.y)) })
+            }
+            try GPUStage.check()
         }
         let keypointCounts = features.map(\.coords.count)
-        log(String(format: "ORB extract: %d frames in %.2fs, keypoints/frame min=%d mean=%.0f max=%d",
-                   n, Date().timeIntervalSince(extractStart), keypointCounts.min() ?? 0,
+        log(String(format: "ORB extract: %d frames in %.2fs, keypoints/frame min=%d median=%d mean=%.0f max=%d",
+                   n, Date().timeIntervalSince(extractStart), keypointCounts.min() ?? 0, keypointCounts.sorted()[n / 2],
                    Double(keypointCounts.reduce(0, +)) / Double(n), keypointCounts.max() ?? 0))
+        let usualParameters = parameters
+        var parameters = parameters
+        var thresholds = [Float](repeating: fastThreshold, count: n)   // the FAST threshold of each frame's corners
+        let sparse = sparseFeatures.flatMap { $0.applies(keypointCounts: keypointCounts) ? $0 : nil }
+        if let sparse {
+            parameters.firstReprojectionThresholdPx = sparse.firstReprojectionThresholdPx
+            for (i, frame) in scene.frames.enumerated() where keypointCounts[i] < sparse.minKeypointsPerFrame {
+                let luma = CensusTransform.rgbToLuma(frame.imageFloat)
+                thresholds[i] = sparse.loweredFASTThreshold(from: fastThreshold) { threshold in
+                    features[i] = ORBPipeline.extract(luma: luma, fastThreshold: threshold, maxKeypoints: maxKeypointsPerFrame)
+                    return features[i].coords.count
+                }
+                try GPUStage.check()
+            }
+            log(String(format: "few corners (median under %d per frame): %d frame(s) searched again down to FAST %.4f, keypoints/frame now mean=%.0f",
+                       sparse.maxMedianKeypoints, thresholds.filter { $0 < fastThreshold }.count, thresholds.min() ?? 0,
+                       Double(features.reduce(0) { $0 + $1.coords.count }) / Double(n)))
+        }
         // Matching of consecutive frame pairs
         struct PairMatch {
             let camA: Int
@@ -599,10 +679,12 @@ public enum CaptureBA {
         }
         let guided = ORBPipeline.matchBatch(
             (0..<(n - 1)).map { (a: features[$0], b: features[$0 + 1], epipolar: guide($0, $0 + 1)) },
-            loweRatio: loweRatio)
+            loweRatio: loweRatio,
+            onPair: report.map { r in { r.compared($0, $0 + 1, .neighbours, matched: $1.count >= minGuidedMatches) } })
         let unguidedPairs = (0..<(n - 1)).filter { diagPairs.contains($0) || guided[$0].count < minGuidedMatches }
         let unguided = Dictionary(uniqueKeysWithValues: zip(unguidedPairs, ORBPipeline.matchBatch(
             unguidedPairs.map { (a: features[$0], b: features[$0 + 1], epipolar: nil) }, loweRatio: loweRatio)))
+        try GPUStage.check()
         for i in 0..<(n - 1) {
             var ms = guided[i]
             let guidedCount = ms.count
@@ -633,11 +715,13 @@ public enum CaptureBA {
         let consecutiveMatchCount = pairs.count
         // The camera-distance pairs, plus (with ARKit's feature points, which every app capture
         // has) the pairs that see the same points from further apart in time.
-        let nearPairs = loopClosureCandidates(viewmats: scene.frames.map { $0.viewmat })
+        let loopFactor = sparse?.loopCandidateFactor ?? 1
+        let nearPairs = loopClosureCandidates(viewmats: scene.frames.map { $0.viewmat }, maxPerFrame: 3 * loopFactor)
         let nearKeys = Set(nearPairs.map { $0.a * n + $0.b })
         let addedPairs = scene.sparsePoints.isEmpty ? [] : covisibleLoopClosureCandidates(
             viewmats: scene.frames.map { $0.viewmat },
-            visible: visiblePointBits(frames: scene.frames, points: scene.sparsePoints)
+            visible: visiblePointBits(frames: scene.frames, points: scene.sparsePoints),
+            minGap: 30 / loopFactor, maxPerFrame: 6 * loopFactor
         ).filter { !nearKeys.contains($0.a * n + $0.b) }
         let loopCandidates = nearPairs + addedPairs
         // With repeated patterns (e.g. identical posters in a row) matches jump to the neighboring
@@ -660,7 +744,7 @@ public enum CaptureBA {
         for f in Set(addedPairs.flatMap { [$0.a, $0.b] }).sorted() {
             let coarse = ORBPipeline.extractCoarseLevels(
                 luma: CensusTransform.rgbToLuma(scene.frames[f].imageFloat),
-                fastThreshold: fastThreshold, maxKeypoints: coarseLoopKeypoints)
+                fastThreshold: thresholds[f], maxKeypoints: coarseLoopKeypoints)
             guard !coarse.coords.isEmpty else { continue }
             loopFeatures[f] = ORBPipeline.FrameFeatures(
                 coords: features[f].coords + coarse.coords,
@@ -673,7 +757,11 @@ public enum CaptureBA {
                 let fs = k >= firstAdded ? loopFeatures : features
                 return (a: fs[c.a], b: fs[c.b], epipolar: guide(c.a, c.b))
             },
-            loweRatio: loweRatio)
+            loweRatio: loweRatio,
+            onPair: report.map { r in
+                { r.compared(loopCandidates[$0].a, loopCandidates[$0].b, .loop, matched: $1.count >= minGuidedMatches) }
+            })
+        try GPUStage.check()
         for (k, ((i, j), raw)) in zip(loopCandidates, loopRaw).enumerated() {
             let pairFeatures = k >= firstAdded ? loopFeatures : features
             let (ms, rejected) = loopDepthGate(
@@ -702,7 +790,8 @@ public enum CaptureBA {
         var wideLoopEdges: [PoseGraph.Edge] = []
         if wideLoopModels != nil {
             let waitStart = Date()
-            wideLoop.done.wait()
+            wideLoop.running.wait()
+            try GPUStage.check()
             wideLoop.lock.lock(); let lines = wideLoop.logs, found = wideLoop.pairs; wideLoop.lock.unlock()
             lines.forEach(log)
             for q in found {
@@ -728,6 +817,14 @@ public enum CaptureBA {
                   + "epipolar retain guided/unguided %@",
                    consecutiveMatchCount, n - 1, matchSec, Int(epiBandPx), guidedFallbacks, n - 1,
                    pairs.count, epipolarRetain.joined(separator: " ") as NSString))
+        var orbTracks: [[TrackObservation]] = []
+        if sparse != nil {
+            let merged = mergedTracks(matches: pairs.map { (a: .init(frame: $0.camA, pixel: $0.uvA), b: .init(frame: $0.camB, pixel: $0.uvB)) })
+            log(String(format: "few corners: %d of %d correspondences joined into %d multi-view tracks (%d observations)",
+                       pairs.count - merged.unmerged.count, pairs.count, merged.tracks.count, merged.tracks.reduce(0) { $0 + $1.count }))
+            pairs = merged.unmerged.map { pairs[$0] }
+            orbTracks = merged.tracks
+        }
         // ORB correspondences constrain only 2 views, so add multi-view ARKit feature tracks to
         // strengthen BA
         var arkitTracks: [[TrackObservation]] = []
@@ -738,8 +835,9 @@ public enum CaptureBA {
                 intrinsics: scene.frames.map(\.intrinsics),
                 sizes: scene.frames.map { (width: $0.width, height: $0.height) },
                 luma: { f in
+                    report?.reading(f)
                     // BT.601 luma (0..255). Generated per frame and discarded
-                    let rgb = (scene.frames[f].imageFloat * 255).asArray(Float.self)
+                    let rgb = (scene.frames[f].imageFloat * 255).hostValues(Float.self)
                     var out = [Float](repeating: 0, count: rgb.count / 3)
                     for i in out.indices {
                         out[i] = 0.299 * rgb[i * 3] + 0.587 * rgb[i * 3 + 1] + 0.114 * rgb[i * 3 + 2]
@@ -757,6 +855,8 @@ public enum CaptureBA {
                        Date().timeIntervalSince(trackStart),
                        st.candidates, st.lowTexture, st.aligned, st.rejected))
         }
+        arkitTracks += orbTracks
+        try GPUStage.check()
         if pairs.isEmpty && arkitTracks.isEmpty {
             log("warning: 0 ORB match — keeping ARKit poses untouched")
             return scene
@@ -784,6 +884,7 @@ public enum CaptureBA {
             log(String(format: "pose graph: %d odometry + %d wide-angle loop edge(s), cost %.1f → %.1f, cameras moved up to %.3f m; %.2fs",
                        odometry.count, wideLoopEdges.count, pg.initialCost, pg.finalCost, moved, Date().timeIntervalSince(pgStart)))
             viewmats = pg.viewmats
+            report?.moved(viewmats: viewmats)
         }
 
         var observations: [BundleAdjustment.Observation] = []
@@ -828,10 +929,16 @@ public enum CaptureBA {
           + "(behind=\(behindCount))")
 
         let state0 = BundleAdjustment.State(viewmats: viewmats, points: triangulatedPoints)
+        report?.choose(observations: observations, pairCount: pairs.count, pointCount: nPoints)
+        report?.adjusted(state0, observations: observations, intrinsics: intr)
+        let onRound: ((BundleAdjustment.State, [BundleAdjustment.Observation]) -> Void)? = report.map { r in
+            { r.adjusted($0, observations: $1, intrinsics: intr) }
+        }
         let initialResult = IterativeGeometricRefinement.refine(
             state: state0, intrinsics: intr, observations: observations,
-            parameters: parameters, log: log
+            parameters: parameters, onRound: onRound, log: log
         )
+        try GPUStage.check()
         // Lens distortion: if the estimate is accepted, redo BA from the ARKit poses with
         // undistorted observations. Not applied on top of frames that are already undistorted.
         var lensDistortion = lensDistortion
@@ -839,18 +946,41 @@ public enum CaptureBA {
             log("lens distortion: frames are already undistorted — skipping estimation")
             lensDistortion = .disabled
         }
-        let (result, distortion) = LensDistortionEstimation.refineAlternating(
+        var (result, distortion) = try LensDistortionEstimation.refineAlternating(
             initial: initialResult, intrinsics: intr,
             sizes: scene.frames.map { (width: $0.width, height: $0.height) },
             observations: observations, parameters: lensDistortion,
             solve: { obs in
                 let points = IterativeGeometricRefinement.retriangulate(
                     state: state0Centroid, intrinsics: intr, observations: obs)
-                return IterativeGeometricRefinement.refine(
+                let refined = IterativeGeometricRefinement.refine(
                     state: BundleAdjustment.State(viewmats: viewmats, points: points),
-                    intrinsics: intr, observations: obs, parameters: parameters, log: log)
+                    intrinsics: intr, observations: obs, parameters: parameters, onRound: onRound, log: log)
+                try GPUStage.check()
+                return refined
             },
             log: log)
+
+        if let guidedTracks {
+            (result, observations) = addGuidedTracks(
+                to: result, frames: scene.frames, priorViewmats: viewmats, capturedObservations: observations,
+                intrinsics: intr, distortion: distortion, refinement: parameters, parameters: guidedTracks,
+                report: report, log: log)
+            try GPUStage.check()
+        }
+
+        var solvedState = result.state
+        if let principalPointSigma {
+            solvedState = refinePrincipalPoints(
+                result: result, distortion: distortion, intrinsics: intr, capturedObservations: observations,
+                priorViewmats: viewmats, parameters: parameters.baParameters,
+                sigmaPx: principalPointSigma * longSide, focalSigma: lensDistortion.enabled ? focalSigma : nil,
+                sizes: scene.frames.map { (width: $0.width, height: $0.height) },
+                heldOut: Set(scene.frames.indices.filter { heldOutTimestamps.contains(scene.frames[$0].timestamp) }), log: log)
+            try GPUStage.check()
+            // Without offsets it is `result.state`, which does not carry the distortion.
+            if !solvedState.principalPointOffsets.isEmpty { distortion = solvedState.distortion }
+        }
 
         // Cameras left with no observations are unconstrained in BA and undefined, so revert them
         // to ARKit poses
@@ -860,14 +990,14 @@ public enum CaptureBA {
         //     centers with a similarity transform and apply it to poses and points. Relative
         //     accuracy is unchanged, and ARKit's metric scale and frame are kept (same frame as raw
         //     ARKit points and LiDAR points).
-        var refinedState = result.state
+        var refinedState = solvedState
         let camIdx = observedCams.sorted()
         if camIdx.count >= 3,
            let sim = umeyamaSimilarity(
-               src: camIdx.map { SIMD3<Double>(FrameSubsampler.cameraCenter(viewmat: result.state.viewmats[$0])) },
+               src: camIdx.map { SIMD3<Double>(FrameSubsampler.cameraCenter(viewmat: solvedState.viewmats[$0])) },
                dst: camIdx.map { SIMD3<Double>(FrameSubsampler.cameraCenter(viewmat: scene.frames[$0].viewmat)) })
         {
-            refinedState = applySimilarity(sim, to: result.state)
+            refinedState = applySimilarity(sim, to: solvedState)
             let ang = acos(max(-1, min(1, (sim.R[0][0] + sim.R[1][1] + sim.R[2][2] - 1) / 2))) * 180 / .pi
             log(String(format: "BA→ARKit similarity: scale=%.4f rot=%.3f° trans=%.4f m (center RMS after align %.4f m)",
                        sim.s, ang, simd_length(sim.t), sim.rms))
@@ -889,9 +1019,32 @@ public enum CaptureBA {
         }
         var refinedFrames: [CapturedFrame] = []
         refinedFrames.reserveCapacity(n)
-        for (i, f) in scene.frames.enumerated() {
+        var weak: Set<Int> = []
+        if let sparse {
+            var counts = [Int](repeating: 0, count: n)
+            for o in result.observations { counts[o.cameraIndex] += 1 }
+            guard sparse.holdsEnough(observationCounts: counts) else {
+                log("few corners: only \(counts.filter { $0 >= sparse.minObservationsPerFrame }.count) of \(n) frames with "
+                    + "\(sparse.minObservationsPerFrame) observations after BA — solving the usual way, with all frames")
+                return try refine(
+                    scene: scene, parameters: usualParameters, fastThreshold: fastThreshold, loweRatio: loweRatio,
+                    maxKeypointsPerFrame: maxKeypointsPerFrame, coarseLoopKeypoints: coarseLoopKeypoints,
+                    useARKitTracks: useARKitTracks, lensDistortion: lensDistortion,
+                    wideLoopModels: wideLoopModels, guidedTracks: guidedTracks, principalPointSigma: principalPointSigma,
+                    focalSigma: focalSigma, heldOutTimestamps: heldOutTimestamps, reporter: reporter, log: log)
+            }
+            weak = sparse.weakFrames(observationCounts: counts, kept: Set(scene.frames.indices.filter {
+                heldOutTimestamps.contains(scene.frames[$0].timestamp) }))
+            log("few corners: \(weak.count) frame(s) with fewer than \(sparse.minObservationsPerFrame) observations after BA left out")
+        }
+        for (i, f) in scene.frames.enumerated() where !weak.contains(i) {
             let vm = observedCams.contains(i) ? refinedState.viewmats[i] : carriedViewmat(i)
-            refinedFrames.append(f.withViewmat(vm))
+            var frame = f.withViewmat(vm)
+            if !solvedState.principalPointOffsets.isEmpty {
+                frame = frame.withPrincipalPoint(movedBy: solvedState.principalPointOffsets[i])
+            }
+            if solvedState.focalScale != 1 { frame = frame.withFocalLength(scaledBy: solvedState.focalScale) }
+            refinedFrames.append(frame)
         }
         if carried > 0 {
             log("CaptureBA: carried neighbor correction to \(carried) unobserved camera(s)")
@@ -899,7 +1052,8 @@ public enum CaptureBA {
         // BA points and raw ARKit points cover complementary regions, so both go into sparsePoints.
         // IGR does not compact points when dropping outlier observations, so pick only points with
         // remaining observations.
-        let activePointSet: Set<Int> = Set(result.observations.map { $0.pointIndex })
+        // The guided tracks' points repeat others of the first solution.
+        let activePointSet: Set<Int> = Set(result.observations.map { $0.pointIndex }.filter { $0 < nPoints })
         let baRefinedPoints: [SIMD3<Float>] = refinedState.points.enumerated().compactMap {
             (i, p) in activePointSet.contains(i) ? p : nil
         }
@@ -923,6 +1077,112 @@ public enum CaptureBA {
             lidarPoints: scene.lidarPoints,
             diagnostics: scene.diagnostics
         )
+    }
+
+    /// Largest move of a principal point the last BA keeps, in σ of its prior; over 8 captures the largest was
+    /// 3.8 σ. More is no lens shift, and a trainer that crops the images around their principal points gives
+    /// all of them the size of the one furthest off.
+    static let principalPointLimit: Float = 5
+
+    /// Whether the last BA's lens can be one: a focal length within 3 σ of its prior, and a distortion that can be
+    /// undone all over the images and moves their corners by at most the 5% `LensDistortionEstimation` accepts.
+    static func isPlausibleLens(focalScale: Float, sigma: Float, distortion: RadialDistortion, intrinsics: [Intrinsics],
+                                sizes: [(width: Int, height: Int)]) -> Bool {
+        guard abs(focalScale - 1) <= 3 * sigma else { return false }
+        return zip(intrinsics, sizes).allSatisfy { k, size in
+            let x = max(k.cx, Float(size.width) - k.cx) / (k.fx * focalScale), y = max(k.cy, Float(size.height) - k.cy) / (k.fy * focalScale)
+            let r = (x * x + y * y).squareRoot()
+            return abs(distortion.radialShift(atRadius: r)) <= LensDistortionEstimation.Parameters().maxCornerShiftFraction * r
+                && distortion.isMonotonic(upToRadius: r)
+        }
+    }
+
+    /// The last BA with each frame's principal point free (`BundleAdjustment.Parameters.
+    /// principalPointSigmaPx`), from the refined poses and points and the observations that survived.
+    /// Those may have been undistorted around ARKit's principal points, so it goes back to the captured
+    /// pixels and puts the distortion in the projection, where it moves with the principal point. The
+    /// `heldOut` cameras keep ARKit's while the others are solved, then move by the others' mean offset
+    /// (what all frames share), and a second solve fits everything else to that. If a principal point
+    /// moves by more than `principalPointLimit` σ, all keep ARKit's: `result` comes back.
+    /// With `focalSigma` it also solves the lens the frames share (`BundleAdjustment.Parameters.focalSigma`); if
+    /// that is no plausible lens (`isPlausibleLens`), it solves again with the lens given.
+    static func refinePrincipalPoints(
+        result: IterativeGeometricRefinement.Result, distortion: RadialDistortion, intrinsics: [Intrinsics],
+        capturedObservations: [BundleAdjustment.Observation], priorViewmats: [[Float]],
+        parameters: BundleAdjustment.Parameters, sigmaPx: Float, focalSigma: Float? = nil,
+        sizes: [(width: Int, height: Int)] = [], heldOut: Set<Int> = [], log: (String) -> Void
+    ) -> BundleAdjustment.State {
+        let start = Date()
+        // Undistortion and the outlier filters keep the order, so one pass finds each captured pixel.
+        var observations: [BundleAdjustment.Observation] = []
+        observations.reserveCapacity(result.observations.count)
+        var next = 0
+        for o in result.observations {
+            while capturedObservations[next].cameraIndex != o.cameraIndex
+                || capturedObservations[next].pointIndex != o.pointIndex { next += 1 }
+            observations.append(capturedObservations[next])
+        }
+        guard !observations.isEmpty else { return result.state }
+        var p = parameters
+        p.iterations = 10
+        p.principalPointSigmaPx = sigmaPx
+        if let focalSigma {
+            // The lens moves along a flat valley of the cost, trading with depths and poses, where the rounds' damping
+            // takes some 20 steps; with next to none it settled in 5, at a lower cost.
+            p.focalSigma = focalSigma
+            p.lmInitialDamping = 1e-7
+            p.iterations = 15
+            p.relativeTolerance = 1e-5
+        }
+        // The pose prior holds the gauge here. With its pose fixed as in the rounds before, the first camera's
+        // principal point would take up the error of ARKit's first pose (17–25 px on one capture, where the others
+        // moved by up to 6 px), and projecting camera 1's step after the solve makes most steps fail the cost
+        // test, so 10 iterations would not converge.
+        p.freezeFirstCamera = false
+        p.scaleAwareGauge = false
+        p.fixedPrincipalPoints = heldOut
+        var refined = BundleAdjustment.refine(
+            state: BundleAdjustment.State(viewmats: result.state.viewmats, points: result.state.points, distortion: distortion),
+            intrinsics: intrinsics, observations: observations, parameters: p, priorViewmats: priorViewmats)
+        let firstResidual = refined.residualNorms.first ?? 0
+        let solved = Set(result.observations.map(\.cameraIndex)).subtracting(heldOut)
+        if !heldOut.isEmpty, !solved.isEmpty {
+            let mean = solved.reduce(SIMD2<Float>(0, 0)) { $0 + refined.state.principalPointOffsets[$1] } / Float(solved.count)
+            var state = refined.state
+            for i in heldOut { state.principalPointOffsets[i] = mean }
+            refined = BundleAdjustment.refine(
+                state: state, intrinsics: intrinsics, observations: observations, parameters: p,
+                priorViewmats: priorViewmats)
+            log(String(format: "principal points: %d held-out frames moved by the others' mean (%.2f, %.2f) px",
+                       heldOut.count, mean.x, mean.y))
+        }
+        if let focalSigma {
+            let s = refined.state.focalScale, d = refined.state.distortion
+            let plausible = isPlausibleLens(focalScale: s, sigma: focalSigma, distortion: d, intrinsics: intrinsics, sizes: sizes)
+            log(String(format: "lens solved with the poses: focal scale %.5f, k1=%+.5f k2=%+.5f (before %+.5f, %+.5f)%@", s, d.k1, d.k2,
+                       distortion.k1, distortion.k2, plausible ? "" : " — not plausible, solving again with the lens before"))
+            guard plausible else {
+                return refinePrincipalPoints(
+                    result: result, distortion: distortion, intrinsics: intrinsics, capturedObservations: capturedObservations,
+                    priorViewmats: priorViewmats, parameters: parameters, sigmaPx: sigmaPx, heldOut: heldOut, log: log)
+            }
+        }
+        let offsets = refined.state.principalPointOffsets
+        let largest = offsets.map { simd_length($0) }.max() ?? 0
+        guard largest <= principalPointLimit * sigmaPx else {
+            log(String(format: "principal points: one moved by %.1f px, more than %.1f — keeping ARKit's",
+                       largest, principalPointLimit * sigmaPx))
+            return result.state
+        }
+        func spread(_ axis: Int) -> Float {
+            let v = offsets.map { $0[axis] }, mean = v.reduce(0, +) / Float(v.count)
+            return (v.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(v.count)).squareRoot()
+        }
+        log(String(format: "principal points: prior σ %.1f px, moved by std (%.2f, %.2f) px, at most %.1f px; "
+                  + "BA residual %.4f → %.4f px; %.2fs",
+                   sigmaPx, spread(0), spread(1), largest,
+                   firstResidual, refined.residualNorms.last ?? 0, Date().timeIntervalSince(start)))
+        return refined.state
     }
 
     /// Replaces intrinsics with the undistorted ones (`LensUndistortion.undistortedIntrinsics`) and

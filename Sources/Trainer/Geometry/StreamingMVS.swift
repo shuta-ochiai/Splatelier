@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Incremental MVS during capture (Mobile3DRecon-style per-keyframe reconstruction). Each time a
@@ -139,7 +139,7 @@ public final class StreamingMVS {
         var step = Step()
         let t0 = Date()
         let luma = CensusTransform.rgbToLuma(image)
-        let census = CensusTransform.compute(luma: luma, variant: parameters.mvs.censusVariant)
+        let census = CensusTransform.compute(luma: luma)
         eval(census)
         step.censusSeconds = Date().timeIntervalSince(t0)
         frames.append(Frame(
@@ -283,9 +283,9 @@ public final class StreamingMVS {
         let cov = covisibility(i)   // recomputed against all frames that have arrived at consistency-check time
         var filtered: [Float] = []
         let (pos, col, kept, _) = CostVolumeMVS.fuseWithConsistency(
-            depths: depthMaps, dims: dims,
+            depth: { self.depthMaps[$0]! }, dims: dims,
             viewmats: frames.map(\.viewmat), intrinsics: frames.map(\.intrinsics),
-            rgb: { self.frames[$0].image! }, cameraCenters: centers,
+            colors: { self.frames[$0].image!.asArray(Float.self) }, cameraCenters: centers,
             selCenter: (0..<n).map { selCenter[$0] ?? fallback },
             selParams: (0..<n).map { selParams[$0] ?? parameters.mvs.refSelection },
             covisibility: { $0 == i ? cov : nil },

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // ARFrame.capturedImage (420YpCbCr8BiPlanarFullRange) → downscale + RGB UInt8 [H*W*3]. Accumulating

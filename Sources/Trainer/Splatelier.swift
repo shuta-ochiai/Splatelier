@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
 import Foundation
@@ -7,7 +7,7 @@ import Foundation
 public enum Splatelier {
     /// The release version. `scripts/version.sh set` writes it here and in App/Config/Version.xcconfig
     /// (the app's CFBundleShortVersionString), and CI checks that the two and the release tag agree.
-    public static let version = "0.7.0"
+    public static let version = "0.8.0"
 
     /// The app build this runs in. The app's "Stamp the build" script writes both into its
     /// Info.plist; the CLI and the tests have neither.

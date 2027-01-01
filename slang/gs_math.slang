@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0
 // Copyright 2026 Splatelier contributors
 //
 // Shared [Differentiable] math functions used by each kernel via `import gs_math;`.
@@ -45,7 +45,7 @@ public struct ProjResult : IDifferentiable
 }
 
 // RGB SH coefficients, 16 bands (degree 0..3)
-public struct SHBands16 : IDifferentiable
+public struct SHBands16
 {
     public float3 b0;  public float3 b1;  public float3 b2;  public float3 b3;
     public float3 b4;  public float3 b5;  public float3 b6;  public float3 b7;
@@ -224,7 +224,7 @@ public ProjectedScreen project_to_screen(
         r00, r01, r02, r10, r11, r12, r20, r21, r22, tx, ty, tz
     );
     // near/far cull (gsplat ProjectionEWA3DGSFused.cu). Backward runs over every Gaussian, so a
-    // diverging 1/z gives inf*0 = NaN that pollutes the Adam state. Clamp the z used for division
+    // diverging 1/z gives inf*0 = NaN that pollutes the optimizer state. Clamp the z used for division
     // at near, and set cov2d = 0 below for out-of-range ones to drop them from binning. Metal's max
     // returns the non-NaN operand, so NaN depths also end up culled.
     float nearPlane = 0.01;
@@ -284,104 +284,6 @@ public QuatGrad quat_to_rotmat_grad(
     return g;
 }
 
-public struct QuatScaleGrad
-{
-    public float qw; public float qx; public float qy; public float qz;
-    public float sx; public float sy; public float sz;
-};
-
-public QuatScaleGrad quat_scale_to_cov3d_grad(
-    float qw, float qx, float qy, float qz,
-    float sx, float sy, float sz,
-    SymMat3 cot
-)
-{
-    DifferentialPair<float> dpW  = diffPair(qw, 0.0);
-    DifferentialPair<float> dpX  = diffPair(qx, 0.0);
-    DifferentialPair<float> dpY  = diffPair(qy, 0.0);
-    DifferentialPair<float> dpZ  = diffPair(qz, 0.0);
-    DifferentialPair<float> dpSx = diffPair(sx, 0.0);
-    DifferentialPair<float> dpSy = diffPair(sy, 0.0);
-    DifferentialPair<float> dpSz = diffPair(sz, 0.0);
-    bwd_diff(quat_scale_to_cov3d)(dpW, dpX, dpY, dpZ, dpSx, dpSy, dpSz, cot);
-    QuatScaleGrad g;
-    g.qw = dpW.d; g.qx = dpX.d; g.qy = dpY.d; g.qz = dpZ.d;
-    g.sx = dpSx.d; g.sy = dpSy.d; g.sz = dpSz.d;
-    return g;
-}
-
-public struct WorldToCamGrad
-{
-    public float wx; public float wy; public float wz;
-    public SymMat3 covW;
-};
-
-public WorldToCamGrad world_to_cam_grad(
-    float wx, float wy, float wz,
-    SymMat3 covW,
-    float r00, float r01, float r02,
-    float r10, float r11, float r12,
-    float r20, float r21, float r22,
-    float tx, float ty, float tz,
-    CamPose cot
-)
-{
-    DifferentialPair<float> dpWx = diffPair(wx, 0.0);
-    DifferentialPair<float> dpWy = diffPair(wy, 0.0);
-    DifferentialPair<float> dpWz = diffPair(wz, 0.0);
-    SymMat3 zero;
-    zero.c00 = 0.0; zero.c01 = 0.0; zero.c02 = 0.0;
-    zero.c11 = 0.0; zero.c12 = 0.0; zero.c22 = 0.0;
-    DifferentialPair<SymMat3> dpCov = diffPair(covW, zero);
-    bwd_diff(world_to_cam)(
-        dpWx, dpWy, dpWz, dpCov,
-        r00, r01, r02, r10, r11, r12, r20, r21, r22, tx, ty, tz,
-        cot
-    );
-    WorldToCamGrad g;
-    g.wx = dpWx.d; g.wy = dpWy.d; g.wz = dpWz.d;
-    g.covW = dpCov.d;
-    return g;
-}
-
-public struct PerspProjGrad
-{
-    public float mx; public float my; public float mz;
-    public SymMat3 cov3d;
-};
-
-public PerspProjGrad persp_proj_grad(
-    float mx, float my, float mz,
-    SymMat3 cov3d,
-    float fx, float fy, float cx, float cy,
-    float imageWidth, float imageHeight,
-    ProjResult cot
-)
-{
-    DifferentialPair<float> dpMx = diffPair(mx, 0.0);
-    DifferentialPair<float> dpMy = diffPair(my, 0.0);
-    DifferentialPair<float> dpMz = diffPair(mz, 0.0);
-    SymMat3 zero;
-    zero.c00 = 0.0; zero.c01 = 0.0; zero.c02 = 0.0;
-    zero.c11 = 0.0; zero.c12 = 0.0; zero.c22 = 0.0;
-    DifferentialPair<SymMat3> dpCov = diffPair(cov3d, zero);
-    bwd_diff(persp_proj)(
-        dpMx, dpMy, dpMz, dpCov,
-        fx, fy, cx, cy, imageWidth, imageHeight,
-        cot
-    );
-    PerspProjGrad g;
-    g.mx = dpMx.d; g.my = dpMy.d; g.mz = dpMz.d;
-    g.cov3d = dpCov.d;
-    return g;
-}
-
-public struct ShEvalGrad
-{
-    public float3 dir;
-    public SHBands16 sh;
-};
-
 public struct ProjectScreenGrad
 {
     public float wx; public float wy; public float wz;
@@ -427,27 +329,7 @@ public ProjectScreenGrad project_to_screen_grad(
     return g;
 }
 
-public ShEvalGrad sh_eval_deg3_grad(
-    int degree, float3 dir, SHBands16 sh,
-    float3 cot
-)
-{
-    DifferentialPair<float3> dpDir = diffPair(dir, float3(0.0, 0.0, 0.0));
-    SHBands16 zero;
-    zero.b0 = float3(0.0); zero.b1 = float3(0.0); zero.b2 = float3(0.0); zero.b3 = float3(0.0);
-    zero.b4 = float3(0.0); zero.b5 = float3(0.0); zero.b6 = float3(0.0); zero.b7 = float3(0.0);
-    zero.b8 = float3(0.0); zero.b9 = float3(0.0); zero.b10 = float3(0.0); zero.b11 = float3(0.0);
-    zero.b12 = float3(0.0); zero.b13 = float3(0.0); zero.b14 = float3(0.0); zero.b15 = float3(0.0);
-    DifferentialPair<SHBands16> dpSh = diffPair(sh, zero);
-    bwd_diff(sh_eval_deg3)(degree, dpDir, dpSh, cot);
-    ShEvalGrad g;
-    g.dir = dpDir.d;
-    g.sh = dpSh.d;
-    return g;
-}
-
-[Differentiable]
-public float3 sh_eval_deg3(no_diff int degree, float3 dir, SHBands16 sh)
+public float3 sh_eval_deg3(int degree, float3 dir, SHBands16 sh)
 {
     const float C0    = 0.28209479177387814;
     const float C1    = 0.4886025119029199;

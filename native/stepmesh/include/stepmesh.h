@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // C interface of the stepmesh static library (native/stepmesh).
 #pragma once
 

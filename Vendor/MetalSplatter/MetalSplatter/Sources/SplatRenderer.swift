@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-only AND MIT
+// MetalSplatter, Copyright (c) 2026 Sean Cier (MIT, see LICENSE). Local patches (AGPL-3.0-only, see VENDORED.md):
+// Copyright 2026 Splatelier contributors.
+
 import Foundation
 @preconcurrency import Metal
 import MetalKit
@@ -91,7 +95,8 @@ public final class SplatRenderer: @unchecked Sendable {
     }
 
     // Keep in sync with Shaders.metal : ChunkInfo
-    // Expected layout: splatsPointer (8), shCoefficientsPointer (8), splatCount (4), shDegree (1), enabled (1), padding (2) = 24 bytes
+    // Expected layout: splatsPointer (8), shCoefficientsPointer (8), splatCount (4), shDegree (1), enabled (1), padding (2),
+    // filter (12, LOCAL PATCH), rounded up to 40 bytes
     struct GPUChunkInfo {
         var splatsPointer: UInt64             // device pointer to splats
         var shCoefficientsPointer: UInt64     // device pointer to SH coefficients (0 for SH0)
@@ -99,6 +104,20 @@ public final class SplatRenderer: @unchecked Sendable {
         var shDegree: UInt8                   // SHDegree enum value
         var enabled: UInt8                    // Non-zero = enabled for rendering
         var _shPadding: (UInt8, UInt8) = (0, 0)
+        var filter: GPUScreenFilter           // LOCAL PATCH (see VENDORED.md)
+    }
+
+    // LOCAL PATCH (see VENDORED.md). Keep in sync with ShaderCommon.h : ScreenFilter
+    struct GPUScreenFilter {
+        var variance: Float
+        var minAlpha: Float
+        var compensatesOpacity: UInt32
+
+        init(_ filter: SplatScreenFilter) {
+            variance = filter.variance
+            minAlpha = filter.minAlpha
+            compensatesOpacity = filter.compensatesOpacity ? 1 : 0
+        }
     }
 
     public let device: MTLDevice
@@ -137,6 +156,11 @@ public final class SplatRenderer: @unchecked Sendable {
     /// rendering needs a depth attachment (`depthFormat` and a depth texture); without one,
     /// renders fall back to `.sorted`.
     public var transparencyMode: TransparencyMode = .sorted
+
+    /// LOCAL PATCH (see VENDORED.md): sort by depth along the view direction, as the rasterizers splats
+    /// are trained with do, instead of by distance from the camera. The two orders differ away from
+    /// the image center.
+    public var sortsByViewDepth = !Constants.sortByDistance
 
     /// LOCAL PATCH (see VENDORED.md): resolve stochastic coverage over 2x2 pixel quads (much less
     /// noise, slightly softer). Applies to single-view, non-multisampled renders without a
@@ -975,7 +999,8 @@ public final class SplatRenderer: @unchecked Sendable {
                 shCoefficientsPointer: shPointer,
                 splatCount: UInt32(entry.chunk.splatCount),
                 shDegree: entry.chunk.shDegree.rawValue,
-                enabled: entry.isEnabled ? 1 : 0
+                enabled: entry.isEnabled ? 1 : 0,
+                filter: GPUScreenFilter(entry.chunk.filter)
             )
         }
 
@@ -1112,7 +1137,8 @@ public final class SplatRenderer: @unchecked Sendable {
         // Sorted blending needs a sort for every pose. The stochastic modes sort once the camera is
         // still, and while it moves only when the draw order has gone stale (it then serves just to
         // keep the draw order roughly front to back; see stochasticResortAngle).
-        let pose = SplatSorter.CameraPose(position: cameraPose.position, forward: cameraPose.forward)
+        let pose = SplatSorter.CameraPose(position: cameraPose.position, forward: cameraPose.forward,
+                                          sortsByViewDepth: sortsByViewDepth)
         let cameraIsStill = renderState.previousCameraPose == pose
         renderState.previousCameraPose = pose
         let mode = (writeDepth && depthTexture != nil && !composeOverExistingContents)
@@ -1121,7 +1147,7 @@ public final class SplatRenderer: @unchecked Sendable {
             simd_dot($0.forward, pose.forward) < cos(stochasticResortAngle)
         } ?? true
         if mode == .sorted || cameraIsStill || orderIsStale {
-            sorter.updateCameraPose(position: cameraPose.position, forward: cameraPose.forward)
+            sorter.updateCameraPose(pose)
             renderState.requestedSortPose = pose
         }
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 
 import Foundation
@@ -32,13 +32,12 @@ public final class GaussianModel {
     public var sh0: MLXArray                // [N, 3]      DC coefficients
     public var shN: MLXArray                // [N, R, 3]  higher-order coefficients (R = shRestBands)
 
-    /// The last `environmentCount` rows are the environment (far background) sphere: the bg-SH
-    /// baked into a far shell on the export copy (`appendBakedBackgroundSphere`). PLYWriter exempts
-    /// them from culling and reports them for the background sidecar. 0 during training.
+    /// The last `environmentCount` rows are the environment (far background) sphere, which the trainer before
+    /// InstantGS baked into its PLYs (counted in their background sidecar). PLYWriter exempts them from culling and
+    /// reports them for the sidecar. 0 for a model without one.
     public var environmentCount: Int = 0
 
-    /// Shallow copy sharing the parameter arrays. Rebinding leaves the original model unchanged, so
-    /// the bg-SH bake at export can run without disturbing the training model.
+    /// Shallow copy sharing the parameter arrays. Rebinding leaves the original model unchanged.
     public func shallowCopy() -> GaussianModel {
         let c = GaussianModel(
             means: means, quats: quats, logScales: logScales,
@@ -74,14 +73,11 @@ public final class GaussianModel {
 
     public var count: Int { means.shape[0] }
 
-    /// Foreground SH degree the models of this process carry (1–3; the kernel handles up to 3).
-    /// 2 is the default: on an iPhone 16 Pro it trains about 9% longer than degree 1 and heats the
-    /// phone about as much, for about +0.16 dB of held-out PSNR on average (up in 7 of 8 captures).
-    /// Degree 3 adds almost nothing on average, varies more between captures (one outdoor capture
-    /// lost 0.23 dB), trains about 24% longer than degree 1 and reaches the serious thermal state,
-    /// mostly from the Adam step over shN and its moments.
-    /// Experiment hook (`SPLATELIER_SH_DEGREE`): set it once at startup, before any model, trainer
-    /// or PLY is made, since it fixes the shape of shN everywhere.
+    /// SH degree the `GaussianModel`s of this process carry (1–3; the kernel handles up to 3). InstantGS trains and
+    /// writes degree 3 whatever this is: it only cuts the copies made for the thumbnail, the mesh and the tools that
+    /// read a PLY to render it. The evaluations of trained models set 3.
+    /// `SPLATELIER_SH_DEGREE` overrides it. Set it once at startup, before any model is made or read, since it fixes
+    /// the shape of shN everywhere.
     nonisolated(unsafe) public static var configuredShDegree = 2 {
         didSet { configuredShDegree = Swift.max(1, Swift.min(3, configuredShDegree)) }
     }
@@ -97,84 +93,6 @@ public final class GaussianModel {
 
     /// Activated opacity (0, 1).
     public func opacities() -> MLXArray { MLX.sigmoid(logitOpacities) }
-
-    /// DC color `clamp(C0·sh0 + 0.5, 0, 1)` for display / export (view-independent).
-    public func dcColors() -> MLXArray {
-        let rgb = Self.shC0 * sh0 + 0.5
-        return MLX.minimum(MLX.maximum(rgb, MLXArray(Float(0))), MLXArray(Float(1)))
-    }
-
-    /// Bakes the trained bg-SH (`coeffs` [bands, 3]) into the environment sphere's DC (sh0 =
-    /// (C-0.5)/C0, shN=0) for export. Meant to be called once at export. Counted in
-    /// environmentCount so PLYWriter exempts it from culling.
-    public func appendBakedBackgroundSphere(
-        coeffs: MLXArray, degree: Int,
-        center: SIMD3<Float>, radius: Float, count m: Int,
-        opacity: Float, scaleFactor: Float = 1.2, jitter: Float = 0
-    ) {
-        guard m > 0, radius > 0 else { return }
-        let (pos, dir) = Self.fibonacciSphere(center: center, radius: radius, count: m, jitter: jitter)
-        // Convert the raw SH color C_i = basis(dir_i)·coeffs into viewer-convention sh0.
-        let dirs = MLXArray(dir, [m, 3])
-        let colors = BackgroundSH.colors(dirs: dirs, coeffs: coeffs, degree: degree)   // [m,3]
-        appendSphereRows(pos: pos, sh0: (colors - 0.5) / Self.shC0, radius: radius,
-                         opacity: opacity, scaleFactor: scaleFactor)
-    }
-
-    /// Positions and unit directions (each [m*3]) of `m` points on a Fibonacci sphere with center
-    /// `center` and radius `radius`. `jitter` moves each point by up to that fraction of the point
-    /// spacing, in a direction fixed by its index, so the points do not form a regular lattice.
-    static func fibonacciSphere(
-        center: SIMD3<Float>, radius: Float, count m: Int, jitter: Float = 0
-    ) -> (pos: [Float], dir: [Float]) {
-        var pos = [Float](); pos.reserveCapacity(m * 3)
-        var dir = [Float](); dir.reserveCapacity(m * 3)
-        let golden = Double.pi * (3.0 - 5.0.squareRoot())   // golden angle
-        for i in 0..<m {
-            let y = 1.0 - 2.0 * (Double(i) + 0.5) / Double(m)   // [-1, 1]
-            let rxy = (Swift.max(0.0, 1.0 - y * y)).squareRoot()
-            let theta = golden * Double(i)
-            var p = SIMD3<Double>(Foundation.cos(theta) * rxy, y, Foundation.sin(theta) * rxy)
-            if jitter > 0 {
-                // A hash of the index (SplitMix64) gives the offset, so the bake is deterministic.
-                var h = UInt64(i &+ 1) &* 0x9E37_79B9_7F4A_7C15
-                func next() -> Double {
-                    h ^= h >> 31; h = h &* 0xBF58_476D_1CE4_E5B9; h ^= h >> 29
-                    return Double(h >> 11) / Double(UInt64(1) << 53) * 2 - 1
-                }
-                let spacing = (4.0 * Double.pi / Double(m)).squareRoot()
-                p += Double(jitter) * spacing * SIMD3(next(), next(), next())
-                p /= (p * p).sum().squareRoot()
-            }
-            pos.append(center.x + radius * Float(p.x))
-            pos.append(center.y + radius * Float(p.y))
-            pos.append(center.z + radius * Float(p.z))
-            dir.append(Float(p.x)); dir.append(Float(p.y)); dir.append(Float(p.z))
-        }
-        return (pos, dir)
-    }
-
-    /// Appends sphere rows as the environment sphere. Identity quats, isotropic scale = point
-    /// spacing sqrt(4πR²/m) × scaleFactor.
-    private func appendSphereRows(
-        pos: [Float], sh0 sphereSh0: MLXArray, radius: Float, opacity: Float, scaleFactor: Float
-    ) {
-        let m = pos.count / 3
-        var quatFlat = [Float](repeating: 0, count: m * 4)
-        for i in 0..<m { quatFlat[i * 4] = 1 }
-        let spacing = radius * Float((4.0 * Double.pi / Double(m)).squareRoot())
-        let s = Swift.max(spacing * scaleFactor, 1e-4)
-        means = MLX.concatenated([means, MLXArray(pos, [m, 3])], axis: 0)
-        quats = MLX.concatenated([quats, MLXArray(quatFlat, [m, 4])], axis: 0)
-        logScales = MLX.concatenated(
-            [logScales, MLXArray([Float](repeating: Foundation.log(s), count: m * 3), [m, 3])], axis: 0)
-        logitOpacities = MLX.concatenated(
-            [logitOpacities, MLXArray([Float](repeating: logit(opacity), count: m), [m])], axis: 0)
-        sh0 = MLX.concatenated([sh0, sphereSh0], axis: 0)
-        shN = MLX.concatenated([shN, MLXArray.zeros([m, Self.shRestBands, 3])], axis: 0)
-        environmentCount += m
-        eval(means, quats, logScales, logitOpacities, sh0, shN)
-    }
 }
 
 /// Inverse sigmoid `log(p / (1 - p))`.
@@ -198,7 +116,7 @@ extension GaussianModel {
     ///
     /// - Parameters:
     ///   - colors: `[N, 3]` linear RGB `[0, 1]`.
-    ///   - initScale: Multiplier on the 3-NN distance (gsplat: default 1.0, MCMC 0.1).
+    ///   - initScale: Multiplier on the 3-NN distance (gsplat: 1.0).
     ///   - maxPoints: If exceeded, thin evenly to exactly this many.
     public static func fromPointCloud(
         positions: MLXArray,
@@ -225,8 +143,7 @@ extension GaussianModel {
         let logScale1 = MLX.log(safeDist * initScale).expandedDimensions(axis: -1)   // [N, 1]
         let logScales = MLX.broadcast(logScale1, to: [n, 3])
 
-        // Uniform [0,1)^4 quats as in gsplat. Scatters orientations so MCMC noise = Σ·randn isn't
-        // only axis-aligned.
+        // Uniform [0,1)^4 quats as in gsplat.
         let quats = MLXRandom.uniform(low: Float(0), high: Float(1), [n, 4])
         let logitVal = logit(initOpacity)
         let logitOpacities = MLXArray([Float](repeating: logitVal, count: n), [n])
@@ -489,42 +406,5 @@ extension GaussianModel {
         let antipodalMask = (onePlusNz .< MLXArray(Float(1e-6)))
             .expandedDimensions(axis: -1)                               // [N, 1]
         return MLX.which(antipodalMask, fallback, qNormalised)
-    }
-
-    /// Random spherical cloud for tests / toy experiments. means ~ N(0, meansStd²), quats near
-    /// identity.
-    public static func random(
-        count: Int,
-        meansStd: Float = 0.5,
-        initLogScale: Float = -2.0,
-        initOpacity: Float = 0.5,
-        initColor: Float = 0.5,
-        seed: UInt64 = 0
-    ) -> GaussianModel {
-        MLXRandom.seed(seed)
-        let means = MLXRandom.normal([count, 3]) * meansStd
-        var quats = MLXRandom.normal([count, 4]) * 0.1
-        let identityCol = MLXArray(
-            (0..<count).flatMap { _ -> [Float] in [1, 0, 0, 0] },
-            [count, 4]
-        )
-        quats = quats + identityCol
-        let logScales = MLXArray(
-            [Float](repeating: initLogScale, count: count * 3), [count, 3]
-        )
-        let logitVal = logit(initOpacity)
-        let logitOpacities = MLXArray(
-            [Float](repeating: logitVal, count: count), [count]
-        )
-        let sh0Val = (initColor - 0.5) / shC0
-        let sh0 = MLXArray(
-            [Float](repeating: sh0Val, count: count * 3), [count, 3]
-        )
-        let shN = MLXArray.zeros([count, shRestBands, 3])
-        eval(means, quats, logScales, logitOpacities, sh0, shN)
-        return GaussianModel(
-            means: means, quats: quats,
-            logScales: logScales, logitOpacities: logitOpacities, sh0: sh0, shN: shN
-        )
     }
 }

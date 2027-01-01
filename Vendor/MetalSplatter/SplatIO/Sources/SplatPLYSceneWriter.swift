@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-only AND MIT
+// MetalSplatter, Copyright (c) 2026 Sean Cier (MIT, see LICENSE). Local patches (AGPL-3.0-only, see VENDORED.md):
+// Copyright 2026 Splatelier contributors.
+
 import Foundation
 import PLYIO
 import simd
@@ -49,13 +53,15 @@ public class SplatPLYSceneWriter: SplatSceneWriter {
 
     public func start(sphericalHarmonicDegree: UInt = Constants.defaultSphericalHarmonicDegree,
                       binary: Bool = Constants.defaultBinary,
+                      comments: [String] = [],  // LOCAL PATCH (see VENDORED.md)
                       pointCount: Int) async throws {
         guard elementMapping == nil else {
             throw Error.alreadyStarted
         }
 
         let elementMapping = ElementOutputMapping(sphericalHarmonicDegree: sphericalHarmonicDegree)
-        let header = elementMapping.createHeader(format: binary ? .binaryLittleEndian : .ascii, pointCount: pointCount)
+        var header = elementMapping.createHeader(format: binary ? .binaryLittleEndian : .ascii, pointCount: pointCount)
+        header.comments = comments
         try await plyWriter.write(header)
 
         self.totalPointCount = pointCount

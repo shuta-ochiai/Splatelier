@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Crop tool. A box or a sphere in world coordinates keeps or removes the foreground splats inside
@@ -101,8 +101,18 @@ struct SplatViewerCropRegion: Equatable {
     }
 
     /// Box around the 2nd–98th percentile of each axis, so a few stray splats don't inflate it.
-    /// The sphere with the same center and the largest half size.
-    static func initial(shape: SplatViewerCropShape, positions: [SIMD3<Float>]) -> SplatViewerCropRegion {
+    /// The sphere with the same center and the largest half size. With the capture's subject only
+    /// the splats that belong to it count (`SplatViewerSubject.memberReach`): a model that keeps
+    /// the far surroundings among its splats would start with a box tens of metres wide, its
+    /// handles out of sight.
+    static func initial(
+        shape: SplatViewerCropShape, positions: [SIMD3<Float>], subject: SplatViewerSubject? = nil
+    ) -> SplatViewerCropRegion {
+        if let subject {
+            let limit = subject.reach * SplatViewerSubject.memberReach
+            let members = positions.filter { simd_distance_squared($0, subject.center) <= limit * limit }
+            if !members.isEmpty { return initial(shape: shape, positions: members) }
+        }
         guard !positions.isEmpty else {
             return SplatViewerCropRegion(shape: shape, center: .zero, halfExtent: SIMD3(repeating: 1), radius: 1)
         }
@@ -475,12 +485,15 @@ public struct SplatViewerCropExport: Sendable {
     }
 }
 
-nonisolated func writeEditedPLY(_ points: [SplatPoint], name: String) async throws -> URL {
+/// `comments`: header lines to write (the source file's, `SplatViewerFileFilter.keptComments`).
+nonisolated func writeEditedPLY(_ points: [SplatPoint], name: String, comments: [String] = []) async throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(name)-edited.ply")
     try? FileManager.default.removeItem(at: url)
     let degree = points.first?.color.shDegree ?? .sh0
     let writer = try SplatPLYSceneWriter(toFileAtPath: url.path)
-    try await writer.start(sphericalHarmonicDegree: UInt(degree.rawValue), pointCount: points.count)
+    try await writer.start(
+        sphericalHarmonicDegree: UInt(degree.rawValue), comments: comments,
+        pointCount: points.count)
     try await writer.write(points)
     try await writer.close()
     return url

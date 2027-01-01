@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // Per-Gaussian parts of the geometric regularization (GeometryRegularization.swift), one thread per
@@ -7,7 +7,7 @@
 //     peaks lie on under the local affine approximation (RaDe-GS), n ∝ Σ⁻¹ d = R S⁻² Rᵀ d with
 //     d = μ - campos, turned toward the camera (the turn is a constant of the step).
 //   gof_frame_bwd: the gradient of the ray-space frame of `gof_prepare` (M = S⁻¹Rᵀ,
-//     o_g = M (campos - μ)) chained to means, quats and scales.
+//     o_g = M (campos - μ)) chained to means, quats and scales, from dL/dM for a fixed mean and dL/do_g.
 // Gradients reach the quaternion through `quat_to_rotmat_grad` (normalization included).
 
 import gs_math;
@@ -18,7 +18,7 @@ StructuredBuffer<float> scales;     // [N, 3] activated
 StructuredBuffer<float> viewmat;    // [16] row-major world→camera
 StructuredBuffer<int>   count;      // [1] N
 StructuredBuffer<float> v_normals;  // [N, 3] dL/d(camera-space normal)
-StructuredBuffer<float> v_frames;   // [N, 12] dL/d(M rows, o_g)
+StructuredBuffer<float> v_frames;   // [N, 12] dL/d(M rows) with the mean fixed, dL/do_g
 
 RWStructuredBuffer<float> normals;  // [N, 3]
 RWStructuredBuffer<float> d_means;  // [N, 3]
@@ -134,19 +134,16 @@ void gof_frame_bwd(uint3 tid : SV_DispatchThreadID)
     float qw = quats[i * 4 + 0], qx = quats[i * 4 + 1], qy = quats[i * 4 + 2], qz = quats[i * 4 + 3];
     Mat3 R = quat_to_rotmat(qw, qx, qy, qz);
     float3 inv = 1.0 / max(float3(scales[i * 3 + 0], scales[i * 3 + 1], scales[i * 3 + 2]), float3(1e-9));
-    float3 c = cameraCenter(viewmat[0], viewmat[1], viewmat[2], viewmat[3], viewmat[4], viewmat[5],
-                            viewmat[6], viewmat[7], viewmat[8], viewmat[9], viewmat[10], viewmat[11]);
-    float3 p = c - float3(means[i * 3 + 0], means[i * 3 + 1], means[i * 3 + 2]);
     int o = i * 12;
     // Rows of M = S⁻¹Rᵀ: row r is column r of R over s_r.
     float3 m0 = float3(R.r00, R.r10, R.r20) * inv.x;
     float3 m1 = float3(R.r01, R.r11, R.r21) * inv.y;
     float3 m2 = float3(R.r02, R.r12, R.r22) * inv.z;
     float3 vog = float3(v_frames[o + 9], v_frames[o + 10], v_frames[o + 11]);
-    // o_g = M p adds vog ⊗ p to dL/dM; dL/dp = Mᵀ vog, p = campos - μ.
-    float3 v0 = float3(v_frames[o + 0], v_frames[o + 1], v_frames[o + 2]) + vog.x * p;
-    float3 v1 = float3(v_frames[o + 3], v_frames[o + 4], v_frames[o + 5]) + vog.y * p;
-    float3 v2 = float3(v_frames[o + 6], v_frames[o + 7], v_frames[o + 8]) + vog.z * p;
+    // dL/dM holds what M moves through o_g = M (campos - μ) too (gof_depth.slang's FrameGrad); dL/dμ = -Mᵀ vog.
+    float3 v0 = float3(v_frames[o + 0], v_frames[o + 1], v_frames[o + 2]);
+    float3 v1 = float3(v_frames[o + 3], v_frames[o + 4], v_frames[o + 5]);
+    float3 v2 = float3(v_frames[o + 6], v_frames[o + 7], v_frames[o + 8]);
     float3 vp = vog.x * m0 + vog.y * m1 + vog.z * m2;
     // M[r][c] = R[c][r] / s_r.
     Mat3 dR;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Splatelier contributors
 //
 // In-memory scene built from an ARKit capture (counterpart of `ColmapScene`). Each frame holds its
@@ -261,15 +261,15 @@ public struct CapturedFrame {
         return LensUndistortion.undistortImage(
             capturedImage, source: spec.source, target: intrinsics, distortion: spec.distortion)
     }
-    /// The image as captured (distorted) and its matching intrinsics. For evaluation against raw
-    /// images as ground truth.
+    /// The image as captured (distorted).
     public var originalImage: MLXArray { capturedImage }
-    public var originalIntrinsics: Intrinsics { lensUndistortion?.source ?? intrinsics }
     /// float [0,1] version. Generated only at the moment of use, not cached. Float input is
     /// returned as is.
     public var imageFloat: MLXArray {
-        let image = self.image
-        return image.dtype == .uint8 ? image.asType(.float32) / 255.0 : image
+        Self.float(image)
+    }
+    static func float(_ image: MLXArray) -> MLXArray {
+        image.dtype == .uint8 ? image.asType(.float32) / 255.0 : image
     }
     public let viewmat: [Float]                                   // row-major 4×4 world→camera
     public let intrinsics: Intrinsics
@@ -325,7 +325,7 @@ public struct CapturedFrame {
     }
 
     private init(copying f: CapturedFrame, viewmat: [Float], intrinsics: Intrinsics,
-                 lensUndistortion: LensUndistortionSpec?) {
+                 lensUndistortion: LensUndistortionSpec?, lidarSamples: [LiDARSample]? = nil) {
         self.imageStorage = f.imageStorage
         self.lensUndistortion = lensUndistortion
         self.viewmat = viewmat
@@ -335,7 +335,7 @@ public struct CapturedFrame {
         self.timestamp = f.timestamp
         self.anchorIdentifier = f.anchorIdentifier
         self.featureObservations = f.featureObservations
-        self.lidarSamples = f.lidarSamples
+        self.lidarSamples = lidarSamples ?? f.lidarSamples
         self.cameraSettings = f.cameraSettings
         self.cameraMotion = f.cameraMotion
         self.captureViewmat = f.captureViewmat
@@ -348,6 +348,33 @@ public struct CapturedFrame {
                              lensUndistortion: lensUndistortion)
     }
 
+    /// Frame with the principal point moved by `offset` px (image unchanged). The LiDAR samples stay on
+    /// their pixels, so their view rays move the other way. Only before undistortion, which resamples
+    /// the image around the principal point.
+    public func withPrincipalPoint(movedBy offset: SIMD2<Float>) -> CapturedFrame {
+        precondition(lensUndistortion == nil, "frame is already undistorted")
+        let k = intrinsics
+        let samples = lidarSamples.map { s in
+            LiDARSample(cameraPoint: s.cameraPoint - SIMD3(offset.x / k.fx, offset.y / k.fy, 0) * s.cameraPoint.z,
+                        confidenceLevel: s.confidenceLevel, depthSpread: s.depthSpread)
+        }
+        return CapturedFrame(copying: self, viewmat: viewmat,
+                             intrinsics: (fx: k.fx, fy: k.fy, cx: k.cx + offset.x, cy: k.cy + offset.y),
+                             lensUndistortion: nil, lidarSamples: samples)
+    }
+
+    /// Frame whose focal length is `scale` times the given one, with the LiDAR samples on the same pixels.
+    public func withFocalLength(scaledBy scale: Float) -> CapturedFrame {
+        precondition(lensUndistortion == nil, "frame is already undistorted")
+        let k = intrinsics
+        let samples = lidarSamples.map { s in
+            LiDARSample(cameraPoint: SIMD3(s.cameraPoint.x / scale, s.cameraPoint.y / scale, s.cameraPoint.z),
+                        confidenceLevel: s.confidenceLevel, depthSpread: s.depthSpread)
+        }
+        return CapturedFrame(copying: self, viewmat: viewmat, intrinsics: (fx: k.fx * scale, fy: k.fy * scale, cx: k.cx, cy: k.cy),
+                             lensUndistortion: nil, lidarSamples: samples)
+    }
+
     /// Frame that views the captured image undistorted by `distortion` with the `target`
     /// intrinsics. Holds only the spec, not an image.
     public func undistorted(target: Intrinsics, distortion: RadialDistortion) -> CapturedFrame {
@@ -355,6 +382,14 @@ public struct CapturedFrame {
         return CapturedFrame(
             copying: self, viewmat: viewmat, intrinsics: target,
             lensUndistortion: LensUndistortionSpec(source: intrinsics, distortion: distortion))
+    }
+}
+
+extension CapturedFrame {
+    /// The frame's camera, at the frame's own size.
+    public func camera(tileSize: Int = 16, background: MLXArray = MLXArray.zeros([3])) -> Camera {
+        Camera(viewmat: viewmat, intrinsics: intrinsics, width: width, height: height, tileSize: tileSize,
+               background: background)
     }
 }
 
@@ -429,7 +464,7 @@ public struct CapturedScene {
                     return Int32(vv * f.width + u)
                 }
                 let img = f.image.reshaped([f.width * f.height, 3])
-                let picked = img.take(MLXArray(pix), axis: 0).asType(.float32).asArray(Float.self)
+                let picked = img.take(MLXArray(pix), axis: 0).asType(.float32).hostValues(Float.self)
                 for i in 0..<rgb.count { rgb[i] = SIMD3(picked[i * 3], picked[i * 3 + 1], picked[i * 3 + 2]) / 255 }
             }
             for (i, s) in f.lidarSamples.enumerated() {
